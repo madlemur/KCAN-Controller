@@ -1,0 +1,29 @@
+#pragma once
+
+#include "kcan/protocol.h"
+
+enum class CanControlEventType : std::uint8_t {
+    Button,
+    ActionGroup,
+};
+
+struct CanControlEvent {
+    CanControlEventType type;
+    union Payload {
+        kcan::ButtonEvent button;
+        kcan::ActionGroupEvent action_group;
+    } payload;
+};
+
+void can_controller_init();
+void can_core_task();
+bool can_receive_control_event(CanControlEvent& event);
+bool can_receive_joystick_event(kcan::JoystickEvent& event);
+bool can_publish_scene_change(kcan::Scene scene);
+bool can_publish_resource_catalog(
+    const kcan::ResourceCatalogBegin& catalog);
+bool can_publish_resource_name(
+    const kcan::ResourceNameFragment& fragment);
+bool can_publish_resource_value(const kcan::ResourceValue& value);
+void can_set_flight_altitude(std::uint32_t altitude_cm);
+void can_set_flight_speed(std::uint32_t speed_cm_per_s);

@@ -1,0 +1,227 @@
+#include "kcan/protocol.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+
+int main() {
+    kcan::Frame frame = {};
+    kcan::Telemetry telemetry = {123456789, 987654};
+    assert(kcan::encode_telemetry(telemetry, frame));
+    assert(frame.length == 8);
+    assert(frame.data[0] == 0x15 && frame.data[1] == 0xCD &&
+           frame.data[2] == 0x5B && frame.data[3] == 0x07);
+    assert(frame.data[4] == 0x06 && frame.data[5] == 0x12 &&
+           frame.data[6] == 0x0F && frame.data[7] == 0x00);
+
+    kcan::Identifier identifier = {};
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.priority ==
+           static_cast<std::uint8_t>(kcan::Priority::Telemetry));
+    assert(identifier.type == kcan::MessageType::Telemetry);
+    assert(identifier.signal_id == kcan::kVesselTelemetrySignalId);
+
+    kcan::Telemetry decoded_telemetry = {};
+    assert(kcan::decode_telemetry(frame, decoded_telemetry));
+    assert(decoded_telemetry.altitude_cm == telemetry.altitude_cm);
+    assert(decoded_telemetry.speed_cm_per_s == telemetry.speed_cm_per_s);
+
+    const kcan::NormalizedVector3 vector = {3.0f, 4.0f, 0.0f};
+    assert(kcan::encode_vector3(kcan::kNavballProgradeSignalId, vector, frame));
+    assert(frame.length == 6);
+    kcan::NormalizedVector3 decoded_vector = {};
+    std::uint16_t signal_id = 0;
+    assert(kcan::decode_vector3(frame, signal_id, decoded_vector));
+    assert(signal_id == kcan::kNavballProgradeSignalId);
+    assert(std::fabs(decoded_vector.x - 0.6f) < 0.0001f);
+    assert(std::fabs(decoded_vector.y - 0.8f) < 0.0001f);
+    assert(std::fabs(decoded_vector.z) < 0.0001f);
+    const kcan::NormalizedVector3 zero_vector = {0.0f, 0.0f, 0.0f};
+    assert(!kcan::encode_vector3(1, zero_vector, frame));
+
+    const kcan::UnitQuaternion quaternion = {1.0f, 1.0f, 1.0f, 1.0f};
+    assert(kcan::encode_quaternion(kcan::kNavballVesselAttitudeSignalId,
+                                   quaternion, frame));
+    assert(frame.length == 8);
+    for (std::uint8_t i = 0; i < frame.length; i += 2) {
+        assert(frame.data[i] == 0x00 && frame.data[i + 1] == 0x40);
+    }
+    kcan::UnitQuaternion decoded_quaternion = {};
+    assert(kcan::decode_quaternion(frame, signal_id, decoded_quaternion));
+    assert(signal_id == kcan::kNavballVesselAttitudeSignalId);
+    assert(std::fabs(decoded_quaternion.w - 0.5f) < 0.0001f);
+    assert(std::fabs(decoded_quaternion.x - 0.5f) < 0.0001f);
+    assert(std::fabs(decoded_quaternion.y - 0.5f) < 0.0001f);
+    assert(std::fabs(decoded_quaternion.z - 0.5f) < 0.0001f);
+    const kcan::UnitQuaternion zero_quaternion = {0.0f, 0.0f, 0.0f, 0.0f};
+    assert(!kcan::encode_quaternion(1, zero_quaternion, frame));
+
+    const kcan::ButtonEvent button = {
+        42, kcan::ButtonState::Pressed, 65535,
+    };
+    assert(kcan::encode_button_event(button, frame));
+    assert(frame.length == 3);
+    kcan::ButtonEvent decoded_button = {};
+    assert(kcan::decode_button_event(frame, decoded_button));
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.signal_id == button.button_id);
+    assert(decoded_button.button_id == button.button_id);
+    assert(decoded_button.state == button.state);
+    assert(decoded_button.sequence == button.sequence);
+    frame.data[0] = 2;
+    assert(!kcan::decode_button_event(frame, decoded_button));
+
+    const kcan::ActionGroupEvent action_group = {
+        250, kcan::ButtonState::Pressed, 0xBEEF,
+    };
+    assert(kcan::encode_action_group_event(action_group, frame));
+    assert(frame.length == 3);
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.type == kcan::MessageType::ActionGroupEvent);
+    assert(identifier.signal_id == 250);
+    kcan::ActionGroupEvent decoded_action_group = {};
+    assert(kcan::decode_action_group_event(frame, decoded_action_group));
+    assert(decoded_action_group.group_id == action_group.group_id);
+    assert(decoded_action_group.state == action_group.state);
+    assert(decoded_action_group.sequence == action_group.sequence);
+    assert(kcan::encode_action_group_event(
+        {0, kcan::ButtonState::Released, 0}, frame));
+    assert(kcan::decode_action_group_event(frame, decoded_action_group));
+    assert(decoded_action_group.group_id == 0);
+    assert(!kcan::encode_action_group_event(
+        {251, kcan::ButtonState::Pressed, 0}, frame));
+    frame.data[0] = 2;
+    assert(!kcan::decode_action_group_event(frame, decoded_action_group));
+
+    const kcan::JoystickEvent joystick = {
+        kcan::Joystick::Translation, -1.0f, 0.5f, 0.0f, 0x1234,
+    };
+    assert(kcan::encode_joystick_event(joystick, frame));
+    assert(frame.length == 8);
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.type == kcan::MessageType::JoystickEvent);
+    assert(identifier.signal_id ==
+           static_cast<std::uint16_t>(kcan::Joystick::Translation));
+    kcan::JoystickEvent decoded_joystick = {};
+    assert(kcan::decode_joystick_event(frame, decoded_joystick));
+    assert(decoded_joystick.joystick == joystick.joystick);
+    assert(std::fabs(decoded_joystick.x - joystick.x) < 0.0001f);
+    assert(std::fabs(decoded_joystick.y - joystick.y) < 0.0001f);
+    assert(std::fabs(decoded_joystick.z - joystick.z) < 0.0001f);
+    assert(decoded_joystick.sequence == joystick.sequence);
+    assert(!kcan::encode_joystick_event(
+        {static_cast<kcan::Joystick>(2), 0.0f, 0.0f, 0.0f, 0}, frame));
+    assert(!kcan::encode_joystick_event(
+        {kcan::Joystick::Rotation, 1.01f, 0.0f, 0.0f, 0}, frame));
+    assert(!kcan::encode_joystick_event(
+        {kcan::Joystick::Rotation, std::nanf(""), 0.0f, 0.0f, 0}, frame));
+    assert(kcan::encode_joystick_event(
+        {kcan::Joystick::Rotation, 0.0f, 0.0f, 0.0f, 1}, frame));
+    frame.id = (frame.id & 0x1FFF0000UL) | 2;
+    assert(!kcan::decode_joystick_event(frame, decoded_joystick));
+    assert(kcan::encode_joystick_event(
+        {kcan::Joystick::Rotation, 0.0f, 0.0f, 0.0f, 1}, frame));
+    frame.length = 7;
+    assert(!kcan::decode_joystick_event(frame, decoded_joystick));
+
+    const kcan::EncoderEvent encoder = {3, -32768, 0x1234};
+    assert(kcan::encode_encoder_event(encoder, frame));
+    assert(frame.length == 4);
+    assert(frame.data[0] == 0x00 && frame.data[1] == 0x80);
+    kcan::EncoderEvent decoded_encoder = {};
+    assert(kcan::decode_encoder_event(frame, decoded_encoder));
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.signal_id == encoder.encoder_id);
+    assert(decoded_encoder.encoder_id == encoder.encoder_id);
+    assert(decoded_encoder.delta == encoder.delta);
+    assert(decoded_encoder.sequence == encoder.sequence);
+
+    const kcan::SceneChange flight_scene = {kcan::Scene::Flight};
+    assert(kcan::encode_scene_change(flight_scene, frame));
+    assert(frame.length == 1);
+    assert(frame.data[0] == 1);
+    kcan::SceneChange decoded_scene = {};
+    assert(kcan::decode_scene_change(frame, decoded_scene));
+    assert(kcan::is_flight_scene(decoded_scene.scene));
+    assert(kcan::decode_identifier(frame.id, identifier));
+    assert(identifier.priority ==
+           static_cast<std::uint8_t>(kcan::Priority::Control));
+    assert(identifier.type == kcan::MessageType::SceneChange);
+    assert(identifier.signal_id == kcan::kSceneChangeSignalId);
+
+    frame.data[0] = 10;
+    assert(!kcan::decode_scene_change(frame, decoded_scene));
+    const kcan::SceneChange invalid_scene = {
+        static_cast<kcan::Scene>(10),
+    };
+    assert(!kcan::encode_scene_change(invalid_scene, frame));
+
+    const kcan::ResourceCatalogBegin catalog = {0x1234, 2};
+    assert(kcan::encode_resource_catalog_begin(catalog, frame));
+    assert(frame.length == 5 && frame.data[0] == 0);
+    kcan::ResourceCatalogBegin decoded_catalog = {};
+    assert(kcan::decode_resource_catalog_begin(frame, decoded_catalog));
+    assert(decoded_catalog.generation == catalog.generation);
+    assert(decoded_catalog.resource_count == catalog.resource_count);
+
+    const kcan::ResourceNameFragment name_fragment = {
+        0x1234, 2, 8, 3, 3, {'F', 'u', 'e'},
+    };
+    assert(kcan::encode_resource_name_fragment(name_fragment, frame));
+    assert(frame.length == 8);
+    kcan::ResourceNameFragment decoded_fragment = {};
+    assert(kcan::decode_resource_name_fragment(frame, decoded_fragment));
+    assert(decoded_fragment.generation == name_fragment.generation);
+    assert(decoded_fragment.resource_id == name_fragment.resource_id);
+    assert(decoded_fragment.total_length == name_fragment.total_length);
+    assert(decoded_fragment.offset == name_fragment.offset);
+    assert(decoded_fragment.length == name_fragment.length);
+    assert(decoded_fragment.bytes[0] == 'F');
+    assert(decoded_fragment.bytes[1] == 'u');
+    assert(decoded_fragment.bytes[2] == 'e');
+    frame.data[4] = 7;
+    assert(!kcan::decode_resource_name_fragment(frame, decoded_fragment));
+    const kcan::ResourceNameFragment invalid_fragment = {
+        1, 0, 3, 0, 1, {'x', 0, 0},
+    };
+    assert(!kcan::encode_resource_name_fragment(invalid_fragment, frame));
+
+    const kcan::ResourceValue resource_value = {2, 123.5f, 250.0f};
+    assert(kcan::encode_resource_value(resource_value, frame));
+    assert(frame.length == 8);
+    assert(frame.data[0] == 0x00 && frame.data[1] == 0x00 &&
+           frame.data[2] == 0xF7 && frame.data[3] == 0x42);
+    kcan::ResourceValue decoded_resource_value = {};
+    assert(kcan::decode_resource_value(frame, decoded_resource_value));
+    assert(decoded_resource_value.resource_id == resource_value.resource_id);
+    assert(decoded_resource_value.amount == resource_value.amount);
+    assert(decoded_resource_value.capacity == resource_value.capacity);
+    frame.data[0] = 0x00;
+    frame.data[1] = 0x00;
+    frame.data[2] = 0xC0;
+    frame.data[3] = 0x7F;
+    assert(!kcan::decode_resource_value(frame, decoded_resource_value));
+    assert(!kcan::encode_resource_value(
+        {0, 1.0f, 2.0f}, frame));
+    assert(!kcan::encode_resource_value(
+        {1, std::nanf(""), 2.0f}, frame));
+
+    frame.length = 7;
+    assert(!kcan::decode_telemetry(frame, decoded_telemetry));
+    frame.length = 8;
+    frame.id = 0x20000000UL;
+    assert(!kcan::decode_telemetry(frame, decoded_telemetry));
+    std::uint32_t invalid_id = 0;
+    assert(!kcan::make_identifier(
+        32, kcan::MessageType::Telemetry, 1, invalid_id));
+    assert(!kcan::make_identifier(
+        1, static_cast<kcan::MessageType>(11), 1, invalid_id));
+    assert(kcan::make_identifier(
+        1, kcan::MessageType::JoystickEvent, 1, invalid_id));
+    assert(kcan::make_identifier(
+        31, kcan::MessageType::EncoderEvent, 0xBEEF, invalid_id));
+    assert(kcan::decode_identifier(invalid_id, identifier));
+    assert(identifier.priority == 31);
+    assert(identifier.signal_id == 0xBEEF);
+    return 0;
+}
