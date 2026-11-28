@@ -1,4 +1,12 @@
-
+/*
+ * KCAN Controller firmware entry point.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ *
+ * Build for the Pico W with CMake and configure WIFI_SSID, WIFI_PASSWORD,
+ * KRPC_HOST, and KRPC_PORT. This starts CAN handling on Core 1 and runs the
+ * Wi-Fi-connected kRPC client on Core 0.
+ */
 #include "can_controller.h"
 #include "krpc_stream.h"
 

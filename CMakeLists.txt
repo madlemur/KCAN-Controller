@@ -1,3 +1,7 @@
+# KCAN Controller build configuration.
+# Author: Kenneth Cummins
+# SPDX-License-Identifier: GPL-3.0-only
+
 # Generated Cmake Pico project file
 
 cmake_minimum_required(VERSION 3.13)

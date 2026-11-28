@@ -1,3 +1,8 @@
+/*
+ * KCAN Controller CAN protocol tests.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 #include "kcan/protocol.h"
 
 #include <cassert>

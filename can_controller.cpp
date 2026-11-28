@@ -1,3 +1,8 @@
+/*
+ * KCAN Controller CAN interface and Core 1 transport.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 #include "can_controller.h"
 
 #include <cstdio>

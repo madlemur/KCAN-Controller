@@ -1,3 +1,8 @@
+/*
+ * KCAN Controller CAN protocol definitions and codecs.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 #pragma once
 
 #include <cmath>

@@ -1,3 +1,8 @@
+/*
+ * KCAN Controller kRPC client and vessel stream handling.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
 #include "krpc_stream.h"
 
 #include "can_controller.h"
