@@ -1,0 +1,75 @@
+# KCAN navball module
+
+The module core is hardware-independent; the ESP32-S3 target adds a concrete
+ESP-IDF application for an ESP32-S3R8, 412x412 SPD2010 display, and an external
+SN65HVD230 CAN transceiver.
+
+The 412x412 SPD2010 panel is commonly connected over QSPI. QSPI is enabled by
+default; the application also supports 1-bit SPI panels using the same
+controller. It uses Espressif's
+[SPD2010 `esp_lcd` component](https://components.espressif.com/components/espressif/esp_lcd_spd2010)
+and the ESP32-S3's TWAI CAN controller. The SN65HVD230 is the physical-layer
+transceiver; it does not replace the MCU's TWAI controller.
+
+## Hardware configuration
+
+The ESP-IDF project is in [`esp32/`](esp32/). Configure the LCD and CAN pins
+for the specific board with menuconfig; there are no assumed board GPIO
+assignments:
+
+```sh
+idf.py -C modules/navball/esp32 set-target esp32s3
+idf.py -C modules/navball/esp32 menuconfig
+idf.py -C modules/navball/esp32 build
+```
+
+In **KCAN Navball hardware**, set the LCD clock, chip select, data pins, and
+CAN TX/RX pins. Connect CAN TX to the transceiver TXD and CAN RX to RXD; power
+the SN65HVD230 module at 3.3 V, connect grounds, and connect its CANH/CANL to
+the bus. If exposed, hold the transceiver's RS pin low for 1 Mbit/s operation.
+The firmware uses classic CAN 2.0B extended frames at 1 Mbit/s. Keep the two
+120-ohm bus-end terminations; do not terminate every node.
+
+Reset and backlight GPIOs are optional. If the board routes them through an
+I/O expander rather than directly to MCU GPIOs, initialize that expander in the
+board integration before enabling the panel/backlight.
+
+The ESP-IDF defaults select the ESP32-S3 target and octal PSRAM. The framebuffer
+is allocated in PSRAM, with small internal DMA buffers used to flush the panel.
+Use ESP-IDF 5.3 or later in the 5.x series; this target uses the ESP-IDF 5.x
+TWAI driver API.
+
+## Runtime behavior
+
+The CAN task receives extended frames and queues only scene, telemetry, and
+Vector3 messages. A separate display task updates the navball at 10 Hz so SPI
+transfers do not block CAN reception. TWAI runs in normal mode to acknowledge
+valid bus traffic; this module does not transmit KCAN application frames.
+
+The display shows vessel altitude/speed and a spherical grid with any available
+Prograde, Retrograde, Target, Anti-target, and Maneuver direction markers. The
+module waits for a Flight scene before accepting flight data.
+
+## Current protocol limitations
+
+- The controller does not yet publish Vector3 marker frames, so markers need
+  another sender until controller support is added.
+- The protocol does not define the Vector3 coordinate convention. The core
+  provisionally maps X right, Y up, and positive Z toward the viewer.
+- Quaternion frames are not applied because their reference frame and
+  relationship to navball vectors are unspecified.
+- Cached readings remain visible until replaced or the module leaves Flight;
+  no telemetry heartbeat/freshness timeout is defined.
+- A `SceneChange` frame must arrive after module startup before flight data is
+  displayed. The protocol does not provide a current-scene request/replay.
+
+## Host test
+
+The MCU-independent core can be tested without ESP-IDF:
+
+```sh
+c++ -std=c++17 -Iinclude -Imodules/navball \
+  modules/navball/navball_module.cpp tests/navball_module_test.cpp \
+  -o /tmp/kcan-navball-module-test
+/tmp/kcan-navball-module-test
+```

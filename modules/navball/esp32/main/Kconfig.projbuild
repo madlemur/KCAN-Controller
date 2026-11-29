@@ -1,0 +1,54 @@
+menu "KCAN Navball hardware"
+
+    config KCAN_NAVBALL_LCD_USE_QSPI
+        bool "Use QSPI for the SPD2010 display"
+        default y
+        help
+            The 412x412 SPD2010 panels commonly use QSPI. Disable this only
+            when the panel is wired for 1-bit SPI.
+
+    config KCAN_NAVBALL_LCD_CLK_GPIO
+        int "LCD SPI/QSPI clock GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_CS_GPIO
+        int "LCD chip-select GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_DATA0_GPIO
+        int "LCD data0/MOSI GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_DATA1_GPIO
+        int "LCD QSPI data1 GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_DATA2_GPIO
+        int "LCD QSPI data2 GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_DATA3_GPIO
+        int "LCD QSPI data3 GPIO"
+        default -1
+
+    config KCAN_NAVBALL_LCD_DC_GPIO
+        int "LCD D/C GPIO (1-bit SPI only)"
+        default -1
+
+    config KCAN_NAVBALL_LCD_RESET_GPIO
+        int "LCD reset GPIO, or -1 for software reset"
+        default -1
+
+    config KCAN_NAVBALL_LCD_BACKLIGHT_GPIO
+        int "LCD backlight GPIO, or -1 if externally controlled"
+        default -1
+
+    config KCAN_NAVBALL_CAN_TX_GPIO
+        int "CAN TX GPIO (connect to SN65HVD230 TXD)"
+        default -1
+
+    config KCAN_NAVBALL_CAN_RX_GPIO
+        int "CAN RX GPIO (connect to SN65HVD230 RXD)"
+        default -1
+
+endmenu

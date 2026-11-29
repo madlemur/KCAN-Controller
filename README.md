@@ -5,6 +5,10 @@ to a CAN 2.0B bus through an MCP2515 CAN controller.
 
 The CAN wire format, message types, and control mappings are documented in
 [docs/can-protocol.md](docs/can-protocol.md).
+The MCU-neutral contract for adding independent CAN display and input modules
+is in [docs/module-contract.md](docs/module-contract.md).
+The first example, a navball module with an ESP-IDF hardware target, is in
+[modules/navball/README.md](modules/navball/README.md).
 
 ## Requirements
 
@@ -42,6 +46,9 @@ The host-side CAN protocol tests can be run with:
 c++ -std=c++17 -Iinclude tests/protocol_test.cpp -o /tmp/kcan-protocol-test
 /tmp/kcan-protocol-test
 ```
+
+The navball module stub has a separate host test; see
+[modules/navball/README.md](modules/navball/README.md).
 
 ## External component
 

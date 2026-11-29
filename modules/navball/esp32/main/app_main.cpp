@@ -1,0 +1,132 @@
+/*
+ * ESP-IDF application for the KCAN ESP32-S3 navball module.
+ * Author: Kenneth Cummins
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "lcd_display.h"
+#include "navball_module.h"
+
+#include "driver/twai.h"
+#include "esp_err.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+#include <cstdint>
+#include <cstdlib>
+
+namespace {
+
+constexpr char kTag[] = "kcan_navball";
+constexpr std::size_t kFrameQueueLength = 64;
+constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(100);
+
+QueueHandle_t frame_queue = nullptr;
+
+bool is_navball_frame(const twai_message_t& message) {
+    if (!message.extd || message.rtr ||
+        message.data_length_code > kcan::kMaxPayloadBytes) {
+        return false;
+    }
+
+    kcan::Identifier identifier{};
+    if (!kcan::decode_identifier(message.identifier, identifier)) {
+        return false;
+    }
+    return identifier.type == kcan::MessageType::SceneChange ||
+           identifier.type == kcan::MessageType::Telemetry ||
+           identifier.type == kcan::MessageType::Vector3;
+}
+
+void can_receive_task(void*) {
+    while (true) {
+        twai_message_t message{};
+        const esp_err_t result = twai_receive(&message, portMAX_DELAY);
+        if (result != ESP_OK) {
+            ESP_LOGE(kTag, "TWAI receive failed: %s", esp_err_to_name(result));
+            continue;
+        }
+        if (!is_navball_frame(message)) {
+            continue;
+        }
+
+        kcan::Frame frame{};
+        frame.id = message.identifier & kcan::kExtendedIdMask;
+        frame.length = message.data_length_code;
+        for (std::uint8_t index = 0; index < frame.length; ++index) {
+            frame.data[index] = message.data[index];
+        }
+        if (xQueueSend(frame_queue, &frame, 0) != pdTRUE) {
+            ESP_LOGW(kTag, "Navball frame queue full; dropping CAN frame");
+        }
+    }
+}
+
+void navball_task(void* task_argument) {
+    auto* display = static_cast<LcdDisplay*>(task_argument);
+    kcan::modules::NavballModule navball(*display);
+    navball.render();
+
+    TickType_t last_wake = xTaskGetTickCount();
+    while (true) {
+        kcan::Frame frame{};
+        if (xQueueReceive(frame_queue, &frame, kUiPeriod) == pdTRUE) {
+            navball.on_frame(frame);
+            while (xQueueReceive(frame_queue, &frame, 0) == pdTRUE) {
+                navball.on_frame(frame);
+            }
+            navball.render();
+        } else {
+            navball.render();
+        }
+        vTaskDelayUntil(&last_wake, kUiPeriod);
+    }
+}
+
+void start_can() {
+    if (CONFIG_KCAN_NAVBALL_CAN_TX_GPIO < 0 ||
+        CONFIG_KCAN_NAVBALL_CAN_RX_GPIO < 0) {
+        ESP_LOGE(kTag, "Set the CAN TX/RX GPIOs in menuconfig");
+        abort();
+    }
+
+    twai_general_config_t general_config = TWAI_GENERAL_CONFIG_DEFAULT(
+        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_TX_GPIO),
+        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_RX_GPIO),
+        TWAI_MODE_NORMAL);
+    general_config.rx_queue_len = 64;
+    general_config.tx_queue_len = 0;
+    const twai_timing_config_t timing_config = TWAI_TIMING_CONFIG_1MBITS();
+    const twai_filter_config_t filter_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+    ESP_ERROR_CHECK(twai_driver_install(&general_config, &timing_config,
+                                        &filter_config));
+    ESP_ERROR_CHECK(twai_start());
+}
+
+}  // namespace
+
+extern "C" void app_main() {
+    frame_queue = xQueueCreate(kFrameQueueLength, sizeof(kcan::Frame));
+    if (frame_queue == nullptr) {
+        ESP_LOGE(kTag, "Unable to allocate CAN frame queue");
+        abort();
+    }
+
+    static LcdDisplay display;
+    ESP_ERROR_CHECK(display.init());
+    start_can();
+
+    if (xTaskCreate(can_receive_task, "kcan_can_rx", 4096, nullptr, 10,
+                    nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "Unable to start CAN receive task");
+        abort();
+    }
+    if (xTaskCreate(navball_task, "kcan_navball", 8192, &display, 5,
+                    nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "Unable to start navball task");
+        abort();
+    }
+
+    vTaskDelete(nullptr);
+}

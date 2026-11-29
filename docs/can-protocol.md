@@ -26,6 +26,8 @@ The wire-format implementation is in
 
 The controller initializes the MCP2515 in normal mode and transmits and
 receives on the external CAN bus.
+The 16 MHz MCP2515 clock above is specific to the controller hardware; other
+modules may use any CAN controller that meets the bus requirements.
 
 ## Extended identifier
 
