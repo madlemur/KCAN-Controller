@@ -7,6 +7,7 @@
 
 #include "can_controller.h"
 #include "kcan/protocol.h"
+#include "status_display.h"
 
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -28,21 +30,50 @@ namespace {
 
 constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
-constexpr float kRotationDeadband = KCAN_ROTATION_DEADBAND;
-constexpr float kTranslationDeadband = KCAN_TRANSLATION_DEADBAND;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
-static_assert(kRotationDeadband >= 0.0f && kRotationDeadband < 1.0f);
-static_assert(kTranslationDeadband >= 0.0f && kTranslationDeadband < 1.0f);
+constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
 std::vector<std::uint8_t> received_bytes;
 bool tcp_connected = false;
 std::uint64_t next_request_id = 1;
+std::atomic<std::uint32_t> network_rx_bytes{0};
+std::atomic<std::uint32_t> network_tx_bytes{0};
 
 struct Buffer {
     std::vector<std::uint8_t> data;
 };
 
 std::vector<Buffer> pending_stream_updates;
+
+std::uint32_t rate_per_second(std::uint64_t count,
+                              std::uint32_t elapsed_ms) {
+    const std::uint64_t rate = count * 1000 / elapsed_ms;
+    return static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(rate, UINT32_MAX));
+}
+
+void update_traffic_display(std::uint32_t now_ms,
+                            std::uint32_t& last_update_ms) {
+    const std::uint32_t elapsed_ms = now_ms - last_update_ms;
+    if (elapsed_ms < kTrafficUpdateIntervalMs) {
+        return;
+    }
+    last_update_ms = now_ms;
+
+    const std::uint64_t network_bytes =
+        static_cast<std::uint64_t>(
+            network_rx_bytes.exchange(0, std::memory_order_acq_rel)) +
+        network_tx_bytes.exchange(0, std::memory_order_acq_rel);
+    std::uint32_t can_rx_frames = 0;
+    std::uint32_t can_tx_frames = 0;
+    can_take_traffic_counts(can_rx_frames, can_tx_frames);
+
+    const std::uint64_t can_frames =
+        static_cast<std::uint64_t>(can_rx_frames) + can_tx_frames;
+    status_display_set_traffic(
+        rate_per_second(network_bytes, elapsed_ms),
+        rate_per_second(can_frames, elapsed_ms));
+}
 
 struct ResourceStream {
     std::uint64_t stream_id;
@@ -249,6 +280,8 @@ bool send_framed(struct tcp_pcb* pcb, const Buffer& message) {
     if (tcp_write(pcb, framed.data(), framed.size(), TCP_WRITE_FLAG_COPY) != ERR_OK) {
         return false;
     }
+    network_tx_bytes.fetch_add(static_cast<std::uint32_t>(framed.size()),
+                               std::memory_order_relaxed);
     return tcp_output(pcb) == ERR_OK;
 }
 
@@ -288,6 +321,8 @@ err_t tcp_receive_callback(void* arg, struct tcp_pcb* pcb,
                                   part->len);
         received += part->len;
     }
+    network_rx_bytes.fetch_add(static_cast<std::uint32_t>(received),
+                               std::memory_order_relaxed);
     tcp_recved(pcb, received);
     pbuf_free(packet);
     return ERR_OK;
@@ -1007,16 +1042,6 @@ const char* control_property_setter(std::uint8_t control_id) {
     return nullptr;
 }
 
-float apply_deadband(float value, float deadband) {
-    const float magnitude = std::fabs(value);
-    if (magnitude <= deadband) {
-        return 0.0f;
-    }
-
-    const float remapped = (magnitude - deadband) / (1.0f - deadband);
-    return value < 0.0f ? -remapped : remapped;
-}
-
 bool send_joystick_axes(struct tcp_pcb* pcb, std::uint64_t control_object_id,
                         kcan::Joystick joystick, float x, float y, float z) {
     const char* setters[3] = {};
@@ -1072,14 +1097,20 @@ void remove_resource_streams(
 }  // namespace
 
 void krpc_stream_task(const char* host, unsigned short port) {
+    std::uint32_t last_traffic_update_ms =
+        to_ms_since_boot(get_absolute_time());
     while (true) {
+        update_traffic_display(to_ms_since_boot(get_absolute_time()),
+                               last_traffic_update_ms);
         received_bytes.clear();
         pending_stream_updates.clear();
         next_request_id = 1;
+        status_display_set_krpc_status("CONNECTING");
         std::printf("Connecting to kRPC at %s:%u...\n", host, port);
         struct tcp_pcb* pcb = connect_tcp(host, port);
         if (pcb == nullptr) {
             std::printf("kRPC connection failed\n");
+            status_display_set_krpc_status("OFFLINE");
             sleep_ms(5000);
             continue;
         }
@@ -1087,6 +1118,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
         if (!send_framed(pcb,
                          encode_connection_request("KCAN Controller"))) {
             std::printf("kRPC handshake send failed\n");
+            status_display_set_krpc_status("OFFLINE");
             tcp_abort(pcb);
             sleep_ms(5000);
             continue;
@@ -1096,11 +1128,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
         if (!receive_framed(pcb, handshake) ||
             !parse_connection_response(handshake)) {
             std::printf("kRPC handshake failed\n");
+            status_display_set_krpc_status("OFFLINE");
             tcp_abort(pcb);
             sleep_ms(5000);
             continue;
         }
         std::printf("kRPC connected\n");
+        status_display_set_krpc_status("CONNECTED");
 
         std::uint64_t scene_stream = 0;
         std::uint64_t active_vessel_stream = 0;
@@ -1109,6 +1143,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             !add_stream(pcb, "SpaceCenter", "get_ActiveVessel", {},
                         active_vessel_stream)) {
             std::printf("Failed to add kRPC streams\n");
+            status_display_set_krpc_status("ERROR");
             tcp_abort(pcb);
             sleep_ms(5000);
             continue;
@@ -1333,15 +1368,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                 return;
             }
 
-            const float deadband =
-                event.joystick == kcan::Joystick::Rotation
-                    ? kRotationDeadband
-                    : kTranslationDeadband;
-            const float x = apply_deadband(event.x, deadband);
-            const float y = apply_deadband(event.y, deadband);
-            const float z = apply_deadband(event.z, deadband);
             if (!send_joystick_axes(pcb, control_object_id, event.joystick,
-                                    x, y, z)) {
+                                    event.x, event.y, event.z)) {
                 std::printf("Failed to apply %s joystick axes\n",
                             event.joystick == kcan::Joystick::Rotation
                                 ? "rotation"
@@ -1352,7 +1380,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             joystick_last_update_ms[index] =
                 to_ms_since_boot(get_absolute_time());
             joystick_input_active[index] =
-                x != 0.0f || y != 0.0f || z != 0.0f;
+                event.x != 0.0f || event.y != 0.0f || event.z != 0.0f;
         };
 
         auto clear_stale_joystick_axes = [&]() {
@@ -1384,6 +1412,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
         };
 
         while (true) {
+            update_traffic_display(to_ms_since_boot(get_absolute_time()),
+                                   last_traffic_update_ms);
             kcan::JoystickEvent joystick_event{};
             while (can_receive_joystick_event(joystick_event)) {
                 apply_joystick_event(joystick_event);

@@ -37,7 +37,8 @@ Keep the protocol handling independent of the selected MCU and CAN driver:
    unknown or malformed frames; do not reinterpret unsupported message types.
 3. Encode module input as the appropriate KCAN event and transmit it on the
    bus. Use the specified priorities, payload layouts, byte order, and sequence
-   fields.
+   fields. Apply hardware-specific input calibration, such as joystick
+   deadbands, in the producing module before encoding its event.
 4. Keep CAN servicing responsive. Avoid blocking bus processing for display
    updates, input debounce, or other slow hardware operations.
 
@@ -48,6 +49,8 @@ implementations can follow the language-neutral layouts in
 
 The [navball module](../modules/navball/README.md) demonstrates this boundary
 with an abstract display interface and a separate ESP-IDF hardware target.
+The [joystick module](../modules/joystick/README.md) provides a hardware-
+independent input core; its deadband settings are owned by the module.
 
 ## Message roles
 

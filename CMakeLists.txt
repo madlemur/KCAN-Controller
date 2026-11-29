@@ -63,6 +63,7 @@ add_executable(KCAN-Controller
         KCAN-Controller.cpp
         can_controller.cpp
         krpc_stream.cpp
+        status_display.cpp
 )
 
 pico_set_program_name(KCAN-Controller "KCAN-Controller")
@@ -76,20 +77,12 @@ set(WIFI_SSID "YourNetworkName" CACHE STRING "Wi-Fi network SSID")
 set(WIFI_PASSWORD "YourNetworkPassword" CACHE STRING "Wi-Fi network Password")
 set(KRPC_HOST "192.168.1.100" CACHE STRING "kRPC server host")
 set(KRPC_PORT "50000" CACHE STRING "kRPC server TCP port")
-set(ROTATION_DEADBAND "0.05" CACHE STRING
-    "Rotational joystick axial deadband (0 <= value < 1)")
-set(TRANSLATION_DEADBAND "0.05" CACHE STRING
-    "Translational joystick axial deadband (0 <= value < 1)")
+set(OLED_I2C_BUS "0" CACHE STRING "I2C bus for the SH1106 OLED (0 or 1)")
+set(OLED_I2C_SDA_PIN "4" CACHE STRING "OLED I2C SDA GPIO")
+set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
+set(OLED_I2C_ADDRESS "0x3C" CACHE STRING "SH1106 I2C address")
 set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
     "Time without joystick samples before clearing its axes (milliseconds)")
-
-foreach(deadband ROTATION_DEADBAND TRANSLATION_DEADBAND)
-    if(NOT "${${deadband}}" MATCHES
-       "^([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$" OR
-       "${${deadband}}" LESS 0 OR "${${deadband}}" GREATER_EQUAL 1)
-        message(FATAL_ERROR "${deadband} must be a number in [0, 1)")
-    endif()
-endforeach()
 
 if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
    JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
@@ -103,9 +96,11 @@ target_compile_definitions(KCAN-Controller PRIVATE WIFI_PASSWORD=\"${WIFI_PASSWO
 target_compile_definitions(KCAN-Controller PRIVATE KRPC_HOST=\"${KRPC_HOST}\") #"
 target_compile_definitions(KCAN-Controller PRIVATE KRPC_PORT=${KRPC_PORT})
 target_compile_definitions(KCAN-Controller PRIVATE
-    KCAN_ROTATION_DEADBAND=${ROTATION_DEADBAND}
-    KCAN_TRANSLATION_DEADBAND=${TRANSLATION_DEADBAND}
     KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
+    OLED_I2C_BUS=${OLED_I2C_BUS}
+    OLED_I2C_SDA_PIN=${OLED_I2C_SDA_PIN}
+    OLED_I2C_SCL_PIN=${OLED_I2C_SCL_PIN}
+    OLED_I2C_ADDRESS=${OLED_I2C_ADDRESS}
 )
 
 # Add the standard library to the build
@@ -120,6 +115,7 @@ target_include_directories(KCAN-Controller PRIVATE
 # Add any user requested libraries
 target_link_libraries(KCAN-Controller 
         hardware_spi
+        hardware_i2c
         pico_multicore
         pico_cyw43_arch_lwip_threadsafe_background
         mcp2515

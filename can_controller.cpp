@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "can_controller.h"
+#include "status_display.h"
 
 #include <cstdio>
 
@@ -51,9 +52,12 @@ JoystickMailboxSlot joystick_mailbox[2] = {};
 std::atomic<bool> can_message_queue_ready{false};
 std::atomic<std::uint32_t> flight_altitude_cm{0};
 std::atomic<std::uint32_t> flight_speed_cm_per_s{0};
+std::atomic<std::uint32_t> can_rx_frames{0};
+std::atomic<std::uint32_t> can_tx_frames{0};
 
 [[noreturn]] void stop_on_can_error(const char* message) {
     std::printf("%s\n", message);
+    status_display_set_can_status("ERROR");
     while (true) {
         sleep_ms(1000);
     }
@@ -85,6 +89,8 @@ void transmit_protocol_frame(MCP2515& can,
     }
     if (can.sendMessage(&tx_frame) != MCP2515::ERROR_OK) {
         std::printf("%s\n", error_message);
+    } else {
+        can_tx_frames.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -157,6 +163,12 @@ void can_set_flight_speed(std::uint32_t speed_cm_per_s) {
                                 std::memory_order_release);
 }
 
+void can_take_traffic_counts(std::uint32_t& rx_frames,
+                             std::uint32_t& tx_frames) {
+    rx_frames = can_rx_frames.exchange(0, std::memory_order_acq_rel);
+    tx_frames = can_tx_frames.exchange(0, std::memory_order_acq_rel);
+}
+
 void can_core_task() {
     MCP2515 can0(spi0, PIN_CS, PIN_MOSI, PIN_MISO, PIN_SCK, 10000000);
     if (can0.reset() != MCP2515::ERROR_OK) {
@@ -169,6 +181,7 @@ void can_core_task() {
         stop_on_can_error("Failed to enter Normal mode");
     }
     std::printf("CAN interface initialized\n");
+    status_display_set_can_status("READY");
 
     struct can_frame rx_frame{};
     std::uint32_t last_telemetry_ms = 0;
@@ -223,6 +236,7 @@ void can_core_task() {
         }
 
         if (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
+            can_rx_frames.fetch_add(1, std::memory_order_relaxed);
             if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
                 std::printf("Received CAN frame with invalid payload length\n");
                 continue;

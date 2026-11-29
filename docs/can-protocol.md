@@ -370,12 +370,13 @@ format described above. The sequence is little-endian, may wrap, and is tracked
 independently for each joystick. Rotation maps X/Y/Z to kRPC Pitch/Yaw/Roll;
 Translation maps X/Y/Z to Right/Up/Forward.
 
-The firmware applies an independent axial deadband to each axis, then linearly
-remaps the remaining range to fill `0.0` through `1.0` in magnitude. For
-example, with deadband `0.05`, inputs in `[-0.05, 0.05]` become zero, while
-`0.525` maps to `0.5`. The CMake cache variables `ROTATION_DEADBAND` and
-`TRANSLATION_DEADBAND` configure each stick's deadband; both default to `0.05`
-and must be in `[0, 1)`.
+The joystick input module applies an independent axial deadband to each axis,
+then linearly remaps the remaining range to fill `0.0` through `1.0` in
+magnitude. For example, with deadband `0.05`, inputs in `[-0.05, 0.05]` become
+zero, while `0.525` maps to `0.5`. Its `ROTATION_DEADBAND` and
+`TRANSLATION_DEADBAND` CMake options configure each stick's deadband; both
+default to `0.05` and must be in `[0, 1)`. The controller forwards the
+normalized values it receives without applying another deadband.
 If one joystick has not received a sample for `JOYSTICK_TIMEOUT_MS`, its three
 kRPC axes are reset to zero; the default timeout is 500 ms. Samples are
 coalesced per joystick between CAN reception and kRPC processing, so delayed

@@ -9,6 +9,8 @@ The MCU-neutral contract for adding independent CAN display and input modules
 is in [docs/module-contract.md](docs/module-contract.md).
 The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
+The hardware-independent joystick input module is in
+[modules/joystick/README.md](modules/joystick/README.md).
 
 ## Requirements
 
@@ -34,9 +36,21 @@ cmake --build build
 The firmware image is generated at `build/KCAN-Controller.uf2`. The `build/`
 directory is ignored by Git; do not commit local credentials or build caches.
 
-Joystick axial deadbands can be configured with `ROTATION_DEADBAND` and
-`TRANSLATION_DEADBAND` (both default to `0.05`). The joystick stale-input
-timeout is configurable with `JOYSTICK_TIMEOUT_MS` (default `500`).
+Joystick axial deadbands are configured by the joystick input module (both
+default to `0.05`). The controller's joystick stale-input timeout is
+configurable with `JOYSTICK_TIMEOUT_MS` (default `500`).
+
+## OLED status display
+
+An SH1106-compatible 128x64 I2C OLED displays Wi-Fi state, IP address, kRPC
+state, CAN readiness, and network/CAN traffic rates. Rates update every two
+seconds: network TCP payload bytes per second and CAN frames per second,
+aggregated across receive and transmit traffic. Rates above 999 display as
+`MAX`. Connect the display to 3.3 V and GND, SDA to GP4, and SCL to GP5; the
+default I2C bus is 0 and the default address is `0x3C`.
+Configure `OLED_I2C_BUS`, `OLED_I2C_SDA_PIN`, `OLED_I2C_SCL_PIN`, and
+`OLED_I2C_ADDRESS` at CMake configure time to match different wiring or address.
+The controller continues to run if the display is not detected.
 
 ## Tests
 
