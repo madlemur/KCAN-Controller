@@ -4,12 +4,52 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "kcan/protocol.h"
+#include "krpc/wire.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 
 int main() {
+    {
+        std::vector<std::uint8_t> wire;
+        krpc::append_varint(wire, 300);
+        assert(wire.size() == 2);
+        assert(wire[0] == 0xAC && wire[1] == 0x02);
+
+        std::size_t position = 0;
+        std::uint64_t decoded = 0;
+        assert(krpc::read_varint(wire.data(), wire.size(),
+                                 position, decoded));
+        assert(decoded == 300);
+        assert(position == wire.size());
+
+        const std::uint8_t truncated[] = {0x80};
+        position = 0;
+        assert(!krpc::read_varint(truncated, 1, position, decoded));
+
+        wire.clear();
+        krpc::append_string(wire, 2, "KCAN");
+        krpc::append_u32_field(wire, 4, 2);
+
+        krpc::FieldReader reader(wire.data(), wire.size());
+        std::uint32_t field = 0;
+        std::uint32_t wire_type = 0;
+        assert(reader.next(field, wire_type));
+        assert(field == 2 && wire_type == 2);
+        const std::uint8_t* bytes = nullptr;
+        std::size_t bytes_length = 0;
+        assert(reader.read_bytes(bytes, bytes_length));
+        assert(bytes_length == 4);
+        assert(std::memcmp(bytes, "KCAN", 4) == 0);
+        assert(reader.next(field, wire_type));
+        assert(field == 4 && wire_type == 0);
+        std::uint64_t value = 0;
+        assert(reader.read_varint(value));
+        assert(value == 2);
+        assert(reader.done());
+    }
+
     kcan::Frame frame = {};
     kcan::Telemetry telemetry = {123456789, 987654};
     assert(kcan::encode_telemetry(telemetry, frame));

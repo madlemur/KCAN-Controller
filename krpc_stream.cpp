@@ -7,6 +7,7 @@
 
 #include "can_controller.h"
 #include "kcan/protocol.h"
+#include "krpc/wire.h"
 #include "status_display.h"
 
 #include "lwip/inet.h"
@@ -114,32 +115,16 @@ bool accept_sequence(SequenceTracker& tracker, std::uint16_t sequence) {
 }
 
 void append_u32(Buffer& buffer, std::uint32_t value) {
-    for (std::uint8_t i = 0; i < 4; ++i) {
-        buffer.data.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
-    }
+    krpc::append_u32(buffer.data, value);
 }
 
 void append_varint(Buffer& buffer, std::uint64_t value) {
-    do {
-        std::uint8_t byte = static_cast<std::uint8_t>(value & 0x7F);
-        value >>= 7;
-        if (value != 0) {
-            byte |= 0x80;
-        }
-        buffer.data.push_back(byte);
-    } while (value != 0);
-}
-
-void append_key(Buffer& buffer, std::uint32_t field,
-                std::uint32_t wire_type) {
-    append_varint(buffer, (static_cast<std::uint64_t>(field) << 3) | wire_type);
+    krpc::append_varint(buffer.data, value);
 }
 
 void append_bytes(Buffer& buffer, std::uint32_t field,
                   const std::uint8_t* value, std::size_t length) {
-    append_key(buffer, field, 2);
-    append_varint(buffer, length);
-    buffer.data.insert(buffer.data.end(), value, value + length);
+    krpc::append_bytes(buffer.data, field, value, length);
 }
 
 void append_bytes(Buffer& buffer, std::uint32_t field,
@@ -149,75 +134,22 @@ void append_bytes(Buffer& buffer, std::uint32_t field,
 
 void append_string(Buffer& buffer, std::uint32_t field,
                    const char* value) {
-    append_bytes(buffer, field,
-                 reinterpret_cast<const std::uint8_t*>(value),
-                 std::strlen(value));
+    krpc::append_string(buffer.data, field, value);
 }
 
 void append_u32_field(Buffer& buffer, std::uint32_t field,
                       std::uint32_t value) {
-    append_key(buffer, field, 0);
-    append_varint(buffer, value);
+    krpc::append_u32_field(buffer.data, field, value);
 }
 
 void append_u64_field(Buffer& buffer, std::uint32_t field,
                       std::uint64_t value) {
-    append_key(buffer, field, 0);
-    append_varint(buffer, value);
+    krpc::append_u64_field(buffer.data, field, value);
 }
 
-bool read_varint(const std::uint8_t* data, std::size_t length,
-                 std::size_t& position, std::uint64_t& value) {
-    value = 0;
-    unsigned int shift = 0;
-    while (position < length && shift < 64) {
-        const std::uint8_t byte = data[position++];
-        value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
-        if ((byte & 0x80) == 0) {
-            return true;
-        }
-        shift += 7;
-    }
-    return false;
-}
-
-bool read_bytes_field(const std::uint8_t* data, std::size_t length,
-                      std::size_t& position, const std::uint8_t*& value,
-                      std::size_t& value_length) {
-    std::uint64_t size = 0;
-    if (!read_varint(data, length, position, size) ||
-        position + size > length) {
-        return false;
-    }
-    value = data + position;
-    value_length = static_cast<std::size_t>(size);
-    position += value_length;
-    return true;
-}
-
-bool skip_field(const std::uint8_t* data, std::size_t length,
-                std::size_t& position, std::uint32_t wire_type) {
-    std::uint64_t value = 0;
-    if (wire_type == 0) {
-        return read_varint(data, length, position, value);
-    }
-    if (wire_type == 1) {
-        if (position + 8 > length) return false;
-        position += 8;
-        return true;
-    }
-    if (wire_type == 2) {
-        const std::uint8_t* bytes = nullptr;
-        std::size_t bytes_length = 0;
-        return read_bytes_field(data, length, position, bytes, bytes_length);
-    }
-    if (wire_type == 5) {
-        if (position + 4 > length) return false;
-        position += 4;
-        return true;
-    }
-    return false;
-}
+using krpc::read_varint;
+using krpc::read_bytes_field;
+using krpc::skip_field;
 
 bool encode_procedure_call(const char* service, const char* procedure,
                            const std::vector<Buffer>& arguments,
@@ -258,12 +190,9 @@ Buffer encode_connection_request(const char* name) {
     return message;
 }
 
-void append_varint_struct(std::vector<std::uint8_t>& data,
-                          std::uint64_t value);
-
 bool send_framed(struct tcp_pcb* pcb, const Buffer& message) {
     std::vector<std::uint8_t> framed;
-    append_varint_struct(framed, message.data.size());
+    krpc::append_varint(framed, message.data.size());
     framed.insert(framed.end(), message.data.begin(), message.data.end());
     cyw43_arch_lwip_begin();
     if (tcp_sndbuf(pcb) < framed.size()) {
@@ -285,18 +214,6 @@ void abort_tcp(struct tcp_pcb* pcb) {
     cyw43_arch_lwip_begin();
     tcp_abort(pcb);
     cyw43_arch_lwip_end();
-}
-
-void append_varint_struct(std::vector<std::uint8_t>& data,
-                          std::uint64_t value) {
-    do {
-        std::uint8_t byte = static_cast<std::uint8_t>(value & 0x7F);
-        value >>= 7;
-        if (value != 0) {
-            byte |= 0x80;
-        }
-        data.push_back(byte);
-    } while (value != 0);
 }
 
 err_t tcp_connected_callback(void* arg, struct tcp_pcb* pcb, err_t err) {
