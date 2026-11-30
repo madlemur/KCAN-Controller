@@ -139,6 +139,22 @@ ID:   08010001
 Data: 15 CD 5B 07 06 12 0F 00
 ```
 
+### Navball edge-readout telemetry
+
+These telemetry frames use the indicated signal IDs and are sent every 250 ms
+while in Flight:
+
+| Signal ID | Length | Payload |
+|---:|---:|---|
+| `0x0101` | 1 | Status flags: bit 0 SAS active, bit 1 RCS active, bit 2 has target |
+| `0x0103` | 4 | IEEE-754 `float32` maneuver delta-v in m/s |
+| `0x0110` | 8 | `uint32` altitude in cm followed by signed `int32` vertical speed in cm/s |
+| `0x0112` | 1 | Unsigned current stage |
+
+Multi-byte values are little-endian. Unknown status flag bits are reserved and
+must be zero. The navball receiver displays `NO CAN` if no CAN frame has been
+received for 500 ms; this is a receiver-local timeout, not a protocol field.
+
 ## Vector3
 
 Each Vector3 frame is a normalized three-component vector.

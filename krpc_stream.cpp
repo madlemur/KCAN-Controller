@@ -803,6 +803,97 @@ bool decode_float(const Buffer& value, float& decoded) {
     return std::isfinite(static_cast<double>(decoded));
 }
 
+bool decode_first_object_id(const Buffer& encoded, std::uint64_t& object_id) {
+    std::size_t position = 0;
+    object_id = 0;
+    while (position < encoded.data.size()) {
+        std::uint64_t key = 0;
+        if (!read_varint(encoded.data.data(), encoded.data.size(), position,
+                         key)) {
+            return false;
+        }
+        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
+        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
+        if (field == 1 && wire_type == 2) {
+            const std::uint8_t* item = nullptr;
+            std::size_t item_length = 0;
+            if (!read_bytes_field(encoded.data.data(), encoded.data.size(),
+                                  position, item, item_length)) {
+                return false;
+            }
+
+            std::size_t item_position = 0;
+            while (item_position < item_length) {
+                std::uint64_t item_key = 0;
+                if (!read_varint(item, item_length, item_position, item_key)) {
+                    return false;
+                }
+                const std::uint32_t item_field =
+                    static_cast<std::uint32_t>(item_key >> 3);
+                const std::uint32_t item_wire =
+                    static_cast<std::uint32_t>(item_key & 7);
+                if (item_field == 1 && item_wire == 0) {
+                    return read_varint(item, item_length, item_position,
+                                       object_id);
+                }
+                if (!skip_field(item, item_length, item_position, item_wire)) {
+                    return false;
+                }
+            }
+
+            item_position = 0;
+            return read_varint(item, item_length, item_position, object_id);
+        }
+        if (!skip_field(encoded.data.data(), encoded.data.size(), position,
+                        wire_type)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool decode_vector_magnitude(const Buffer& encoded, double& magnitude) {
+    double components[3] = {};
+    bool found[3] = {};
+    std::size_t position = 0;
+    while (position < encoded.data.size()) {
+        std::uint64_t key = 0;
+        if (!read_varint(encoded.data.data(), encoded.data.size(), position,
+                         key)) {
+            return false;
+        }
+        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
+        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
+        if (field >= 1 && field <= 3 && wire_type == 1) {
+            if (position + sizeof(std::uint64_t) > encoded.data.size()) {
+                return false;
+            }
+            std::uint64_t bits = 0;
+            for (std::size_t i = 0; i < sizeof(bits); ++i) {
+                bits |= static_cast<std::uint64_t>(encoded.data[position + i])
+                        << (i * 8);
+            }
+            position += sizeof(bits);
+            const std::size_t component = field - 1;
+            std::memcpy(&components[component], &bits, sizeof(bits));
+            found[component] = true;
+        } else if (!skip_field(encoded.data.data(), encoded.data.size(),
+                               position, wire_type)) {
+            return false;
+        }
+    }
+    if (!found[0] || !found[1] || !found[2] ||
+        !std::isfinite(components[0]) || !std::isfinite(components[1]) ||
+        !std::isfinite(components[2])) {
+        return false;
+    }
+
+    magnitude = std::sqrt(components[0] * components[0] +
+                          components[1] * components[1] +
+                          components[2] * components[2]);
+    return std::isfinite(magnitude);
+}
+
 bool parse_resource_names(const Buffer& encoded,
                           std::vector<std::string>& names) {
     std::vector<std::string> decoded_names;
@@ -1151,6 +1242,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
         std::uint64_t altitude_stream = 0;
         std::uint64_t speed_stream = 0;
+        std::uint64_t vertical_speed_stream = 0;
+        std::uint64_t sas_stream = 0;
+        std::uint64_t rcs_stream = 0;
+        std::uint64_t target_stream = 0;
+        std::uint64_t stage_stream = 0;
+        std::uint64_t nodes_stream = 0;
+        std::uint64_t maneuver_delta_v_stream = 0;
+        std::uint64_t maneuver_node_id = 0;
         std::uint64_t active_vessel_id = 0;
         std::uint64_t resources_id = 0;
         std::uint64_t control_object_id = 0;
@@ -1158,6 +1257,9 @@ void krpc_stream_task(const char* host, unsigned short port) {
             std::numeric_limits<std::uint32_t>::max();
         bool flight_streams_added = false;
         bool extended_action_groups_available = false;
+        bool sas_active = false;
+        bool rcs_active = false;
+        bool has_target = false;
         std::uint16_t catalog_generation = 0;
         std::vector<std::uint64_t> flight_stream_ids;
         std::vector<ResourceStream> resource_streams;
@@ -1179,13 +1281,32 @@ void krpc_stream_task(const char* host, unsigned short port) {
             remove_resource_streams(pcb, resource_streams);
             resource_streams.clear();
             resource_readings.clear();
+            if (maneuver_delta_v_stream != 0 &&
+                !remove_stream(pcb, maneuver_delta_v_stream)) {
+                std::printf("Failed to remove maneuver delta-v stream\n");
+            }
+            maneuver_delta_v_stream = 0;
+            maneuver_node_id = 0;
             remove_streams(pcb, flight_stream_ids);
             flight_stream_ids.clear();
             altitude_stream = 0;
             speed_stream = 0;
+            vertical_speed_stream = 0;
+            sas_stream = 0;
+            rcs_stream = 0;
+            target_stream = 0;
+            stage_stream = 0;
+            nodes_stream = 0;
             resources_id = 0;
             control_object_id = 0;
             active_vessel_id = 0;
+            sas_active = false;
+            rcs_active = false;
+            has_target = false;
+            can_set_navball_status({false, false, false});
+            can_set_flight_vertical_speed(0);
+            can_set_maneuver_delta_v_cm_per_s(0);
+            can_set_current_stage(0);
             joystick_input_active.fill(false);
             flight_streams_added = false;
             extended_action_groups_available = false;
@@ -1218,8 +1339,29 @@ void krpc_stream_task(const char* host, unsigned short port) {
                 return false;
             }
             flight_stream_ids.push_back(speed_stream);
+            if (add_stream(pcb, "SpaceCenter",
+                           "Flight_get_VerticalSpeed",
+                           {encode_object_argument(flight_object_id)},
+                           vertical_speed_stream)) {
+                flight_stream_ids.push_back(vertical_speed_stream);
+            } else {
+                std::printf("Vertical speed stream unavailable\n");
+            }
             active_vessel_id = vessel_id;
             flight_streams_added = true;
+
+            auto add_optional_stream = [&](const char* procedure,
+                                           std::uint64_t object_id,
+                                           std::uint64_t& stream_id) {
+                if (!add_stream(pcb, "SpaceCenter", procedure,
+                                {encode_object_argument(object_id)},
+                                stream_id)) {
+                    std::printf("%s stream unavailable\n", procedure);
+                    return false;
+                }
+                flight_stream_ids.push_back(stream_id);
+                return true;
+            };
 
             Buffer control_result;
             if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
@@ -1241,6 +1383,17 @@ void krpc_stream_task(const char* host, unsigned short port) {
             } else {
                 std::printf("Failed to obtain vessel control interface\n");
             }
+            if (control_object_id != 0) {
+                add_optional_stream("Control_get_SAS", control_object_id,
+                                    sas_stream);
+                add_optional_stream("Control_get_RCS", control_object_id,
+                                    rcs_stream);
+                add_optional_stream("Control_get_CurrentStage",
+                                    control_object_id, stage_stream);
+                add_optional_stream("Control_get_Nodes", control_object_id,
+                                    nodes_stream);
+            }
+            add_optional_stream("Vessel_get_Target", vessel_id, target_stream);
 
             std::vector<std::string> names;
             if (!load_resource_names(pcb, vessel_id, resources_id, names)) {
@@ -1570,6 +1723,85 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
+                        }
+                    } else if (stream_id == sas_stream &&
+                               !stream_is_null &&
+                               !stream_value.data.empty()) {
+                        sas_active = decode_u64(stream_value) != 0;
+                        can_set_navball_status(
+                            {sas_active, rcs_active, has_target});
+                    } else if (stream_id == rcs_stream &&
+                               !stream_is_null &&
+                               !stream_value.data.empty()) {
+                        rcs_active = decode_u64(stream_value) != 0;
+                        can_set_navball_status(
+                            {sas_active, rcs_active, has_target});
+                    } else if (stream_id == target_stream) {
+                        has_target = !stream_is_null &&
+                                     !stream_value.data.empty() &&
+                                     decode_u64(stream_value) != 0;
+                        can_set_navball_status(
+                            {sas_active, rcs_active, has_target});
+                    } else if (stream_id == vertical_speed_stream &&
+                               !stream_is_null &&
+                               !stream_value.data.empty()) {
+                        const double speed =
+                            decode_double(stream_value) * 100.0;
+                        if (std::isfinite(speed) &&
+                            speed >= std::numeric_limits<std::int32_t>::min() &&
+                            speed <= std::numeric_limits<std::int32_t>::max()) {
+                            can_set_flight_vertical_speed(
+                                static_cast<std::int32_t>(std::round(speed)));
+                        }
+                    } else if (stream_id == stage_stream &&
+                               !stream_is_null &&
+                               !stream_value.data.empty()) {
+                        const std::uint64_t stage = decode_u64(stream_value);
+                        if (stage <= UINT8_MAX) {
+                            can_set_current_stage(
+                                static_cast<std::uint8_t>(stage));
+                        }
+                    } else if (stream_id == nodes_stream) {
+                        std::uint64_t new_node_id = 0;
+                        if (!stream_is_null && !stream_value.data.empty() &&
+                            !decode_first_object_id(stream_value,
+                                                    new_node_id)) {
+                            std::printf("Received invalid maneuver node list\n");
+                            continue;
+                        }
+                        if (new_node_id != maneuver_node_id) {
+                            if (maneuver_delta_v_stream != 0 &&
+                                !remove_stream(pcb,
+                                               maneuver_delta_v_stream)) {
+                                std::printf(
+                                    "Failed to replace maneuver delta-v stream\n");
+                            }
+                            maneuver_delta_v_stream = 0;
+                            maneuver_node_id = new_node_id;
+                            can_set_maneuver_delta_v_cm_per_s(0);
+                            if (maneuver_node_id != 0 &&
+                                !add_stream(
+                                    pcb, "SpaceCenter",
+                                    "ManeuverNode_get_DeltaV",
+                                    {encode_object_argument(maneuver_node_id)},
+                                    maneuver_delta_v_stream)) {
+                                std::printf(
+                                    "Maneuver delta-v stream unavailable\n");
+                                maneuver_delta_v_stream = 0;
+                            }
+                        }
+                    } else if (stream_id == maneuver_delta_v_stream &&
+                               !stream_is_null &&
+                               !stream_value.data.empty()) {
+                        double delta_v = 0.0;
+                        if (decode_vector_magnitude(stream_value, delta_v) &&
+                            delta_v >= 0.0 &&
+                            delta_v * 100.0 <= UINT32_MAX) {
+                            can_set_maneuver_delta_v_cm_per_s(
+                                static_cast<std::uint32_t>(
+                                    std::round(delta_v * 100.0)));
+                        } else {
+                            std::printf("Received invalid maneuver delta-v\n");
                         }
                     } else if (stream_id == altitude_stream &&
                                flight_streams_added &&

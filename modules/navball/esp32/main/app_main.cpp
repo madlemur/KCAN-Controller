@@ -6,22 +6,33 @@
 #include "lcd_display.h"
 #include "navball_module.h"
 
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 #include "driver/twai.h"
+#include "freertos/queue.h"
+#endif
+
 #include "esp_err.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
+#include <atomic>
+#endif
 
 namespace {
 
 constexpr char kTag[] = "kcan_navball";
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 constexpr std::size_t kFrameQueueLength = 64;
+std::atomic<TickType_t> last_can_rx_ticks{0};
+#endif
 constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(100);
 
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 QueueHandle_t frame_queue = nullptr;
 
 bool is_navball_frame(const twai_message_t& message) {
@@ -47,6 +58,8 @@ void can_receive_task(void*) {
             ESP_LOGE(kTag, "TWAI receive failed: %s", esp_err_to_name(result));
             continue;
         }
+        last_can_rx_ticks.store(xTaskGetTickCount(),
+                                std::memory_order_relaxed);
         if (!is_navball_frame(message)) {
             continue;
         }
@@ -62,14 +75,112 @@ void can_receive_task(void*) {
         }
     }
 }
+#endif
+
+#if CONFIG_KCAN_NAVBALL_DEMO_MODE
+void feed_demo_frames(kcan::modules::NavballModule& navball,
+                      std::uint32_t sample) {
+    kcan::Frame frame{};
+    if (sample == 0) {
+        const kcan::SceneChange scene = {kcan::Scene::Flight};
+        if (!kcan::encode_scene_change(scene, frame)) {
+            ESP_LOGE(kTag, "Unable to encode demo scene");
+            abort();
+        }
+        navball.on_frame(frame);
+    }
+
+    const kcan::Telemetry telemetry = {
+        1000000 + (sample % 10000) * 125,
+        25000 + (sample % 100) * 125,
+    };
+    if (!kcan::encode_telemetry(telemetry, frame)) {
+        ESP_LOGE(kTag, "Unable to encode demo telemetry");
+        abort();
+    }
+    navball.on_frame(frame);
+
+    const kcan::NavballStatus status = {
+        true, (sample / 20) % 2 == 0, true,
+    };
+    if (!kcan::encode_navball_status(status, frame)) {
+        ESP_LOGE(kTag, "Unable to encode demo navball status");
+        abort();
+    }
+    navball.on_frame(frame);
+
+    const std::int32_t vertical_speed =
+        (static_cast<std::int32_t>(sample % 101) - 50) * 125;
+    if (!kcan::encode_navball_flight_readout(
+            {telemetry.altitude_cm, vertical_speed}, frame)) {
+        ESP_LOGE(kTag, "Unable to encode demo flight readout");
+        abort();
+    }
+    navball.on_frame(frame);
+
+    if (!kcan::encode_navball_maneuver_delta_v(
+            {1250.0f - static_cast<float>(sample % 100) * 2.5f}, frame)) {
+        ESP_LOGE(kTag, "Unable to encode demo maneuver delta-v");
+        abort();
+    }
+    navball.on_frame(frame);
+
+    if (!kcan::encode_navball_stage({3}, frame)) {
+        ESP_LOGE(kTag, "Unable to encode demo stage");
+        abort();
+    }
+    navball.on_frame(frame);
+
+    const float angle = static_cast<float>(sample) * 0.06f;
+    const float x = std::cos(angle);
+    const float y = std::sin(angle);
+    const std::uint16_t signal_ids[] = {
+        kcan::kNavballProgradeSignalId,
+        kcan::kNavballRetrogradeSignalId,
+        kcan::kNavballTargetSignalId,
+        kcan::kNavballAntiTargetSignalId,
+        kcan::kNavballManeuverSignalId,
+    };
+    const kcan::NormalizedVector3 vectors[] = {
+        {x, y, 0.55f},
+        {-x, -y, -0.55f},
+        {0.65f * x, 0.65f * y, 0.4f},
+        {-0.65f * x, -0.65f * y, -0.4f},
+        {0.35f * std::sin(angle * 0.6f),
+         0.8f * std::cos(angle * 0.6f), -0.25f},
+    };
+    for (std::size_t index = 0; index < 5; ++index) {
+        if (!kcan::encode_vector3(signal_ids[index], vectors[index], frame)) {
+            ESP_LOGE(kTag, "Unable to encode demo navball marker");
+            abort();
+        }
+        navball.on_frame(frame);
+    }
+}
+#endif
 
 void navball_task(void* task_argument) {
     auto* display = static_cast<LcdDisplay*>(task_argument);
     kcan::modules::NavballModule navball(*display);
+#if CONFIG_KCAN_NAVBALL_DEMO_MODE
+    std::uint32_t sample = 0;
+    TickType_t last_wake = xTaskGetTickCount();
+    while (true) {
+        feed_demo_frames(navball, sample++);
+        navball.render();
+        vTaskDelayUntil(&last_wake, kUiPeriod);
+    }
+#else
     navball.render();
 
     TickType_t last_wake = xTaskGetTickCount();
     while (true) {
+        const TickType_t now = xTaskGetTickCount();
+        const TickType_t last_rx =
+            last_can_rx_ticks.load(std::memory_order_relaxed);
+        navball.set_can_link_stale(
+            static_cast<TickType_t>(now - last_rx) >= pdMS_TO_TICKS(500));
+
         kcan::Frame frame{};
         if (xQueueReceive(frame_queue, &frame, kUiPeriod) == pdTRUE) {
             navball.on_frame(frame);
@@ -82,8 +193,10 @@ void navball_task(void* task_argument) {
         }
         vTaskDelayUntil(&last_wake, kUiPeriod);
     }
+#endif
 }
 
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 void start_can() {
     if (CONFIG_KCAN_NAVBALL_CAN_TX_GPIO < 0 ||
         CONFIG_KCAN_NAVBALL_CAN_RX_GPIO < 0) {
@@ -103,18 +216,26 @@ void start_can() {
                                         &filter_config));
     ESP_ERROR_CHECK(twai_start());
 }
+#endif
 
 }  // namespace
 
 extern "C" void app_main() {
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
     frame_queue = xQueueCreate(kFrameQueueLength, sizeof(kcan::Frame));
     if (frame_queue == nullptr) {
         ESP_LOGE(kTag, "Unable to allocate CAN frame queue");
         abort();
     }
+#endif
 
     static LcdDisplay display;
     ESP_ERROR_CHECK(display.init());
+#if CONFIG_KCAN_NAVBALL_DEMO_MODE
+    ESP_LOGW(kTag, "Display demo mode enabled; CAN hardware is not started");
+#else
+    last_can_rx_ticks.store(xTaskGetTickCount(),
+                            std::memory_order_relaxed);
     start_can();
 
     if (xTaskCreate(can_receive_task, "kcan_can_rx", 4096, nullptr, 10,
@@ -122,6 +243,7 @@ extern "C" void app_main() {
         ESP_LOGE(kTag, "Unable to start CAN receive task");
         abort();
     }
+#endif
     if (xTaskCreate(navball_task, "kcan_navball", 8192, &display, 5,
                     nullptr) != pdPASS) {
         ESP_LOGE(kTag, "Unable to start navball task");

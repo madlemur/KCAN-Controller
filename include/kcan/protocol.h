@@ -15,6 +15,10 @@ namespace kcan {
 constexpr std::uint32_t kExtendedIdMask = 0x1FFFFFFFUL;
 constexpr std::uint8_t kMaxPayloadBytes = 8;
 constexpr std::uint16_t kVesselTelemetrySignalId = 1;
+constexpr std::uint16_t kNavballStatusSignalId = 0x0101;
+constexpr std::uint16_t kNavballManeuverDeltaVSignalId = 0x0103;
+constexpr std::uint16_t kNavballFlightReadoutSignalId = 0x0110;
+constexpr std::uint16_t kNavballStageSignalId = 0x0112;
 constexpr std::uint16_t kNavballProgradeSignalId = 1;
 constexpr std::uint16_t kNavballRetrogradeSignalId = 2;
 constexpr std::uint16_t kNavballTargetSignalId = 3;
@@ -102,6 +106,25 @@ struct Identifier {
 struct Telemetry {
     std::uint32_t altitude_cm;
     std::uint32_t speed_cm_per_s;
+};
+
+struct NavballStatus {
+    bool sas_active;
+    bool rcs_active;
+    bool has_target;
+};
+
+struct NavballFlightReadout {
+    std::uint32_t altitude_cm;
+    std::int32_t vertical_speed_cm_per_s;
+};
+
+struct NavballManeuverDeltaV {
+    float delta_v_m_per_s;
+};
+
+struct NavballStage {
+    std::uint8_t current_stage;
 };
 
 struct ButtonEvent {
@@ -235,6 +258,17 @@ inline std::uint32_t read_u32_le(const std::uint8_t* data) {
            (static_cast<std::uint32_t>(data[3]) << 24);
 }
 
+inline void write_i32_le(std::int32_t value, std::uint8_t* data) {
+    write_u32_le(static_cast<std::uint32_t>(value), data);
+}
+
+inline std::int32_t read_i32_le(const std::uint8_t* data) {
+    const std::uint32_t raw = read_u32_le(data);
+    return raw <= 0x7FFFFFFFUL
+               ? static_cast<std::int32_t>(raw)
+               : -1 - static_cast<std::int32_t>(~raw);
+}
+
 inline void write_float32_le(float value, std::uint8_t* data) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -318,6 +352,142 @@ inline bool decode_telemetry(const Frame& frame, Telemetry& telemetry) {
         read_u32_le(&frame.data[4]),
     };
     telemetry = decoded;
+    return true;
+}
+
+inline bool encode_navball_status(const NavballStatus& status, Frame& frame) {
+    Frame encoded = {};
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry, kNavballStatusSignalId,
+                         encoded.id)) {
+        return false;
+    }
+
+    encoded.length = 1;
+    encoded.data[0] = static_cast<std::uint8_t>(
+        (status.sas_active ? 1U : 0U) |
+        (status.rcs_active ? 2U : 0U) |
+        (status.has_target ? 4U : 0U));
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_navball_status(const Frame& frame,
+                                  NavballStatus& status) {
+    Identifier identifier = {};
+    if (frame.length != 1 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kNavballStatusSignalId ||
+        (frame.data[0] & 0xF8U) != 0) {
+        return false;
+    }
+
+    const NavballStatus decoded = {
+        (frame.data[0] & 1U) != 0,
+        (frame.data[0] & 2U) != 0,
+        (frame.data[0] & 4U) != 0,
+    };
+    status = decoded;
+    return true;
+}
+
+inline bool encode_navball_flight_readout(
+    const NavballFlightReadout& readout, Frame& frame) {
+    Frame encoded = {};
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry,
+                         kNavballFlightReadoutSignalId, encoded.id)) {
+        return false;
+    }
+
+    encoded.length = 8;
+    write_u32_le(readout.altitude_cm, encoded.data);
+    write_i32_le(readout.vertical_speed_cm_per_s, &encoded.data[4]);
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_navball_flight_readout(
+    const Frame& frame, NavballFlightReadout& readout) {
+    Identifier identifier = {};
+    if (frame.length != 8 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kNavballFlightReadoutSignalId) {
+        return false;
+    }
+
+    const NavballFlightReadout decoded = {
+        read_u32_le(frame.data),
+        read_i32_le(&frame.data[4]),
+    };
+    readout = decoded;
+    return true;
+}
+
+inline bool encode_navball_maneuver_delta_v(
+    const NavballManeuverDeltaV& maneuver, Frame& frame) {
+    if (!std::isfinite(static_cast<double>(maneuver.delta_v_m_per_s)) ||
+        maneuver.delta_v_m_per_s < 0.0f) {
+        return false;
+    }
+
+    Frame encoded = {};
+    if (!make_identifier(
+            static_cast<std::uint8_t>(Priority::Telemetry),
+            MessageType::Telemetry, kNavballManeuverDeltaVSignalId,
+            encoded.id)) {
+        return false;
+    }
+
+    encoded.length = 4;
+    write_float32_le(maneuver.delta_v_m_per_s, encoded.data);
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_navball_maneuver_delta_v(
+    const Frame& frame, NavballManeuverDeltaV& maneuver) {
+    Identifier identifier = {};
+    if (frame.length != 4 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kNavballManeuverDeltaVSignalId) {
+        return false;
+    }
+
+    const float delta_v = read_float32_le(frame.data);
+    if (!std::isfinite(static_cast<double>(delta_v)) || delta_v < 0.0f) {
+        return false;
+    }
+
+    const NavballManeuverDeltaV decoded = {delta_v};
+    maneuver = decoded;
+    return true;
+}
+
+inline bool encode_navball_stage(const NavballStage& stage, Frame& frame) {
+    Frame encoded = {};
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry, kNavballStageSignalId,
+                         encoded.id)) {
+        return false;
+    }
+
+    encoded.length = 1;
+    encoded.data[0] = stage.current_stage;
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_navball_stage(const Frame& frame, NavballStage& stage) {
+    Identifier identifier = {};
+    if (frame.length != 1 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kNavballStageSignalId) {
+        return false;
+    }
+
+    const NavballStage decoded = {frame.data[0]};
+    stage = decoded;
     return true;
 }
 

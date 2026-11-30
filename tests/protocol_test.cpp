@@ -31,6 +31,41 @@ int main() {
     assert(decoded_telemetry.altitude_cm == telemetry.altitude_cm);
     assert(decoded_telemetry.speed_cm_per_s == telemetry.speed_cm_per_s);
 
+    const kcan::NavballStatus navball_status = {true, false, true};
+    assert(kcan::encode_navball_status(navball_status, frame));
+    assert(frame.length == 1 && frame.data[0] == 0x05);
+    kcan::NavballStatus decoded_status = {};
+    assert(kcan::decode_navball_status(frame, decoded_status));
+    assert(decoded_status.sas_active);
+    assert(!decoded_status.rcs_active);
+    assert(decoded_status.has_target);
+    frame.data[0] |= 0x80;
+    assert(!kcan::decode_navball_status(frame, decoded_status));
+
+    const kcan::NavballFlightReadout flight_readout = {123456789, -12345};
+    assert(kcan::encode_navball_flight_readout(flight_readout, frame));
+    kcan::NavballFlightReadout decoded_flight_readout = {};
+    assert(kcan::decode_navball_flight_readout(frame,
+                                               decoded_flight_readout));
+    assert(decoded_flight_readout.altitude_cm ==
+           flight_readout.altitude_cm);
+    assert(decoded_flight_readout.vertical_speed_cm_per_s ==
+           flight_readout.vertical_speed_cm_per_s);
+
+    const kcan::NavballManeuverDeltaV maneuver_delta_v = {1234.5f};
+    assert(kcan::encode_navball_maneuver_delta_v(maneuver_delta_v, frame));
+    kcan::NavballManeuverDeltaV decoded_delta_v = {};
+    assert(kcan::decode_navball_maneuver_delta_v(frame, decoded_delta_v));
+    assert(std::fabs(decoded_delta_v.delta_v_m_per_s -
+                     maneuver_delta_v.delta_v_m_per_s) < 0.001f);
+    assert(!kcan::encode_navball_maneuver_delta_v({-1.0f}, frame));
+
+    const kcan::NavballStage stage = {7};
+    assert(kcan::encode_navball_stage(stage, frame));
+    kcan::NavballStage decoded_stage = {};
+    assert(kcan::decode_navball_stage(frame, decoded_stage));
+    assert(decoded_stage.current_stage == stage.current_stage);
+
     const kcan::NormalizedVector3 vector = {3.0f, 4.0f, 0.0f};
     assert(kcan::encode_vector3(kcan::kNavballProgradeSignalId, vector, frame));
     assert(frame.length == 6);

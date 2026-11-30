@@ -43,5 +43,6 @@
     "raspberry-pi-pico.useCmakeTools": true,
     "raspberry-pi-pico.cmakePath": "${HOME}/.pico-sdk/cmake/v4.3.4/bin/cmake",
     "raspberry-pi-pico.ninjaPath": "${HOME}/.pico-sdk/ninja/v1.13.2/ninja",
+    "idf.currentSetup": "/home/kcummins/.espressif/v6.1.1/esp-idf",
 
 }

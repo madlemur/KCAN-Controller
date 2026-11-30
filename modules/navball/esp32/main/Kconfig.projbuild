@@ -1,5 +1,13 @@
 menu "KCAN Navball hardware"
 
+    config KCAN_NAVBALL_DEMO_MODE
+        bool "Run display demo without CAN hardware"
+        default n
+        help
+            Draw a built-in flight scene, telemetry, and animated navball
+            markers on the display. TWAI is not initialized, so a CAN
+            transceiver and CAN GPIO configuration are not required.
+
     config KCAN_NAVBALL_LCD_USE_QSPI
         bool "Use QSPI for the SPD2010 display"
         default y

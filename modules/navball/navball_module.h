@@ -21,9 +21,19 @@ enum class NavballMarker : std::uint8_t {
 
 enum class DisplayColor : std::uint8_t {
     Background,
+    Sky,
+    Ground,
     Sphere,
     Grid,
     Text,
+};
+
+enum class NavballPillStyle : std::uint8_t {
+    Inactive,
+    SasActive,
+    RcsActive,
+    Target,
+    Warning,
 };
 
 class NavballDisplay {
@@ -33,6 +43,9 @@ public:
     virtual std::uint16_t width() const = 0;
     virtual std::uint16_t height() const = 0;
     virtual void clear(DisplayColor color) = 0;
+    virtual void fill_hemisphere(std::int16_t x, std::int16_t y,
+                                 std::int16_t radius, bool upper,
+                                 DisplayColor color) = 0;
     virtual void draw_circle(std::int16_t x, std::int16_t y,
                              std::int16_t radius, DisplayColor color) = 0;
     virtual void draw_ellipse(std::int16_t x, std::int16_t y,
@@ -46,6 +59,9 @@ public:
                              std::int16_t y, bool front_hemisphere) = 0;
     virtual void draw_text(std::int16_t x, std::int16_t y, const char* text,
                            DisplayColor color) = 0;
+    virtual void draw_pill(std::int16_t center_x, std::int16_t center_y,
+                           const char* text, NavballPillStyle style,
+                           std::int16_t angle_degrees) = 0;
     virtual void present() = 0;
 };
 
@@ -58,6 +74,7 @@ public:
 
     // Call outside the CAN receive path so display I/O cannot block reception.
     void render();
+    void set_can_link_stale(bool stale);
 
 private:
     struct MarkerState {
@@ -69,7 +86,16 @@ private:
 
     NavballDisplay& display_;
     kcan::Telemetry telemetry_{};
+    kcan::NavballStatus status_{};
+    kcan::NavballFlightReadout flight_readout_{};
+    kcan::NavballManeuverDeltaV maneuver_delta_v_{};
+    kcan::NavballStage stage_{};
     bool has_telemetry_ = false;
+    bool has_status_ = false;
+    bool has_flight_readout_ = false;
+    bool has_maneuver_delta_v_ = false;
+    bool has_stage_ = false;
+    bool can_link_stale_ = false;
     bool flight_active_ = false;
     MarkerState markers_[5]{};
 };

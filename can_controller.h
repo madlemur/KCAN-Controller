@@ -32,5 +32,9 @@ bool can_publish_resource_name(
 bool can_publish_resource_value(const kcan::ResourceValue& value);
 void can_set_flight_altitude(std::uint32_t altitude_cm);
 void can_set_flight_speed(std::uint32_t speed_cm_per_s);
+void can_set_navball_status(const kcan::NavballStatus& status);
+void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s);
+void can_set_maneuver_delta_v_cm_per_s(std::uint32_t delta_v_cm_per_s);
+void can_set_current_stage(std::uint8_t current_stage);
 void can_take_traffic_counts(std::uint32_t& rx_frames,
                              std::uint32_t& tx_frames);

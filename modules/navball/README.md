@@ -13,9 +13,9 @@ transceiver; it does not replace the MCU's TWAI controller.
 
 ## Hardware configuration
 
-The ESP-IDF project is in [`esp32/`](esp32/). Configure the LCD and CAN pins
-for the specific board with menuconfig; there are no assumed board GPIO
-assignments:
+The ESP-IDF project is in [`esp32/`](esp32/). Configure the LCD pins for the
+specific board with menuconfig; there are no assumed board GPIO assignments.
+CAN TX/RX pins are only needed in normal mode. Build and configure with:
 
 ```sh
 idf.py -C modules/navball/esp32 set-target esp32s3
@@ -23,12 +23,13 @@ idf.py -C modules/navball/esp32 menuconfig
 idf.py -C modules/navball/esp32 build
 ```
 
-In **KCAN Navball hardware**, set the LCD clock, chip select, data pins, and
-CAN TX/RX pins. Connect CAN TX to the transceiver TXD and CAN RX to RXD; power
-the SN65HVD230 module at 3.3 V, connect grounds, and connect its CANH/CANL to
-the bus. If exposed, hold the transceiver's RS pin low for 1 Mbit/s operation.
-The firmware uses classic CAN 2.0B extended frames at 1 Mbit/s. Keep the two
-120-ohm bus-end terminations; do not terminate every node.
+In **KCAN Navball hardware**, set the LCD clock, chip select, and data pins.
+When using normal CAN mode, also set CAN TX/RX pins. Connect CAN TX to the
+transceiver TXD and CAN RX to RXD; power the SN65HVD230 module at 3.3 V,
+connect grounds, and connect its CANH/CANL to the bus. If exposed, hold the
+transceiver's RS pin low for 1 Mbit/s operation. The firmware uses classic CAN
+2.0B extended frames at 1 Mbit/s. Keep the two 120-ohm bus-end terminations; do
+not terminate every node.
 
 Reset and backlight GPIOs are optional. If the board routes them through an
 I/O expander rather than directly to MCU GPIOs, initialize that expander in the
@@ -41,14 +42,27 @@ TWAI driver API.
 
 ## Runtime behavior
 
-The CAN task receives extended frames and queues only scene, telemetry, and
-Vector3 messages. A separate display task updates the navball at 10 Hz so SPI
-transfers do not block CAN reception. TWAI runs in normal mode to acknowledge
-valid bus traffic; this module does not transmit KCAN application frames.
+Normally, the CAN task receives extended frames and queues only scene,
+telemetry, and Vector3 messages. A separate display task updates the navball
+at 10 Hz so SPI transfers do not block CAN reception. TWAI runs in normal mode
+to acknowledge valid bus traffic; this module does not transmit KCAN
+application frames.
 
-The display shows vessel altitude/speed and a spherical grid with any available
-Prograde, Retrograde, Target, Anti-target, and Maneuver direction markers. The
-module waits for a Flight scene before accepting flight data.
+To test the display before CAN hardware is available, enable **Run display demo
+without CAN hardware** in `idf.py menuconfig` under **KCAN Navball hardware**.
+The application then skips TWAI initialization and CAN GPIO requirements, and
+feeds a synthetic Flight scene, changing telemetry, and animated examples of
+all five navball markers to the same module renderer. Disable this option to
+return to normal CAN operation. You can iterate on the navball module and LCD
+adapter while using the demo; no transceiver is needed.
+
+The display shows SAS/RCS/target status and a CAN-link warning around the edge.
+The navball has blue sky and brown ground hemispheres, a spherical grid with
+static heading ticks around the rim and AoA ticks along the vertical centerline,
+and any available Prograde, Retrograde, Target, Anti-target, and Maneuver
+direction markers. The module waits for a Flight scene before accepting flight
+data. Status badges follow an arc across the top rim, with the CAN warning at
+the lower left.
 
 ## Current protocol limitations
 
