@@ -10,6 +10,7 @@
 #include "krpc/wire.h"
 #include "krpc/transport.h"
 #include "krpc/messages.h"
+#include "krpc/client.h"
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "session/stream_router.h"
@@ -70,14 +71,12 @@ constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
-std::uint64_t next_request_id = 1;
 krpc::Transport transport;
+krpc::RpcClient rpc_client(transport);
 
 struct Buffer {
     std::vector<std::uint8_t> data;
 };
-
-std::deque<Buffer> pending_stream_updates;
 
 std::uint32_t rate_per_second(std::uint64_t count,
                               std::uint32_t elapsed_ms) {
@@ -137,11 +136,6 @@ void append_u32_field(Buffer& buffer, std::uint32_t field,
     krpc::append_u32_field(buffer.data, field, value);
 }
 
-void append_u64_field(Buffer& buffer, std::uint32_t field,
-                      std::uint64_t value) {
-    krpc::append_u64_field(buffer.data, field, value);
-}
-
 using krpc::read_varint;
 using krpc::read_bytes_field;
 using krpc::skip_field;
@@ -160,19 +154,6 @@ bool encode_procedure_call(const char* service, const char* procedure,
         append_bytes(call, 3, argument);
     }
     return true;
-}
-
-Buffer encode_request(const std::vector<Buffer>& calls,
-                      std::uint64_t request_id) {
-    Buffer request;
-    for (const Buffer& call : calls) {
-        append_bytes(request, 1, call);
-    }
-    append_u64_field(request, 2, request_id);
-
-    Buffer message;
-    append_bytes(message, 1, request);
-    return message;
 }
 
 Buffer encode_connection_request(const char* name) {
@@ -217,9 +198,9 @@ bool receive_framed(struct tcp_pcb* pcb, Buffer& message) {
 
 bool receive_message_available(struct tcp_pcb* pcb, Buffer& message) {
     (void)pcb;
-    if (!pending_stream_updates.empty()) {
-        message = std::move(pending_stream_updates.front());
-        pending_stream_updates.pop_front();
+    std::vector<std::uint8_t> rpc_update;
+    if (rpc_client.receive_update(rpc_update)) {
+        message.data = std::move(rpc_update);
         return true;
     }
     if (pop_framed_message(message)) {
@@ -252,56 +233,19 @@ bool parse_rpc_result(const Buffer& response, Buffer& value,
     return true;
 }
 
-bool parse_response_id(const std::uint8_t* data, std::size_t length,
-                       std::uint64_t& response_id) {
-    std::vector<std::uint8_t> envelope(data, data + length);
-    return krpc::parse_response_id(envelope, response_id);
-}
-
 bool invoke_rpc_calls(struct tcp_pcb* pcb, const std::vector<Buffer>& calls,
                       Buffer& response) {
-    if (calls.empty()) {
+    std::vector<std::vector<std::uint8_t>> wire_calls;
+    wire_calls.reserve(calls.size());
+    for (const Buffer& call : calls) {
+        wire_calls.push_back(call.data);
+    }
+    std::vector<std::uint8_t> wire_response;
+    if (!rpc_client.invoke_calls(pcb, wire_calls, wire_response, 5000)) {
         return false;
     }
-    if (next_request_id == std::numeric_limits<std::uint64_t>::max()) {
-        next_request_id = 1;
-    }
-    const std::uint64_t request_id = next_request_id++;
-    const Buffer request = encode_request(calls, request_id);
-    if (!send_framed(pcb, request)) {
-        return false;
-    }
-
-    const std::uint32_t deadline =
-        to_ms_since_boot(get_absolute_time()) + 5000;
-    while (!transport.is_closed() &&
-           to_ms_since_boot(get_absolute_time()) < deadline) {
-        Buffer received_response;
-        if (!receive_framed(pcb, received_response)) {
-            return false;
-        }
-
-        const std::uint8_t* nested = nullptr;
-        std::size_t nested_length = 0;
-        if (parse_nested_field(received_response.data.data(),
-                               received_response.data.size(),
-                               2, nested, nested_length)) {
-            std::uint64_t response_id = 0;
-            if (!parse_response_id(nested, nested_length, response_id) ||
-                response_id != request_id) {
-                return false;
-            }
-            response = std::move(received_response);
-            return true;
-        }
-
-        if (parse_nested_field(received_response.data.data(),
-                               received_response.data.size(),
-                               3, nested, nested_length)) {
-            pending_stream_updates.push_back(std::move(received_response));
-        }
-    }
-    return false;
+    response.data = std::move(wire_response);
+    return true;
 }
 
 bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
@@ -656,10 +600,9 @@ void krpc_stream_task(const char* host, unsigned short port) {
         to_ms_since_boot(get_absolute_time());
     while (true) {
         ensure_wifi_connected();
+        rpc_client.reset();
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
-        pending_stream_updates.clear();
-        next_request_id = 1;
         status_display_set_krpc_status("CONNECTING");
         std::printf("Connecting to kRPC at %s:%u...\n", host, port);
         struct tcp_pcb* pcb = connect_tcp(host, port);
