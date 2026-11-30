@@ -20,6 +20,7 @@
 #include "lwip/tcp.h"
 #include "pico/cyw43_arch.h"
 #include "pico/critical_section.h"
+#include "cyw43.h"
 #include "pico/stdlib.h"
 
 #include <algorithm>
@@ -36,6 +37,31 @@
 #include <vector>
 
 namespace {
+
+bool ensure_wifi_connected_internal() {
+    while (true) {
+        const int status =
+            cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+        if (status == CYW43_LINK_UP) {
+            return true;
+        }
+        std::printf("Wi-Fi disconnected; reconnecting\n");
+        status_display_set_wifi_status("CONNECTING");
+        if (!cyw43_arch_wifi_connect_timeout_ms(
+                WIFI_SSID, WIFI_PASSWORD,
+                CYW43_AUTH_WPA2_AES_PSK, 30000)) {
+            status_display_set_wifi_status("CONNECTED");
+            const char* ip_address =
+                ip4addr_ntoa(netif_ip4_addr(netif_default));
+            status_display_set_ip_address(ip_address);
+            std::printf("Wi-Fi reconnected. IP: %s\n", ip_address);
+            return true;
+        }
+        std::printf("Wi-Fi reconnect failed; retrying\n");
+        status_display_set_wifi_status("FAILED");
+        sleep_ms(5000);
+    }
+}
 using kcan::ResourceReading;
 using kcan::ResourceStream;
 
@@ -248,7 +274,8 @@ bool invoke_rpc_calls(struct tcp_pcb* pcb, const std::vector<Buffer>& calls,
 
     const std::uint32_t deadline =
         to_ms_since_boot(get_absolute_time()) + 5000;
-    while (to_ms_since_boot(get_absolute_time()) < deadline) {
+    while (!transport.is_closed() &&
+           to_ms_since_boot(get_absolute_time()) < deadline) {
         Buffer received_response;
         if (!receive_framed(pcb, received_response)) {
             return false;
@@ -614,10 +641,21 @@ void remove_resource_streams(
 
 }  // namespace
 
+bool wifi_link_is_up() {
+    const int status =
+        cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
+    return status == CYW43_LINK_UP;
+}
+
+bool ensure_wifi_connected() {
+    return ensure_wifi_connected_internal();
+}
+
 void krpc_stream_task(const char* host, unsigned short port) {
     std::uint32_t last_traffic_update_ms =
         to_ms_since_boot(get_absolute_time());
     while (true) {
+        ensure_wifi_connected();
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
         pending_stream_updates.clear();
@@ -995,6 +1033,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
         while (true) {
             update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                    last_traffic_update_ms);
+            if (!wifi_link_is_up()) {
+                ensure_wifi_connected();
+                abort_tcp(pcb);
+                std::printf("Wi-Fi link lost; reconnecting kRPC\n");
+                status_display_set_krpc_status("OFFLINE");
+                break;
+            }
             if (transport.is_closed()) {
                 std::printf("kRPC link closed; reconnecting\n");
                 status_display_set_krpc_status("OFFLINE");

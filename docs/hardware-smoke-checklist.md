@@ -49,6 +49,7 @@ date below before starting.
       `CONNECTED`.
 - [ ] Restart the kRPC server and confirm the controller reconnects.
 - [ ] Remove the Wi-Fi connection and confirm it retries instead of returning.
+- [ ] Confirm kRPC remains offline until Wi-Fi reconnects, then resumes.
 - [ ] Saturate the CAN input briefly and confirm no control frames are lost or
       duplicated.
 - [ ] Remove and reconnect the CAN bus; confirm `READY` behavior is retained.

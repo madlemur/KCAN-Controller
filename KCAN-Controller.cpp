@@ -37,20 +37,10 @@ int main() {
 
     cyw43_arch_enable_sta_mode();
     std::printf("Connecting to Wi-Fi: %s...\n", WIFI_SSID);
-    while (cyw43_arch_wifi_connect_timeout_ms(
-        WIFI_SSID, WIFI_PASSWORD, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
-        std::printf("Wi-Fi connection failed; retrying\n");
-        status_display_set_wifi_status("FAILED");
-        sleep_ms(5000);
-        status_display_set_wifi_status("CONNECTING");
-    }
-
-    const char* ip_address = ip4addr_ntoa(netif_ip4_addr(netif_default));
-    std::printf("Connected. IP: %s\n", ip_address);
-    status_display_set_wifi_status("CONNECTED");
-    status_display_set_ip_address(ip_address);
+    ensure_wifi_connected();
 
     while (true) {
+        ensure_wifi_connected();
         krpc_stream_task(KRPC_HOST, KRPC_PORT);
     }
 }
