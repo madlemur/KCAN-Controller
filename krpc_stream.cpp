@@ -8,6 +8,7 @@
 #include "can_controller.h"
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
+#include "krpc/transport.h"
 #include "status_display.h"
 
 #include "lwip/inet.h"
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <string>
 #include <utility>
@@ -36,19 +38,14 @@ constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
-std::vector<std::uint8_t> received_bytes;
-critical_section_t krpc_receive_lock;
-std::atomic<bool> tcp_connected{false};
-std::atomic<bool> tcp_closed{false};
 std::uint64_t next_request_id = 1;
-std::atomic<std::uint32_t> network_rx_bytes{0};
-std::atomic<std::uint32_t> network_tx_bytes{0};
+krpc::Transport transport;
 
 struct Buffer {
     std::vector<std::uint8_t> data;
 };
 
-std::vector<Buffer> pending_stream_updates;
+std::deque<Buffer> pending_stream_updates;
 
 std::uint32_t rate_per_second(std::uint64_t count,
                               std::uint32_t elapsed_ms) {
@@ -67,8 +64,8 @@ void update_traffic_display(std::uint32_t now_ms,
 
     const std::uint64_t network_bytes =
         static_cast<std::uint64_t>(
-            network_rx_bytes.exchange(0, std::memory_order_acq_rel)) +
-        network_tx_bytes.exchange(0, std::memory_order_acq_rel);
+            transport.take_rx_bytes()) +
+        transport.take_tx_bytes();
     std::uint32_t can_rx_frames = 0;
     std::uint32_t can_tx_frames = 0;
     can_take_traffic_counts(can_rx_frames, can_tx_frames);
@@ -191,98 +188,26 @@ Buffer encode_connection_request(const char* name) {
 }
 
 bool send_framed(struct tcp_pcb* pcb, const Buffer& message) {
-    std::vector<std::uint8_t> framed;
-    krpc::append_varint(framed, message.data.size());
-    framed.insert(framed.end(), message.data.begin(), message.data.end());
-    cyw43_arch_lwip_begin();
-    if (tcp_sndbuf(pcb) < framed.size()) {
-        cyw43_arch_lwip_end();
-        return false;
-    }
-    if (tcp_write(pcb, framed.data(), framed.size(), TCP_WRITE_FLAG_COPY) != ERR_OK) {
-        cyw43_arch_lwip_end();
-        return false;
-    }
-    network_tx_bytes.fetch_add(static_cast<std::uint32_t>(framed.size()),
-                               std::memory_order_relaxed);
-    const bool success = tcp_output(pcb) == ERR_OK;
-    cyw43_arch_lwip_end();
-    return success;
+    return transport.send(pcb, message.data);
 }
 
 void abort_tcp(struct tcp_pcb* pcb) {
-    cyw43_arch_lwip_begin();
-    tcp_abort(pcb);
-    cyw43_arch_lwip_end();
-}
-
-err_t tcp_connected_callback(void* arg, struct tcp_pcb* pcb, err_t err) {
-    (void)arg;
-    (void)pcb;
-    tcp_connected.store(err == ERR_OK, std::memory_order_release);
-    return ERR_OK;
-}
-
-err_t tcp_receive_callback(void* arg, struct tcp_pcb* pcb,
-                           struct pbuf* packet, err_t err) {
-    (void)arg;
-    if (err != ERR_OK) {
-        tcp_closed.store(true, std::memory_order_release);
-        return ERR_OK;
-    }
-    if (packet == nullptr) {
-        tcp_closed.store(true, std::memory_order_release);
-        return ERR_OK;
-    }
-    std::size_t received = 0;
-    critical_section_enter_blocking(&krpc_receive_lock);
-    for (struct pbuf* part = packet; part != nullptr; part = part->next) {
-        received_bytes.insert(received_bytes.end(),
-                              static_cast<const std::uint8_t*>(part->payload),
-                              static_cast<const std::uint8_t*>(part->payload) +
-                                  part->len);
-        received += part->len;
-    }
-    critical_section_exit(&krpc_receive_lock);
-    network_rx_bytes.fetch_add(static_cast<std::uint32_t>(received),
-                               std::memory_order_relaxed);
-    tcp_recved(pcb, received);
-    pbuf_free(packet);
-    return ERR_OK;
-}
-
-void tcp_error_callback(void* arg, err_t err) {
-    (void)arg;
-    (void)err;
-    tcp_closed.store(true, std::memory_order_release);
+    transport.close(pcb);
 }
 
 bool pop_framed_message(Buffer& message) {
-    critical_section_enter_blocking(&krpc_receive_lock);
-    if (received_bytes.empty()) {
-        critical_section_exit(&krpc_receive_lock);
+    std::vector<std::uint8_t> data;
+    if (!transport.receive(data)) {
         return false;
     }
-    std::size_t position = 0;
-    std::uint64_t size = 0;
-    if (!read_varint(received_bytes.data(), received_bytes.size(),
-                     position, size) ||
-        position + size > received_bytes.size()) {
-        critical_section_exit(&krpc_receive_lock);
-        return false;
-    }
-    message.data.assign(received_bytes.begin() + position,
-                        received_bytes.begin() + position + size);
-    received_bytes.erase(received_bytes.begin(),
-                         received_bytes.begin() + position + size);
-    critical_section_exit(&krpc_receive_lock);
+    message.data = std::move(data);
     return true;
 }
 
 bool receive_framed(struct tcp_pcb* pcb, Buffer& message) {
     (void)pcb;
     const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
-    while (!tcp_closed.load(std::memory_order_acquire) &&
+    while (!transport.is_closed() &&
            to_ms_since_boot(get_absolute_time()) < deadline) {
         if (pop_framed_message(message)) {
             return true;
@@ -296,7 +221,7 @@ bool receive_message_available(struct tcp_pcb* pcb, Buffer& message) {
     (void)pcb;
     if (!pending_stream_updates.empty()) {
         message = std::move(pending_stream_updates.front());
-        pending_stream_updates.erase(pending_stream_updates.begin());
+        pending_stream_updates.pop_front();
         return true;
     }
     if (pop_framed_message(message)) {
@@ -945,39 +870,7 @@ bool send_resource_catalog(const std::vector<std::string>& names,
 }
 
 struct tcp_pcb* connect_tcp(const char* host, unsigned short port) {
-    ip4_addr_t address_ip = {};
-    if (!ip4addr_aton(host, &address_ip)) {
-        return nullptr;
-    }
-    cyw43_arch_lwip_begin();
-    struct tcp_pcb* pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
-    if (pcb == nullptr) {
-        cyw43_arch_lwip_end();
-        return nullptr;
-    }
-    ip_addr_t address = IPADDR4_INIT(address_ip.addr);
-    tcp_connected.store(false, std::memory_order_release);
-    tcp_closed.store(false, std::memory_order_release);
-    tcp_arg(pcb, nullptr);
-    tcp_recv(pcb, tcp_receive_callback);
-    tcp_err(pcb, tcp_error_callback);
-    if (tcp_connect(pcb, &address, port, tcp_connected_callback) != ERR_OK) {
-        tcp_abort(pcb);
-        cyw43_arch_lwip_end();
-        return nullptr;
-    }
-    cyw43_arch_lwip_end();
-    const std::uint32_t deadline =
-        to_ms_since_boot(get_absolute_time()) + 5000;
-    while (!tcp_connected.load(std::memory_order_acquire) &&
-           !tcp_closed.load(std::memory_order_acquire) &&
-           to_ms_since_boot(get_absolute_time()) < deadline) {
-        sleep_ms(10);
-    }
-    return tcp_connected.load(std::memory_order_acquire) &&
-                   !tcp_closed.load(std::memory_order_acquire)
-               ? pcb
-               : nullptr;
+    return transport.connect(host, port);
 }
 
 bool send_scene_change(std::uint32_t scene) {
@@ -1138,13 +1031,11 @@ void remove_resource_streams(
 }  // namespace
 
 void krpc_stream_task(const char* host, unsigned short port) {
-    critical_section_init(&krpc_receive_lock);
     std::uint32_t last_traffic_update_ms =
         to_ms_since_boot(get_absolute_time());
     while (true) {
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
-        received_bytes.clear();
         pending_stream_updates.clear();
         next_request_id = 1;
         status_display_set_krpc_status("CONNECTING");
@@ -1518,7 +1409,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
         while (true) {
             update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                    last_traffic_update_ms);
-            if (tcp_closed.load(std::memory_order_acquire)) {
+            if (transport.is_closed()) {
                 std::printf("kRPC link closed; reconnecting\n");
                 status_display_set_krpc_status("OFFLINE");
                 break;
