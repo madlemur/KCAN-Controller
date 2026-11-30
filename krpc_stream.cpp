@@ -1098,8 +1098,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     {
                         const std::uint32_t scene =
                             decode_enum(stream_value);
-                        if (scene != last_scene) {
-                            last_scene = scene;
+                        if (session.set_scene(scene)) {
                             send_scene_change(last_scene);
                         }
                         if (last_scene !=
@@ -1121,8 +1120,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
-                        if (new_vessel_id != 0 &&
-                            new_vessel_id != active_vessel_id) {
+                        if (session.set_active_vessel(new_vessel_id)) {
                             clear_vessel_streams();
                             publish_empty_catalog();
                             if (!configure_vessel(new_vessel_id)) {
@@ -1135,12 +1133,16 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     case kcan::StreamKind::SAS:
                         if (stream_is_null || stream_value.data.empty()) break;
                         sas_active = decode_u64(stream_value) != 0;
+                        session.set_navball_status(
+                            sas_active, rcs_active, has_target);
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
                         break;
                     case kcan::StreamKind::RCS:
                         if (stream_is_null || stream_value.data.empty()) break;
                         rcs_active = decode_u64(stream_value) != 0;
+                        session.set_navball_status(
+                            sas_active, rcs_active, has_target);
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
                         break;
@@ -1148,6 +1150,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         has_target = !stream_is_null &&
                                      !stream_value.data.empty() &&
                                      decode_u64(stream_value) != 0;
+                        session.set_navball_status(
+                            sas_active, rcs_active, has_target);
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
                         break;
@@ -1182,7 +1186,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             std::printf("Received invalid maneuver node list\n");
                             continue;
                         }
-                        if (new_node_id != maneuver_node_id) {
+                        if (session.set_maneuver_node(new_node_id)) {
                             if (stream_router.maneuver_delta_v_stream != 0 &&
                                 !remove_stream(pcb,
                                                stream_router.maneuver_delta_v_stream)) {
@@ -1270,17 +1274,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                 break;
                             }
 
-                            ResourceReading& reading =
-                                resource_catalog.readings[
-                                    resource_stream.resource_index];
-                            if (resource_stream.is_capacity) {
-                                reading.capacity = resource_value;
-                                reading.has_capacity = true;
-                            } else {
-                                reading.amount = resource_value;
-                                reading.has_amount = true;
-                            }
-                            if (reading.has_amount && reading.has_capacity) {
+                            if (session.set_resource_value(
+                                    resource_stream.resource_index,
+                                    resource_stream.is_capacity,
+                                    resource_value)) {
+                                ResourceReading& reading =
+                                    resource_catalog.readings[
+                                        resource_stream.resource_index];
                                 const kcan::ResourceValue value = {
                                     static_cast<std::uint16_t>(
                                         resource_stream.resource_index + 1),

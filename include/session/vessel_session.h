@@ -16,6 +16,54 @@ namespace kcan {
 
 class VesselSession {
 public:
+    bool set_scene(std::uint32_t scene) {
+        if (scene == last_scene) {
+            return false;
+        }
+        last_scene = scene;
+        return true;
+    }
+
+    void set_navball_status(bool sas, bool rcs, bool target) {
+        sas_active = sas;
+        rcs_active = rcs;
+        has_target = target;
+    }
+
+    bool set_active_vessel(std::uint64_t vessel_id) {
+        if (vessel_id == 0 || vessel_id == active_vessel_id) {
+            return false;
+        }
+        active_vessel_id = vessel_id;
+        return true;
+    }
+
+    bool set_maneuver_node(std::uint64_t node_id) {
+        if (node_id == maneuver_node_id) {
+            return false;
+        }
+        maneuver_node_id = node_id;
+        return true;
+    }
+
+    bool set_resource_value(std::size_t resource_index,
+                            bool is_capacity,
+                            float value) {
+        if (resource_index >= resource_catalog.readings.size()) {
+            return false;
+        }
+        ResourceReading& reading =
+            resource_catalog.readings[resource_index];
+        if (is_capacity) {
+            reading.capacity = value;
+            reading.has_capacity = true;
+        } else {
+            reading.amount = value;
+            reading.has_amount = true;
+        }
+        return reading.has_amount && reading.has_capacity;
+    }
+
     void reset_vessel() {
         maneuver_node_id = 0;
         active_vessel_id = 0;

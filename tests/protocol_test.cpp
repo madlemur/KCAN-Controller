@@ -32,6 +32,18 @@ int main() {
         assert(session.resource_catalog.resources_id == 0);
         assert(session.control_bridge.control_object_id == 0);
         assert(session.streams.altitude_stream == 0);
+        assert(session.set_scene(static_cast<std::uint32_t>(
+                   kcan::Scene::Flight)));
+        assert(!session.set_scene(static_cast<std::uint32_t>(
+                   kcan::Scene::Flight)));
+        assert(session.set_active_vessel(42));
+        assert(!session.set_active_vessel(42));
+        assert(session.set_maneuver_node(7));
+        assert(!session.set_maneuver_node(7));
+        session.resource_catalog.readings.assign(
+            1, kcan::ResourceReading{0.0f, 0.0f, false, false});
+        assert(!session.set_resource_value(0, false, 10.0f));
+        assert(session.set_resource_value(0, true, 20.0f));
     }
     {
         std::vector<std::uint8_t> procedure_result;
