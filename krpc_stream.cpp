@@ -12,6 +12,8 @@
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
 #include "lwip/tcp.h"
+#include "pico/cyw43_arch.h"
+#include "pico/critical_section.h"
 #include "pico/stdlib.h"
 
 #include <algorithm>
@@ -34,7 +36,9 @@ constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
 std::vector<std::uint8_t> received_bytes;
-bool tcp_connected = false;
+critical_section_t krpc_receive_lock;
+std::atomic<bool> tcp_connected{false};
+std::atomic<bool> tcp_closed{false};
 std::uint64_t next_request_id = 1;
 std::atomic<std::uint32_t> network_rx_bytes{0};
 std::atomic<std::uint32_t> network_tx_bytes{0};
@@ -115,12 +119,6 @@ void append_u32(Buffer& buffer, std::uint32_t value) {
     }
 }
 
-void append_u64(Buffer& buffer, std::uint64_t value) {
-    for (std::uint8_t i = 0; i < 8; ++i) {
-        buffer.data.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
-    }
-}
-
 void append_varint(Buffer& buffer, std::uint64_t value) {
     do {
         std::uint8_t byte = static_cast<std::uint8_t>(value & 0x7F);
@@ -154,13 +152,6 @@ void append_string(Buffer& buffer, std::uint32_t field,
     append_bytes(buffer, field,
                  reinterpret_cast<const std::uint8_t*>(value),
                  std::strlen(value));
-}
-
-void append_string(Buffer& buffer, std::uint32_t field,
-                   const std::string& value) {
-    append_bytes(buffer, field,
-                 reinterpret_cast<const std::uint8_t*>(value.data()),
-                 value.size());
 }
 
 void append_u32_field(Buffer& buffer, std::uint32_t field,
@@ -274,15 +265,26 @@ bool send_framed(struct tcp_pcb* pcb, const Buffer& message) {
     std::vector<std::uint8_t> framed;
     append_varint_struct(framed, message.data.size());
     framed.insert(framed.end(), message.data.begin(), message.data.end());
+    cyw43_arch_lwip_begin();
     if (tcp_sndbuf(pcb) < framed.size()) {
+        cyw43_arch_lwip_end();
         return false;
     }
     if (tcp_write(pcb, framed.data(), framed.size(), TCP_WRITE_FLAG_COPY) != ERR_OK) {
+        cyw43_arch_lwip_end();
         return false;
     }
     network_tx_bytes.fetch_add(static_cast<std::uint32_t>(framed.size()),
                                std::memory_order_relaxed);
-    return tcp_output(pcb) == ERR_OK;
+    const bool success = tcp_output(pcb) == ERR_OK;
+    cyw43_arch_lwip_end();
+    return success;
+}
+
+void abort_tcp(struct tcp_pcb* pcb) {
+    cyw43_arch_lwip_begin();
+    tcp_abort(pcb);
+    cyw43_arch_lwip_end();
 }
 
 void append_varint_struct(std::vector<std::uint8_t>& data,
@@ -300,7 +302,7 @@ void append_varint_struct(std::vector<std::uint8_t>& data,
 err_t tcp_connected_callback(void* arg, struct tcp_pcb* pcb, err_t err) {
     (void)arg;
     (void)pcb;
-    tcp_connected = err == ERR_OK;
+    tcp_connected.store(err == ERR_OK, std::memory_order_release);
     return ERR_OK;
 }
 
@@ -308,12 +310,15 @@ err_t tcp_receive_callback(void* arg, struct tcp_pcb* pcb,
                            struct pbuf* packet, err_t err) {
     (void)arg;
     if (err != ERR_OK) {
+        tcp_closed.store(true, std::memory_order_release);
         return ERR_OK;
     }
     if (packet == nullptr) {
+        tcp_closed.store(true, std::memory_order_release);
         return ERR_OK;
     }
     std::size_t received = 0;
+    critical_section_enter_blocking(&krpc_receive_lock);
     for (struct pbuf* part = packet; part != nullptr; part = part->next) {
         received_bytes.insert(received_bytes.end(),
                               static_cast<const std::uint8_t*>(part->payload),
@@ -321,6 +326,7 @@ err_t tcp_receive_callback(void* arg, struct tcp_pcb* pcb,
                                   part->len);
         received += part->len;
     }
+    critical_section_exit(&krpc_receive_lock);
     network_rx_bytes.fetch_add(static_cast<std::uint32_t>(received),
                                std::memory_order_relaxed);
     tcp_recved(pcb, received);
@@ -328,8 +334,16 @@ err_t tcp_receive_callback(void* arg, struct tcp_pcb* pcb,
     return ERR_OK;
 }
 
+void tcp_error_callback(void* arg, err_t err) {
+    (void)arg;
+    (void)err;
+    tcp_closed.store(true, std::memory_order_release);
+}
+
 bool pop_framed_message(Buffer& message) {
+    critical_section_enter_blocking(&krpc_receive_lock);
     if (received_bytes.empty()) {
+        critical_section_exit(&krpc_receive_lock);
         return false;
     }
     std::size_t position = 0;
@@ -337,19 +351,22 @@ bool pop_framed_message(Buffer& message) {
     if (!read_varint(received_bytes.data(), received_bytes.size(),
                      position, size) ||
         position + size > received_bytes.size()) {
+        critical_section_exit(&krpc_receive_lock);
         return false;
     }
     message.data.assign(received_bytes.begin() + position,
                         received_bytes.begin() + position + size);
     received_bytes.erase(received_bytes.begin(),
                          received_bytes.begin() + position + size);
+    critical_section_exit(&krpc_receive_lock);
     return true;
 }
 
 bool receive_framed(struct tcp_pcb* pcb, Buffer& message) {
     (void)pcb;
     const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
-    while (to_ms_since_boot(get_absolute_time()) < deadline) {
+    while (!tcp_closed.load(std::memory_order_acquire) &&
+           to_ms_since_boot(get_absolute_time()) < deadline) {
         if (pop_framed_message(message)) {
             return true;
         }
@@ -956,7 +973,13 @@ bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,
 
 template <typename Publisher, typename Message>
 void enqueue_can_message(Publisher publisher, const Message& message) {
+    const std::uint32_t deadline =
+        to_ms_since_boot(get_absolute_time()) + 100;
     while (!publisher(message)) {
+        if (to_ms_since_boot(get_absolute_time()) >= deadline) {
+            std::printf("Dropped CAN publish message: queue timeout\n");
+            return;
+        }
         sleep_ms(1);
     }
 }
@@ -1009,25 +1032,35 @@ struct tcp_pcb* connect_tcp(const char* host, unsigned short port) {
     if (!ip4addr_aton(host, &address_ip)) {
         return nullptr;
     }
+    cyw43_arch_lwip_begin();
     struct tcp_pcb* pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
     if (pcb == nullptr) {
+        cyw43_arch_lwip_end();
         return nullptr;
     }
     ip_addr_t address = IPADDR4_INIT(address_ip.addr);
-    tcp_connected = false;
+    tcp_connected.store(false, std::memory_order_release);
+    tcp_closed.store(false, std::memory_order_release);
     tcp_arg(pcb, nullptr);
     tcp_recv(pcb, tcp_receive_callback);
+    tcp_err(pcb, tcp_error_callback);
     if (tcp_connect(pcb, &address, port, tcp_connected_callback) != ERR_OK) {
         tcp_abort(pcb);
+        cyw43_arch_lwip_end();
         return nullptr;
     }
+    cyw43_arch_lwip_end();
     const std::uint32_t deadline =
         to_ms_since_boot(get_absolute_time()) + 5000;
-    while (!tcp_connected &&
+    while (!tcp_connected.load(std::memory_order_acquire) &&
+           !tcp_closed.load(std::memory_order_acquire) &&
            to_ms_since_boot(get_absolute_time()) < deadline) {
         sleep_ms(10);
     }
-    return tcp_connected ? pcb : nullptr;
+    return tcp_connected.load(std::memory_order_acquire) &&
+                   !tcp_closed.load(std::memory_order_acquire)
+               ? pcb
+               : nullptr;
 }
 
 bool send_scene_change(std::uint32_t scene) {
@@ -1188,6 +1221,7 @@ void remove_resource_streams(
 }  // namespace
 
 void krpc_stream_task(const char* host, unsigned short port) {
+    critical_section_init(&krpc_receive_lock);
     std::uint32_t last_traffic_update_ms =
         to_ms_since_boot(get_absolute_time());
     while (true) {
@@ -1210,7 +1244,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                          encode_connection_request("KCAN Controller"))) {
             std::printf("kRPC handshake send failed\n");
             status_display_set_krpc_status("OFFLINE");
-            tcp_abort(pcb);
+            abort_tcp(pcb);
             sleep_ms(5000);
             continue;
         }
@@ -1220,7 +1254,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             !parse_connection_response(handshake)) {
             std::printf("kRPC handshake failed\n");
             status_display_set_krpc_status("OFFLINE");
-            tcp_abort(pcb);
+            abort_tcp(pcb);
             sleep_ms(5000);
             continue;
         }
@@ -1235,7 +1269,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         active_vessel_stream)) {
             std::printf("Failed to add kRPC streams\n");
             status_display_set_krpc_status("ERROR");
-            tcp_abort(pcb);
+            abort_tcp(pcb);
             sleep_ms(5000);
             continue;
         }
@@ -1567,6 +1601,11 @@ void krpc_stream_task(const char* host, unsigned short port) {
         while (true) {
             update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                    last_traffic_update_ms);
+            if (tcp_closed.load(std::memory_order_acquire)) {
+                std::printf("kRPC link closed; reconnecting\n");
+                status_display_set_krpc_status("OFFLINE");
+                break;
+            }
             kcan::JoystickEvent joystick_event{};
             while (can_receive_joystick_event(joystick_event)) {
                 apply_joystick_event(joystick_event);

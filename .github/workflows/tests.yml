@@ -1,0 +1,16 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run protocol test
+        run: |
+          cmake -S tests -B build-tests -DCMAKE_CXX_FLAGS="-Wall -Wextra"
+          cmake --build build-tests
+          ctest --test-dir build-tests --output-on-failure

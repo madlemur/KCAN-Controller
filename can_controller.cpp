@@ -15,6 +15,7 @@
 #include "pico/util/queue.h"
 
 #include <atomic>
+#include <iterator>
 
 namespace {
 
@@ -211,6 +212,7 @@ void can_core_task() {
 
     struct can_frame rx_frame{};
     std::uint32_t last_telemetry_ms = 0;
+    std::uint32_t last_unsupported_log_ms = 0;
 
     while (true) {
         CanMessage message{};
@@ -307,7 +309,7 @@ void can_core_task() {
                                     "Failed to send current stage");
         }
 
-        if (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
+        while (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
             can_rx_frames.fetch_add(1, std::memory_order_relaxed);
             if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
                 std::printf("Received CAN frame with invalid payload length\n");
@@ -367,6 +369,10 @@ void can_core_task() {
                 if (flight_scene_active) {
                     const std::size_t index =
                         static_cast<std::size_t>(joystick_event.joystick);
+                    if (index >= std::size(joystick_mailbox)) {
+                        std::printf("Received joystick event with invalid index\n");
+                        continue;
+                    }
                     critical_section_enter_blocking(
                         &joystick_mailbox_lock);
                     joystick_mailbox[index].event = joystick_event;
@@ -388,7 +394,12 @@ void can_core_task() {
                             static_cast<unsigned long>(
                                 received_telemetry.speed_cm_per_s));
             } else {
-                std::printf("Received unsupported CAN frame\n");
+                const std::uint32_t now_ms =
+                    to_ms_since_boot(get_absolute_time());
+                if (now_ms - last_unsupported_log_ms >= 1000) {
+                    last_unsupported_log_ms = now_ms;
+                    std::printf("Received unsupported CAN frame\n");
+                }
             }
         }
 
