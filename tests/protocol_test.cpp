@@ -6,12 +6,24 @@
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
 #include "krpc/messages.h"
+#include "session/stream_router.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 
 int main() {
+    {
+        kcan::StreamRouter router;
+        router.scene_stream = 10;
+        router.altitude_stream = 20;
+        router.resource_streams = {30};
+        assert(router.route(10) == kcan::StreamKind::Scene);
+        assert(router.route(20) == kcan::StreamKind::Altitude);
+        assert(router.is_resource(30));
+        assert(router.route(30) == kcan::StreamKind::Unknown);
+        assert(!router.is_resource(20));
+    }
     {
         std::vector<std::uint8_t> envelope;
         krpc::append_key(envelope, 2, 2);

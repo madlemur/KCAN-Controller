@@ -12,6 +12,7 @@
 #include "krpc/messages.h"
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
+#include "session/stream_router.h"
 #include "status_display.h"
 
 #include "lwip/inet.h"
@@ -652,12 +653,11 @@ void krpc_stream_task(const char* host, unsigned short port) {
         std::printf("kRPC connected\n");
         status_display_set_krpc_status("CONNECTED");
 
-        std::uint64_t scene_stream = 0;
-        std::uint64_t active_vessel_stream = 0;
+        kcan::StreamRouter stream_router;
         if (!add_stream(pcb, "KRPC", "get_GameScene", {},
-                        scene_stream) ||
+                        stream_router.scene_stream) ||
             !add_stream(pcb, "SpaceCenter", "get_ActiveVessel", {},
-                        active_vessel_stream)) {
+                        stream_router.active_vessel_stream)) {
             std::printf("Failed to add kRPC streams\n");
             status_display_set_krpc_status("ERROR");
             abort_tcp(pcb);
@@ -665,15 +665,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
             continue;
         }
 
-        std::uint64_t altitude_stream = 0;
-        std::uint64_t speed_stream = 0;
-        std::uint64_t vertical_speed_stream = 0;
-        std::uint64_t sas_stream = 0;
-        std::uint64_t rcs_stream = 0;
-        std::uint64_t target_stream = 0;
-        std::uint64_t stage_stream = 0;
-        std::uint64_t nodes_stream = 0;
-        std::uint64_t maneuver_delta_v_stream = 0;
         std::uint64_t maneuver_node_id = 0;
         std::uint64_t active_vessel_id = 0;
         kcan::ResourceCatalog resource_catalog;
@@ -697,22 +688,23 @@ void krpc_stream_task(const char* host, unsigned short port) {
             remove_resource_streams(pcb, resource_catalog.streams);
             resource_catalog.streams.clear();
             resource_catalog.readings.clear();
-            if (maneuver_delta_v_stream != 0 &&
-                !remove_stream(pcb, maneuver_delta_v_stream)) {
+            if (stream_router.maneuver_delta_v_stream != 0 &&
+                !remove_stream(pcb, stream_router.maneuver_delta_v_stream)) {
                 std::printf("Failed to remove maneuver delta-v stream\n");
             }
-            maneuver_delta_v_stream = 0;
+            stream_router.maneuver_delta_v_stream = 0;
             maneuver_node_id = 0;
             remove_streams(pcb, flight_stream_ids);
             flight_stream_ids.clear();
-            altitude_stream = 0;
-            speed_stream = 0;
-            vertical_speed_stream = 0;
-            sas_stream = 0;
-            rcs_stream = 0;
-            target_stream = 0;
-            stage_stream = 0;
-            nodes_stream = 0;
+            stream_router.altitude_stream = 0;
+            stream_router.speed_stream = 0;
+            stream_router.vertical_speed_stream = 0;
+            stream_router.sas_stream = 0;
+            stream_router.rcs_stream = 0;
+            stream_router.target_stream = 0;
+            stream_router.stage_stream = 0;
+            stream_router.nodes_stream = 0;
+            stream_router.resource_streams.clear();
             resource_catalog.resources_id = 0;
             control_bridge.control_object_id = 0;
             active_vessel_id = 0;
@@ -741,25 +733,26 @@ void krpc_stream_task(const char* host, unsigned short port) {
             }
             if (!add_stream(pcb, "SpaceCenter", "Flight_get_Altitude",
                             {encode_object_argument(flight_object_id)},
-                            altitude_stream)) {
+                            stream_router.altitude_stream)) {
                 return false;
             }
-            flight_stream_ids.push_back(altitude_stream);
+            flight_stream_ids.push_back(stream_router.altitude_stream);
             if (!add_stream(pcb, "SpaceCenter", "Flight_get_Speed",
                             {encode_object_argument(flight_object_id)},
-                            speed_stream)) {
+                            stream_router.speed_stream)) {
                 remove_streams(pcb, flight_stream_ids);
                 flight_stream_ids.clear();
-                altitude_stream = 0;
-                speed_stream = 0;
+                stream_router.altitude_stream = 0;
+                stream_router.speed_stream = 0;
                 return false;
             }
-            flight_stream_ids.push_back(speed_stream);
+            flight_stream_ids.push_back(stream_router.speed_stream);
             if (add_stream(pcb, "SpaceCenter",
                            "Flight_get_VerticalSpeed",
                            {encode_object_argument(flight_object_id)},
-                           vertical_speed_stream)) {
-                flight_stream_ids.push_back(vertical_speed_stream);
+                           stream_router.vertical_speed_stream)) {
+                flight_stream_ids.push_back(
+                    stream_router.vertical_speed_stream);
             } else {
                 std::printf("Vertical speed stream unavailable\n");
             }
@@ -804,18 +797,19 @@ void krpc_stream_task(const char* host, unsigned short port) {
             if (control_bridge.control_object_id != 0) {
                 add_optional_stream("Control_get_SAS",
                                     control_bridge.control_object_id,
-                                    sas_stream);
+                                    stream_router.sas_stream);
                 add_optional_stream("Control_get_RCS",
                                     control_bridge.control_object_id,
-                                    rcs_stream);
+                                    stream_router.rcs_stream);
                 add_optional_stream("Control_get_CurrentStage",
                                     control_bridge.control_object_id,
-                                    stage_stream);
+                                    stream_router.stage_stream);
                 add_optional_stream("Control_get_Nodes",
                                     control_bridge.control_object_id,
-                                    nodes_stream);
+                                    stream_router.nodes_stream);
             }
-            add_optional_stream("Vessel_get_Target", vessel_id, target_stream);
+            add_optional_stream("Vessel_get_Target", vessel_id,
+                                stream_router.target_stream);
 
             std::vector<std::string> names;
             if (!load_resource_names(pcb, vessel_id,
@@ -849,6 +843,12 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     publish_empty_catalog();
                     break;
                 }
+            }
+            stream_router.resource_streams.clear();
+            for (const ResourceStream& resource_stream :
+                 resource_catalog.streams) {
+                stream_router.resource_streams.push_back(
+                    resource_stream.stream_id);
             }
             return true;
         };
@@ -1124,8 +1124,10 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                     }
 
-                    if (stream_id == scene_stream &&
-                        !stream_is_null && !stream_value.data.empty()) {
+                    switch (stream_router.route(stream_id)) {
+                    case kcan::StreamKind::Scene:
+                        if (stream_is_null || stream_value.data.empty()) break;
+                    {
                         const std::uint32_t scene =
                             decode_enum(stream_value);
                         if (scene != last_scene) {
@@ -1140,12 +1142,15 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                 publish_empty_catalog();
                             }
                         }
-                    } else if (stream_id == active_vessel_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty() &&
-                               last_scene ==
-                                   static_cast<std::uint32_t>(
-                                       kcan::Scene::Flight)) {
+                        break;
+                    }
+                    case kcan::StreamKind::ActiveVessel:
+                        if (stream_is_null || stream_value.data.empty() ||
+                            last_scene != static_cast<std::uint32_t>(
+                                               kcan::Scene::Flight)) {
+                            break;
+                        }
+                    {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
                         if (new_vessel_id != 0 &&
@@ -1157,27 +1162,30 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                    "Failed to add streams for active vessel\n");
                             }
                         }
-                    } else if (stream_id == sas_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty()) {
+                        break;
+                    }
+                    case kcan::StreamKind::SAS:
+                        if (stream_is_null || stream_value.data.empty()) break;
                         sas_active = decode_u64(stream_value) != 0;
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
-                    } else if (stream_id == rcs_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty()) {
+                        break;
+                    case kcan::StreamKind::RCS:
+                        if (stream_is_null || stream_value.data.empty()) break;
                         rcs_active = decode_u64(stream_value) != 0;
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
-                    } else if (stream_id == target_stream) {
+                        break;
+                    case kcan::StreamKind::Target:
                         has_target = !stream_is_null &&
                                      !stream_value.data.empty() &&
                                      decode_u64(stream_value) != 0;
                         can_set_navball_status(
                             {sas_active, rcs_active, has_target});
-                    } else if (stream_id == vertical_speed_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty()) {
+                        break;
+                    case kcan::StreamKind::VerticalSpeed:
+                        if (stream_is_null || stream_value.data.empty()) break;
+                    {
                         const double speed =
                             decode_double(stream_value) * 100.0;
                         if (std::isfinite(speed) &&
@@ -1186,15 +1194,19 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             can_set_flight_vertical_speed(
                                 static_cast<std::int32_t>(std::round(speed)));
                         }
-                    } else if (stream_id == stage_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty()) {
+                        break;
+                    }
+                    case kcan::StreamKind::Stage:
+                        if (stream_is_null || stream_value.data.empty()) break;
+                    {
                         const std::uint64_t stage = decode_u64(stream_value);
                         if (stage <= UINT8_MAX) {
                             can_set_current_stage(
                                 static_cast<std::uint8_t>(stage));
                         }
-                    } else if (stream_id == nodes_stream) {
+                        break;
+                    }
+                    case kcan::StreamKind::Nodes: {
                         std::uint64_t new_node_id = 0;
                         if (!stream_is_null && !stream_value.data.empty() &&
                             !decode_first_object_id(stream_value,
@@ -1203,13 +1215,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             continue;
                         }
                         if (new_node_id != maneuver_node_id) {
-                            if (maneuver_delta_v_stream != 0 &&
+                            if (stream_router.maneuver_delta_v_stream != 0 &&
                                 !remove_stream(pcb,
-                                               maneuver_delta_v_stream)) {
+                                               stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Failed to replace maneuver delta-v stream\n");
                             }
-                            maneuver_delta_v_stream = 0;
+                            stream_router.maneuver_delta_v_stream = 0;
                             maneuver_node_id = new_node_id;
                             can_set_maneuver_delta_v_cm_per_s(0);
                             if (maneuver_node_id != 0 &&
@@ -1217,15 +1229,17 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                     pcb, "SpaceCenter",
                                     "ManeuverNode_get_DeltaV",
                                     {encode_object_argument(maneuver_node_id)},
-                                    maneuver_delta_v_stream)) {
+                                    stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Maneuver delta-v stream unavailable\n");
-                                maneuver_delta_v_stream = 0;
+                                stream_router.maneuver_delta_v_stream = 0;
                             }
                         }
-                    } else if (stream_id == maneuver_delta_v_stream &&
-                               !stream_is_null &&
-                               !stream_value.data.empty()) {
+                        break;
+                    }
+                    case kcan::StreamKind::ManeuverDeltaV:
+                        if (stream_is_null || stream_value.data.empty()) break;
+                    {
                         double delta_v = 0.0;
                         if (decode_vector_magnitude(stream_value, delta_v) &&
                             delta_v >= 0.0 &&
@@ -1236,11 +1250,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         } else {
                             std::printf("Received invalid maneuver delta-v\n");
                         }
-                    } else if (stream_id == altitude_stream &&
-                               flight_streams_added &&
-                               last_scene ==
-                                   static_cast<std::uint32_t>(
-                                       kcan::Scene::Flight)) {
+                        break;
+                    }
+                    case kcan::StreamKind::Altitude:
+                        if (!flight_streams_added ||
+                            last_scene != static_cast<std::uint32_t>(
+                                               kcan::Scene::Flight)) break;
+                    {
                         const double altitude = decode_double(stream_value);
                         const double altitude_cm = altitude * 100.0;
                         if (altitude_cm >= 0.0 &&
@@ -1248,11 +1264,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             can_set_flight_altitude(
                                 static_cast<std::uint32_t>(altitude_cm));
                         }
-                    } else if (stream_id == speed_stream &&
-                               flight_streams_added &&
-                               last_scene ==
-                                   static_cast<std::uint32_t>(
-                                       kcan::Scene::Flight)) {
+                        break;
+                    }
+                    case kcan::StreamKind::Speed:
+                        if (!flight_streams_added ||
+                            last_scene != static_cast<std::uint32_t>(
+                                               kcan::Scene::Flight)) break;
+                    {
                         const double speed = decode_double(stream_value);
                         const double speed_cm =
                             speed * 100.0;
@@ -1261,10 +1279,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             can_set_flight_speed(
                                 static_cast<std::uint32_t>(speed_cm));
                         }
-                    } else if (flight_streams_added &&
-                               last_scene ==
-                                   static_cast<std::uint32_t>(
-                                       kcan::Scene::Flight)) {
+                        break;
+                    }
+                    case kcan::StreamKind::Unknown:
+                    default:
+                        if (!stream_router.is_resource(stream_id) ||
+                            !flight_streams_added ||
+                            last_scene != static_cast<std::uint32_t>(
+                                               kcan::Scene::Flight)) break;
                         for (const ResourceStream& resource_stream :
                              resource_catalog.streams) {
                             if (stream_id != resource_stream.stream_id ||
