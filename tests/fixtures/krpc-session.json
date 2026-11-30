@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "name": "synthetic-handshake-request",
+      "kind": "client",
+      "hex": "1004"
+    },
+    {
+      "name": "synthetic-add-stream-request",
+      "kind": "client",
+      "hex": "1205"
+    },
+    {
+      "name": "synthetic-stream-update",
+      "kind": "stream-update",
+      "hex": "1a02"
+    },
+    {
+      "name": "synthetic-batch-response",
+      "kind": "server",
+      "hex": "1200"
+    }
+  ]
+}

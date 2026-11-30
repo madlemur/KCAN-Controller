@@ -64,6 +64,15 @@ c++ -std=c++17 -Iinclude tests/protocol_test.cpp -o /tmp/kcan-protocol-test
 The navball module stub has a separate host test; see
 [modules/navball/README.md](modules/navball/README.md).
 
+Before flashing or changing firmware behavior on hardware, use
+[docs/hardware-smoke-checklist.md](docs/hardware-smoke-checklist.md).
+kRPC capture fixture JSON files are documented in
+[tests/fixtures/README.md](tests/fixtures/README.md) and can be validated with:
+
+```sh
+python3 scripts/validate_krpc_fixtures.py
+```
+
 ## External component
 
 The MCP2515 driver is included as a Git submodule under

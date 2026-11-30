@@ -1,0 +1,60 @@
+# Controller hardware smoke checklist
+
+Use this checklist after rebuilding or changing the kRPC, CAN, Wi-Fi, or
+display code. Record the firmware commit, Pico UF2, KSP/kRPC versions, and the
+date below before starting.
+
+- Commit: `f0138dd` (tag: `known-good-baseline-f0138dd`)
+- Pico UF2: `build/KCAN-Controller-known-good-f0138dd.uf2`
+- Pico UF2 SHA-256: `b36110906b701efac4077c554f7ea7bf0638ca284f7cd68822ba001550066e89`
+- KSP version:
+- kRPC version:
+- Date:
+
+## Setup
+
+- [ ] Flash the UF2 through the Pico W boot ROM.
+- [ ] Confirm the OLED starts with Wi-Fi `CONNECTING`.
+- [ ] Confirm the CAN status reaches `READY`.
+- [ ] Confirm kRPC reaches `CONNECTED`.
+
+## Flight scene
+
+- [ ] Scene change to `Flight` publishes the scene frame.
+- [ ] Scene change out of `Flight` clears stale flight controls and resource
+      values.
+- [ ] Altitude and speed update on the CAN bus.
+- [ ] Vertical speed, stage, SAS, RCS, target, and maneuver node data are
+      stable when present.
+
+## Resources
+
+- [ ] The resource catalog names are complete and match the active vessel.
+- [ ] Amount and capacity frames use the correct resource IDs.
+- [ ] Switching vessels clears the old catalog and publishes a new catalog.
+
+## Controls
+
+- [ ] Press and release each physical button once.
+- [ ] Action groups 0-9 toggle correctly.
+- [ ] Extended action groups toggle when available.
+- [ ] Repeated or delayed duplicate sequence numbers are ignored.
+- [ ] Rotation joystick X, Y, and Z axes apply on the control interface.
+- [ ] Translation joystick X, Y, and Z axes apply on the control interface.
+- [ ] Stale joystick axes clear after `JOYSTICK_TIMEOUT_MS`.
+
+## Recovery
+
+- [ ] Disconnect kRPC, wait 10 seconds, reconnect, and confirm kRPC returns to
+      `CONNECTED`.
+- [ ] Restart the kRPC server and confirm the controller reconnects.
+- [ ] Remove the Wi-Fi connection and confirm it retries instead of returning.
+- [ ] Saturate the CAN input briefly and confirm no control frames are lost or
+      duplicated.
+- [ ] Remove and reconnect the CAN bus; confirm `READY` behavior is retained.
+
+## Pass criterion
+
+Mark the build passing only when every setup, flight, resource, control, and
+recovery item passes. Hardware anomalies should be recorded with serial output,
+an OLED photo, and a timestamp.

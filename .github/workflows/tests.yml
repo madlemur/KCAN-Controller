@@ -14,3 +14,5 @@ jobs:
           cmake -S tests -B build-tests -DCMAKE_CXX_FLAGS="-Wall -Wextra"
           cmake --build build-tests
           ctest --test-dir build-tests --output-on-failure
+      - name: Validate kRPC capture fixtures
+        run: python3 scripts/validate_krpc_fixtures.py
