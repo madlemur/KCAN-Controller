@@ -9,6 +9,7 @@
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
 #include "krpc/transport.h"
+#include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "status_display.h"
 
@@ -78,27 +79,6 @@ void update_traffic_display(std::uint32_t now_ms,
     status_display_set_traffic(
         rate_per_second(network_bytes, elapsed_ms),
         rate_per_second(can_frames, elapsed_ms));
-}
-
-struct SequenceTracker {
-    std::uint16_t last_sequence;
-    bool initialized;
-};
-
-bool accept_sequence(SequenceTracker& tracker, std::uint16_t sequence) {
-    if (!tracker.initialized) {
-        tracker.last_sequence = sequence;
-        tracker.initialized = true;
-        return true;
-    }
-
-    const std::uint16_t distance =
-        static_cast<std::uint16_t>(sequence - tracker.last_sequence);
-    if (distance == 0 || distance >= 0x8000) {
-        return false;
-    }
-    tracker.last_sequence = sequence;
-    return true;
 }
 
 void append_u32(Buffer& buffer, std::uint32_t value) {
@@ -1084,20 +1064,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
         std::uint64_t maneuver_node_id = 0;
         std::uint64_t active_vessel_id = 0;
         kcan::ResourceCatalog resource_catalog;
-        std::uint64_t control_object_id = 0;
+        kcan::ControlBridge control_bridge;
         std::uint32_t last_scene =
             std::numeric_limits<std::uint32_t>::max();
         bool flight_streams_added = false;
-        bool extended_action_groups_available = false;
         bool sas_active = false;
         bool rcs_active = false;
         bool has_target = false;
         std::vector<std::uint64_t> flight_stream_ids;
-        std::array<SequenceTracker, 16> button_sequences{};
-        std::array<SequenceTracker, 251> action_group_sequences{};
-        std::array<SequenceTracker, 2> joystick_sequences{};
-        std::array<std::uint32_t, 2> joystick_last_update_ms{};
-        std::array<bool, 2> joystick_input_active{};
 
         auto publish_empty_catalog = [&]() {
             ++resource_catalog.generation;
@@ -1127,7 +1101,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             stage_stream = 0;
             nodes_stream = 0;
             resource_catalog.resources_id = 0;
-            control_object_id = 0;
+            control_bridge.control_object_id = 0;
             active_vessel_id = 0;
             sas_active = false;
             rcs_active = false;
@@ -1136,9 +1110,9 @@ void krpc_stream_task(const char* host, unsigned short port) {
             can_set_flight_vertical_speed(0);
             can_set_maneuver_delta_v_cm_per_s(0);
             can_set_current_stage(0);
-            joystick_input_active.fill(false);
+            control_bridge.joystick_input_active.fill(false);
             flight_streams_added = false;
-            extended_action_groups_available = false;
+            control_bridge.extended_action_groups_available = false;
         };
 
         auto configure_vessel = [&](std::uint64_t vessel_id) {
@@ -1196,30 +1170,36 @@ void krpc_stream_task(const char* host, unsigned short port) {
             if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
                            {encode_object_argument(vessel_id)},
                            control_result)) {
-                control_object_id = decode_u64(control_result);
+                control_bridge.control_object_id =
+                    decode_u64(control_result);
             }
-            if (control_object_id != 0) {
+            if (control_bridge.control_object_id != 0) {
                 Buffer action_group_probe;
-                extended_action_groups_available = invoke_rpc(
+                control_bridge.extended_action_groups_available = invoke_rpc(
                     pcb, "SpaceCenter", "Control_GetActionGroup",
-                    {encode_object_argument(control_object_id),
+                    {encode_object_argument(
+                        control_bridge.control_object_id),
                      encode_u64_argument(10)},
                     action_group_probe);
-                if (!extended_action_groups_available) {
+                if (!control_bridge.extended_action_groups_available) {
                     std::printf(
                         "Extended Action Groups unavailable; using groups 0-9\n");
                 }
             } else {
                 std::printf("Failed to obtain vessel control interface\n");
             }
-            if (control_object_id != 0) {
-                add_optional_stream("Control_get_SAS", control_object_id,
+            if (control_bridge.control_object_id != 0) {
+                add_optional_stream("Control_get_SAS",
+                                    control_bridge.control_object_id,
                                     sas_stream);
-                add_optional_stream("Control_get_RCS", control_object_id,
+                add_optional_stream("Control_get_RCS",
+                                    control_bridge.control_object_id,
                                     rcs_stream);
                 add_optional_stream("Control_get_CurrentStage",
-                                    control_object_id, stage_stream);
-                add_optional_stream("Control_get_Nodes", control_object_id,
+                                    control_bridge.control_object_id,
+                                    stage_stream);
+                add_optional_stream("Control_get_Nodes",
+                                    control_bridge.control_object_id,
                                     nodes_stream);
             }
             add_optional_stream("Vessel_get_Target", vessel_id, target_stream);
@@ -1263,20 +1243,21 @@ void krpc_stream_task(const char* host, unsigned short port) {
         auto apply_control_event = [&](const CanControlEvent& event) {
             if (last_scene !=
                     static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_object_id == 0) {
+                control_bridge.control_object_id == 0) {
                 std::printf("Ignoring CAN control without an active Flight control\n");
                 return;
             }
 
             if (event.type == CanControlEventType::Button) {
                 const kcan::ButtonEvent& button = event.payload.button;
-                if (button.button_id >= button_sequences.size()) {
+                if (button.button_id >=
+                        control_bridge.button_sequences.size()) {
                     std::printf("Unsupported vessel control ID %u\n",
                                 static_cast<unsigned>(button.button_id));
                     return;
                 }
-                if (!accept_sequence(button_sequences[button.button_id],
-                                     button.sequence)) {
+                if (!control_bridge.accept_button(button.button_id,
+                                                   button.sequence)) {
                     return;
                 }
                 if (button.button_id ==
@@ -1292,7 +1273,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                 if (procedure == nullptr ||
                     !invoke_rpc(
                         pcb, "SpaceCenter", procedure,
-                        {encode_object_argument(control_object_id),
+                        {encode_object_argument(
+                            control_bridge.control_object_id),
                          encode_bool_argument(
                              button.state == kcan::ButtonState::Pressed)},
                         result)) {
@@ -1305,13 +1287,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
             if (event.type == CanControlEventType::ActionGroup) {
                 const kcan::ActionGroupEvent& action_group =
                     event.payload.action_group;
-                if (action_group.group_id >= action_group_sequences.size()) {
+                if (action_group.group_id >=
+                        control_bridge.action_group_sequences.size()) {
                     std::printf("Invalid action group ID %u\n",
                                 static_cast<unsigned>(action_group.group_id));
                     return;
                 }
-                if (!accept_sequence(
-                        action_group_sequences[action_group.group_id],
+                if (!control_bridge.accept_action_group(
+                        action_group.group_id,
                         action_group.sequence)) {
                     return;
                 }
@@ -1319,7 +1302,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     return;
                 }
                 if (action_group.group_id > 9 &&
-                    !extended_action_groups_available) {
+                    !control_bridge.extended_action_groups_available) {
                     std::printf(
                         "Action group %u requires Extended Action Groups\n",
                         static_cast<unsigned>(action_group.group_id));
@@ -1329,7 +1312,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                 Buffer result;
                 if (!invoke_rpc(
                         pcb, "SpaceCenter", "Control_ToggleActionGroup",
-                        {encode_object_argument(control_object_id),
+                        {encode_object_argument(
+                            control_bridge.control_object_id),
                          encode_u64_argument(action_group.group_id)},
                         result)) {
                     std::printf("Failed to toggle action group %u\n",
@@ -1341,56 +1325,55 @@ void krpc_stream_task(const char* host, unsigned short port) {
         auto apply_joystick_event = [&](const kcan::JoystickEvent& event) {
             if (last_scene !=
                     static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_object_id == 0) {
+                control_bridge.control_object_id == 0) {
                 return;
             }
 
-            const std::size_t index =
-                static_cast<std::size_t>(event.joystick);
-            if (index >= joystick_sequences.size() ||
-                !accept_sequence(joystick_sequences[index],
-                                event.sequence)) {
+            if (!control_bridge.accept_joystick(
+                    event.joystick, event.sequence)) {
                 return;
             }
 
-            if (!send_joystick_axes(pcb, control_object_id, event.joystick,
-                                    event.x, event.y, event.z)) {
+            if (!send_joystick_axes(
+                    pcb, control_bridge.control_object_id,
+                    event.joystick, event.x, event.y, event.z)) {
                 std::printf("Failed to apply %s joystick axes\n",
                             event.joystick == kcan::Joystick::Rotation
                                 ? "rotation"
                                 : "translation");
                 return;
             }
-
-            joystick_last_update_ms[index] =
-                to_ms_since_boot(get_absolute_time());
-            joystick_input_active[index] =
-                event.x != 0.0f || event.y != 0.0f || event.z != 0.0f;
+            control_bridge.record_joystick(
+                event.joystick,
+                to_ms_since_boot(get_absolute_time()),
+                event.x, event.y, event.z);
         };
 
         auto clear_stale_joystick_axes = [&]() {
             if (last_scene !=
                     static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_object_id == 0) {
+                control_bridge.control_object_id == 0) {
                 return;
             }
 
             const std::uint32_t now_ms =
                 to_ms_since_boot(get_absolute_time());
             for (std::size_t index = 0;
-                 index < joystick_input_active.size(); ++index) {
-                if (!joystick_input_active[index] ||
-                    now_ms - joystick_last_update_ms[index] <
-                        kJoystickTimeoutMs) {
+                 index < control_bridge.joystick_input_active.size();
+                 ++index) {
+                if (!control_bridge.joystick_is_stale(
+                        index, now_ms, kJoystickTimeoutMs)) {
                     continue;
                 }
                 const kcan::Joystick joystick =
                     static_cast<kcan::Joystick>(index);
-                if (send_joystick_axes(pcb, control_object_id, joystick,
-                                       0.0f, 0.0f, 0.0f)) {
-                    joystick_input_active[index] = false;
+                if (send_joystick_axes(
+                        pcb, control_bridge.control_object_id,
+                        joystick, 0.0f, 0.0f, 0.0f)) {
+                    control_bridge.mark_joystick_cleared(index);
                 } else {
-                    joystick_last_update_ms[index] = now_ms;
+                    control_bridge.mark_joystick_update_failed(index,
+                                                               now_ms);
                     std::printf("Failed to clear stale joystick axes\n");
                 }
             }
