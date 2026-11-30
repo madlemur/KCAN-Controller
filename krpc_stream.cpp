@@ -584,6 +584,302 @@ void remove_resource_streams(
     }
 }
 
+void apply_control_event(struct tcp_pcb* pcb,
+                         kcan::VesselSession& session,
+                         const CanControlEvent& event) {
+    kcan::ControlBridge& control = session.control_bridge;
+    if (session.last_scene !=
+            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+        control.control_object_id == 0) {
+        std::printf("Ignoring CAN control without an active Flight control\n");
+        return;
+    }
+
+    if (event.type == CanControlEventType::Button) {
+        const kcan::ButtonEvent& button = event.payload.button;
+        if (button.button_id >= control.button_sequences.size()) {
+            std::printf("Unsupported vessel control ID %u\n",
+                        static_cast<unsigned>(button.button_id));
+            return;
+        }
+        if (!control.accept_button(button.button_id, button.sequence)) {
+            return;
+        }
+        if (button.button_id ==
+                static_cast<std::uint8_t>(
+                    kcan::VesselControl::Parachutes) &&
+            button.state == kcan::ButtonState::Released) {
+            return;
+        }
+
+        const char* procedure =
+            control_property_setter(button.button_id);
+        Buffer result;
+        if (procedure == nullptr ||
+            !invoke_rpc(
+                pcb, "SpaceCenter", procedure,
+                {encode_object_argument(control.control_object_id),
+                 encode_bool_argument(
+                     button.state == kcan::ButtonState::Pressed)},
+                result)) {
+            std::printf("Failed to apply vessel control ID %u\n",
+                        static_cast<unsigned>(button.button_id));
+        }
+        return;
+    }
+
+    if (event.type == CanControlEventType::ActionGroup) {
+        const kcan::ActionGroupEvent& action_group =
+            event.payload.action_group;
+        if (action_group.group_id >=
+            control.action_group_sequences.size()) {
+            std::printf("Invalid action group ID %u\n",
+                        static_cast<unsigned>(action_group.group_id));
+            return;
+        }
+        if (!control.accept_action_group(
+                action_group.group_id, action_group.sequence)) {
+            return;
+        }
+        if (action_group.state != kcan::ButtonState::Pressed) {
+            return;
+        }
+        if (action_group.group_id > 9 &&
+            !control.extended_action_groups_available) {
+            std::printf(
+                "Action group %u requires Extended Action Groups\n",
+                static_cast<unsigned>(action_group.group_id));
+            return;
+        }
+
+        Buffer result;
+        if (!invoke_rpc(
+                pcb, "SpaceCenter", "Control_ToggleActionGroup",
+                {encode_object_argument(control.control_object_id),
+                 encode_u64_argument(action_group.group_id)},
+                result)) {
+            std::printf("Failed to toggle action group %u\n",
+                        static_cast<unsigned>(action_group.group_id));
+        }
+    }
+}
+
+void apply_joystick_event(struct tcp_pcb* pcb,
+                          kcan::VesselSession& session,
+                          const kcan::JoystickEvent& event) {
+    kcan::ControlBridge& control = session.control_bridge;
+    if (session.last_scene !=
+            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+        control.control_object_id == 0) {
+        return;
+    }
+    if (!control.accept_joystick(event.joystick, event.sequence)) {
+        return;
+    }
+    if (!send_joystick_axes(
+            pcb, control.control_object_id,
+            event.joystick, event.x, event.y, event.z)) {
+        std::printf("Failed to apply %s joystick axes\n",
+                    event.joystick == kcan::Joystick::Rotation
+                        ? "rotation"
+                        : "translation");
+        return;
+    }
+    control.record_joystick(
+        event.joystick,
+        to_ms_since_boot(get_absolute_time()),
+        event.x, event.y, event.z);
+}
+
+void clear_stale_joystick_axes(struct tcp_pcb* pcb,
+                               kcan::VesselSession& session) {
+    kcan::ControlBridge& control = session.control_bridge;
+    if (session.last_scene !=
+            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+        control.control_object_id == 0) {
+        return;
+    }
+
+    const std::uint32_t now_ms =
+        to_ms_since_boot(get_absolute_time());
+    for (std::size_t index = 0;
+         index < control.joystick_input_active.size();
+         ++index) {
+        if (!control.joystick_is_stale(
+                index, now_ms, kJoystickTimeoutMs)) {
+            continue;
+        }
+        const kcan::Joystick joystick =
+            static_cast<kcan::Joystick>(index);
+        if (send_joystick_axes(
+                pcb, control.control_object_id,
+                joystick, 0.0f, 0.0f, 0.0f)) {
+            control.mark_joystick_cleared(index);
+        } else {
+            control.mark_joystick_update_failed(index, now_ms);
+            std::printf("Failed to clear stale joystick axes\n");
+        }
+    }
+}
+
+void publish_empty_resource_catalog(kcan::ResourceCatalog& catalog) {
+    ++catalog.generation;
+    if (!send_resource_catalog({}, catalog.generation)) {
+        std::printf("Failed to publish empty resource catalog\n");
+    }
+}
+
+void clear_vessel_streams(struct tcp_pcb* pcb,
+                          kcan::VesselSession& session) {
+    remove_resource_streams(pcb, session.resource_catalog.streams);
+    if (session.streams.maneuver_delta_v_stream != 0 &&
+        !remove_stream(pcb,
+                       session.streams.maneuver_delta_v_stream)) {
+        std::printf("Failed to remove maneuver delta-v stream\n");
+    }
+    remove_streams(pcb, session.flight_stream_ids);
+    session.reset_vessel();
+    can_set_navball_status({false, false, false});
+    can_set_flight_vertical_speed(0);
+    can_set_maneuver_delta_v_cm_per_s(0);
+    can_set_current_stage(0);
+}
+
+bool configure_vessel(struct tcp_pcb* pcb,
+                      kcan::VesselSession& session,
+                      std::uint64_t vessel_id) {
+    kcan::StreamRouter& streams = session.streams;
+    kcan::ResourceCatalog& catalog = session.resource_catalog;
+    kcan::ControlBridge& control = session.control_bridge;
+
+    Buffer flight_result;
+    if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Flight",
+                    {encode_object_argument(vessel_id)},
+                    flight_result)) {
+        return false;
+    }
+    const std::uint64_t flight_object_id = decode_u64(flight_result);
+    if (flight_object_id == 0) {
+        return false;
+    }
+    if (!add_stream(pcb, "SpaceCenter", "Flight_get_Altitude",
+                    {encode_object_argument(flight_object_id)},
+                    streams.altitude_stream)) {
+        return false;
+    }
+    session.flight_stream_ids.push_back(streams.altitude_stream);
+    if (!add_stream(pcb, "SpaceCenter", "Flight_get_Speed",
+                    {encode_object_argument(flight_object_id)},
+                    streams.speed_stream)) {
+        remove_streams(pcb, session.flight_stream_ids);
+        session.flight_stream_ids.clear();
+        streams.altitude_stream = 0;
+        streams.speed_stream = 0;
+        return false;
+    }
+    session.flight_stream_ids.push_back(streams.speed_stream);
+    if (add_stream(pcb, "SpaceCenter", "Flight_get_VerticalSpeed",
+                   {encode_object_argument(flight_object_id)},
+                   streams.vertical_speed_stream)) {
+        session.flight_stream_ids.push_back(
+            streams.vertical_speed_stream);
+    } else {
+        std::printf("Vertical speed stream unavailable\n");
+    }
+    session.active_vessel_id = vessel_id;
+    session.flight_streams_added = true;
+
+    auto add_optional_stream = [&](const char* procedure,
+                                   std::uint64_t object_id,
+                                   std::uint64_t& stream_id) {
+        if (!add_stream(pcb, "SpaceCenter", procedure,
+                        {encode_object_argument(object_id)},
+                        stream_id)) {
+            std::printf("%s stream unavailable\n", procedure);
+            return false;
+        }
+        session.flight_stream_ids.push_back(stream_id);
+        return true;
+    };
+
+    Buffer control_result;
+    if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
+                   {encode_object_argument(vessel_id)},
+                   control_result)) {
+        control.control_object_id = decode_u64(control_result);
+    }
+    if (control.control_object_id != 0) {
+        Buffer action_group_probe;
+        control.extended_action_groups_available = invoke_rpc(
+            pcb, "SpaceCenter", "Control_GetActionGroup",
+            {encode_object_argument(control.control_object_id),
+             encode_u64_argument(10)},
+            action_group_probe);
+        if (!control.extended_action_groups_available) {
+            std::printf(
+                "Extended Action Groups unavailable; using groups 0-9\n");
+        }
+    } else {
+        std::printf("Failed to obtain vessel control interface\n");
+    }
+    if (control.control_object_id != 0) {
+        add_optional_stream("Control_get_SAS",
+                            control.control_object_id,
+                            streams.sas_stream);
+        add_optional_stream("Control_get_RCS",
+                            control.control_object_id,
+                            streams.rcs_stream);
+        add_optional_stream("Control_get_CurrentStage",
+                            control.control_object_id,
+                            streams.stage_stream);
+        add_optional_stream("Control_get_Nodes",
+                            control.control_object_id,
+                            streams.nodes_stream);
+    }
+    add_optional_stream("Vessel_get_Target", vessel_id,
+                        streams.target_stream);
+
+    std::vector<std::string> names;
+    if (!load_resource_names(pcb, vessel_id,
+                             catalog.resources_id, names)) {
+        std::printf("Failed to retrieve vessel resource names\n");
+        publish_empty_resource_catalog(catalog);
+        return true;
+    }
+
+    catalog.set_names(names);
+    ++catalog.generation;
+    if (!send_resource_catalog(names, catalog.generation)) {
+        std::printf("Invalid or unpublishable vessel resource catalog\n");
+        publish_empty_resource_catalog(catalog);
+        return true;
+    }
+
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (!add_resource_stream(
+                pcb, "Resources_Amount", names[i],
+                catalog.resources_id, i, false,
+                catalog.streams) ||
+            !add_resource_stream(
+                pcb, "Resources_Max", names[i],
+                catalog.resources_id, i, true,
+                catalog.streams)) {
+            std::printf("Failed to add vessel resource stream\n");
+            remove_resource_streams(pcb, catalog.streams);
+            catalog.streams.clear();
+            catalog.readings.clear();
+            publish_empty_resource_catalog(catalog);
+            break;
+        }
+    }
+    streams.resource_streams.clear();
+    for (const ResourceStream& resource_stream : catalog.streams) {
+        streams.resource_streams.push_back(
+            resource_stream.stream_id);
+    }
+    return true;
+}
+
 }  // namespace
 
 bool wifi_link_is_up() {
@@ -649,309 +945,12 @@ void krpc_stream_task(const char* host, unsigned short port) {
         }
 
         kcan::ResourceCatalog& resource_catalog = session.resource_catalog;
-        kcan::ControlBridge& control_bridge = session.control_bridge;
-        std::vector<std::uint64_t>& flight_stream_ids =
-            session.flight_stream_ids;
         std::uint64_t& maneuver_node_id = session.maneuver_node_id;
-        std::uint64_t& active_vessel_id = session.active_vessel_id;
         std::uint32_t& last_scene = session.last_scene;
         bool& flight_streams_added = session.flight_streams_added;
         bool& sas_active = session.sas_active;
         bool& rcs_active = session.rcs_active;
         bool& has_target = session.has_target;
-
-        auto publish_empty_catalog = [&]() {
-            ++resource_catalog.generation;
-            if (!send_resource_catalog({}, resource_catalog.generation)) {
-                std::printf("Failed to publish empty resource catalog\n");
-            }
-        };
-
-        auto clear_vessel_streams = [&]() {
-            remove_resource_streams(pcb, resource_catalog.streams);
-            if (stream_router.maneuver_delta_v_stream != 0 &&
-                !remove_stream(pcb, stream_router.maneuver_delta_v_stream)) {
-                std::printf("Failed to remove maneuver delta-v stream\n");
-            }
-            remove_streams(pcb, flight_stream_ids);
-            session.reset_vessel();
-            can_set_navball_status({false, false, false});
-            can_set_flight_vertical_speed(0);
-            can_set_maneuver_delta_v_cm_per_s(0);
-            can_set_current_stage(0);
-        };
-
-        auto configure_vessel = [&](std::uint64_t vessel_id) {
-            Buffer flight_result;
-            if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Flight",
-                            {encode_object_argument(vessel_id)},
-                            flight_result)) {
-                return false;
-            }
-            const std::uint64_t flight_object_id = decode_u64(flight_result);
-            if (flight_object_id == 0) {
-                return false;
-            }
-            if (!add_stream(pcb, "SpaceCenter", "Flight_get_Altitude",
-                            {encode_object_argument(flight_object_id)},
-                            stream_router.altitude_stream)) {
-                return false;
-            }
-            flight_stream_ids.push_back(stream_router.altitude_stream);
-            if (!add_stream(pcb, "SpaceCenter", "Flight_get_Speed",
-                            {encode_object_argument(flight_object_id)},
-                            stream_router.speed_stream)) {
-                remove_streams(pcb, flight_stream_ids);
-                flight_stream_ids.clear();
-                stream_router.altitude_stream = 0;
-                stream_router.speed_stream = 0;
-                return false;
-            }
-            flight_stream_ids.push_back(stream_router.speed_stream);
-            if (add_stream(pcb, "SpaceCenter",
-                           "Flight_get_VerticalSpeed",
-                           {encode_object_argument(flight_object_id)},
-                           stream_router.vertical_speed_stream)) {
-                flight_stream_ids.push_back(
-                    stream_router.vertical_speed_stream);
-            } else {
-                std::printf("Vertical speed stream unavailable\n");
-            }
-            active_vessel_id = vessel_id;
-            flight_streams_added = true;
-
-            auto add_optional_stream = [&](const char* procedure,
-                                           std::uint64_t object_id,
-                                           std::uint64_t& stream_id) {
-                if (!add_stream(pcb, "SpaceCenter", procedure,
-                                {encode_object_argument(object_id)},
-                                stream_id)) {
-                    std::printf("%s stream unavailable\n", procedure);
-                    return false;
-                }
-                flight_stream_ids.push_back(stream_id);
-                return true;
-            };
-
-            Buffer control_result;
-            if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
-                           {encode_object_argument(vessel_id)},
-                           control_result)) {
-                control_bridge.control_object_id =
-                    decode_u64(control_result);
-            }
-            if (control_bridge.control_object_id != 0) {
-                Buffer action_group_probe;
-                control_bridge.extended_action_groups_available = invoke_rpc(
-                    pcb, "SpaceCenter", "Control_GetActionGroup",
-                    {encode_object_argument(
-                        control_bridge.control_object_id),
-                     encode_u64_argument(10)},
-                    action_group_probe);
-                if (!control_bridge.extended_action_groups_available) {
-                    std::printf(
-                        "Extended Action Groups unavailable; using groups 0-9\n");
-                }
-            } else {
-                std::printf("Failed to obtain vessel control interface\n");
-            }
-            if (control_bridge.control_object_id != 0) {
-                add_optional_stream("Control_get_SAS",
-                                    control_bridge.control_object_id,
-                                    stream_router.sas_stream);
-                add_optional_stream("Control_get_RCS",
-                                    control_bridge.control_object_id,
-                                    stream_router.rcs_stream);
-                add_optional_stream("Control_get_CurrentStage",
-                                    control_bridge.control_object_id,
-                                    stream_router.stage_stream);
-                add_optional_stream("Control_get_Nodes",
-                                    control_bridge.control_object_id,
-                                    stream_router.nodes_stream);
-            }
-            add_optional_stream("Vessel_get_Target", vessel_id,
-                                stream_router.target_stream);
-
-            std::vector<std::string> names;
-            if (!load_resource_names(pcb, vessel_id,
-                                     resource_catalog.resources_id, names)) {
-                std::printf("Failed to retrieve vessel resource names\n");
-                publish_empty_catalog();
-                return true;
-            }
-
-            resource_catalog.set_names(names);
-            ++resource_catalog.generation;
-            if (!send_resource_catalog(names, resource_catalog.generation)) {
-                std::printf("Invalid or unpublishable vessel resource catalog\n");
-                publish_empty_catalog();
-                return true;
-            }
-
-            for (std::size_t i = 0; i < names.size(); ++i) {
-                if (!add_resource_stream(
-                        pcb, "Resources_Amount", names[i],
-                        resource_catalog.resources_id, i,
-                        false, resource_catalog.streams) ||
-                    !add_resource_stream(
-                        pcb, "Resources_Max", names[i],
-                        resource_catalog.resources_id, i,
-                        true, resource_catalog.streams)) {
-                    std::printf("Failed to add vessel resource stream\n");
-                    remove_resource_streams(pcb, resource_catalog.streams);
-                    resource_catalog.streams.clear();
-                    resource_catalog.readings.clear();
-                    publish_empty_catalog();
-                    break;
-                }
-            }
-            stream_router.resource_streams.clear();
-            for (const ResourceStream& resource_stream :
-                 resource_catalog.streams) {
-                stream_router.resource_streams.push_back(
-                    resource_stream.stream_id);
-            }
-            return true;
-        };
-
-        auto apply_control_event = [&](const CanControlEvent& event) {
-            if (last_scene !=
-                    static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_bridge.control_object_id == 0) {
-                std::printf("Ignoring CAN control without an active Flight control\n");
-                return;
-            }
-
-            if (event.type == CanControlEventType::Button) {
-                const kcan::ButtonEvent& button = event.payload.button;
-                if (button.button_id >=
-                        control_bridge.button_sequences.size()) {
-                    std::printf("Unsupported vessel control ID %u\n",
-                                static_cast<unsigned>(button.button_id));
-                    return;
-                }
-                if (!control_bridge.accept_button(button.button_id,
-                                                   button.sequence)) {
-                    return;
-                }
-                if (button.button_id ==
-                        static_cast<std::uint8_t>(
-                            kcan::VesselControl::Parachutes) &&
-                    button.state == kcan::ButtonState::Released) {
-                    return;
-                }
-
-                const char* procedure =
-                    control_property_setter(button.button_id);
-                Buffer result;
-                if (procedure == nullptr ||
-                    !invoke_rpc(
-                        pcb, "SpaceCenter", procedure,
-                        {encode_object_argument(
-                            control_bridge.control_object_id),
-                         encode_bool_argument(
-                             button.state == kcan::ButtonState::Pressed)},
-                        result)) {
-                    std::printf("Failed to apply vessel control ID %u\n",
-                                static_cast<unsigned>(button.button_id));
-                }
-                return;
-            }
-
-            if (event.type == CanControlEventType::ActionGroup) {
-                const kcan::ActionGroupEvent& action_group =
-                    event.payload.action_group;
-                if (action_group.group_id >=
-                        control_bridge.action_group_sequences.size()) {
-                    std::printf("Invalid action group ID %u\n",
-                                static_cast<unsigned>(action_group.group_id));
-                    return;
-                }
-                if (!control_bridge.accept_action_group(
-                        action_group.group_id,
-                        action_group.sequence)) {
-                    return;
-                }
-                if (action_group.state != kcan::ButtonState::Pressed) {
-                    return;
-                }
-                if (action_group.group_id > 9 &&
-                    !control_bridge.extended_action_groups_available) {
-                    std::printf(
-                        "Action group %u requires Extended Action Groups\n",
-                        static_cast<unsigned>(action_group.group_id));
-                    return;
-                }
-
-                Buffer result;
-                if (!invoke_rpc(
-                        pcb, "SpaceCenter", "Control_ToggleActionGroup",
-                        {encode_object_argument(
-                            control_bridge.control_object_id),
-                         encode_u64_argument(action_group.group_id)},
-                        result)) {
-                    std::printf("Failed to toggle action group %u\n",
-                                static_cast<unsigned>(action_group.group_id));
-                }
-            }
-        };
-
-        auto apply_joystick_event = [&](const kcan::JoystickEvent& event) {
-            if (last_scene !=
-                    static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_bridge.control_object_id == 0) {
-                return;
-            }
-
-            if (!control_bridge.accept_joystick(
-                    event.joystick, event.sequence)) {
-                return;
-            }
-
-            if (!send_joystick_axes(
-                    pcb, control_bridge.control_object_id,
-                    event.joystick, event.x, event.y, event.z)) {
-                std::printf("Failed to apply %s joystick axes\n",
-                            event.joystick == kcan::Joystick::Rotation
-                                ? "rotation"
-                                : "translation");
-                return;
-            }
-            control_bridge.record_joystick(
-                event.joystick,
-                to_ms_since_boot(get_absolute_time()),
-                event.x, event.y, event.z);
-        };
-
-        auto clear_stale_joystick_axes = [&]() {
-            if (last_scene !=
-                    static_cast<std::uint32_t>(kcan::Scene::Flight) ||
-                control_bridge.control_object_id == 0) {
-                return;
-            }
-
-            const std::uint32_t now_ms =
-                to_ms_since_boot(get_absolute_time());
-            for (std::size_t index = 0;
-                 index < control_bridge.joystick_input_active.size();
-                 ++index) {
-                if (!control_bridge.joystick_is_stale(
-                        index, now_ms, kJoystickTimeoutMs)) {
-                    continue;
-                }
-                const kcan::Joystick joystick =
-                    static_cast<kcan::Joystick>(index);
-                if (send_joystick_axes(
-                        pcb, control_bridge.control_object_id,
-                        joystick, 0.0f, 0.0f, 0.0f)) {
-                    control_bridge.mark_joystick_cleared(index);
-                } else {
-                    control_bridge.mark_joystick_update_failed(index,
-                                                               now_ms);
-                    std::printf("Failed to clear stale joystick axes\n");
-                }
-            }
-        };
 
         while (true) {
             update_traffic_display(to_ms_since_boot(get_absolute_time()),
@@ -970,14 +969,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
             }
             kcan::JoystickEvent joystick_event{};
             while (can_receive_joystick_event(joystick_event)) {
-                apply_joystick_event(joystick_event);
+                apply_joystick_event(pcb, session, joystick_event);
             }
 
             CanControlEvent control_event{};
             while (can_receive_control_event(control_event)) {
-                apply_control_event(control_event);
+                apply_control_event(pcb, session, control_event);
             }
-            clear_stale_joystick_axes();
+            clear_stale_joystick_axes(pcb, session);
 
             Buffer update;
             if (!receive_message_available(pcb, update)) {
@@ -1105,8 +1104,9 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             static_cast<std::uint32_t>(kcan::Scene::Flight)) {
                             if (flight_streams_added ||
                                 !resource_catalog.streams.empty()) {
-                                clear_vessel_streams();
-                                publish_empty_catalog();
+                                clear_vessel_streams(pcb, session);
+                                publish_empty_resource_catalog(
+                                    resource_catalog);
                             }
                         }
                         break;
@@ -1121,9 +1121,11 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
                         if (session.set_active_vessel(new_vessel_id)) {
-                            clear_vessel_streams();
-                            publish_empty_catalog();
-                            if (!configure_vessel(new_vessel_id)) {
+                            clear_vessel_streams(pcb, session);
+                            publish_empty_resource_catalog(
+                                resource_catalog);
+                            if (!configure_vessel(
+                                    pcb, session, new_vessel_id)) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
