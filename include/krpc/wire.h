@@ -137,11 +137,15 @@ inline bool skip_field(const std::uint8_t* data,
 class FieldReader {
 public:
     FieldReader(const std::uint8_t* data, std::size_t length)
-        : data_(data), length_(length), position_(0) {}
+        : data_(data), length_(length), position_(0), failed_(false) {}
 
     bool next(std::uint32_t& field, std::uint32_t& wire_type) {
+        if (position_ >= length_) {
+            return false;
+        }
         std::uint64_t key = 0;
         if (!krpc::read_varint(data_, length_, position_, key)) {
+            failed_ = true;
             return false;
         }
         field = static_cast<std::uint32_t>(key >> 3);
@@ -151,26 +155,40 @@ public:
 
     bool read_bytes(const std::uint8_t*& value,
                     std::size_t& value_length) {
-        return read_bytes_field(data_, length_, position_,
-                                value, value_length);
+        if (!read_bytes_field(data_, length_, position_,
+                               value, value_length)) {
+            failed_ = true;
+            return false;
+        }
+        return true;
     }
 
     bool read_varint(std::uint64_t& value) {
-        return krpc::read_varint(data_, length_, position_, value);
+        if (!krpc::read_varint(data_, length_, position_, value)) {
+            failed_ = true;
+            return false;
+        }
+        return true;
     }
 
     bool skip(std::uint32_t wire_type) {
-        return skip_field(data_, length_, position_, wire_type);
+        if (!skip_field(data_, length_, position_, wire_type)) {
+            failed_ = true;
+            return false;
+        }
+        return true;
     }
 
-    bool done() const { return position_ == length_; }
-    bool valid() const { return position_ <= length_; }
+    bool done() const { return !failed_ && position_ == length_; }
+    bool valid() const { return !failed_ && position_ <= length_; }
+    bool failed() const { return failed_; }
     std::size_t position() const { return position_; }
 
 private:
     const std::uint8_t* data_;
     std::size_t length_;
     std::size_t position_;
+    bool failed_;
 };
 
 }  // namespace krpc

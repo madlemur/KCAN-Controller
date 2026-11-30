@@ -11,8 +11,55 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 int main() {
+    {
+        std::vector<std::uint8_t> procedure_result;
+        std::vector<std::uint8_t> value = {'O', 'K'};
+        krpc::append_bytes(procedure_result, 2, value);
+
+        std::vector<std::uint8_t> rpc_response;
+        krpc::append_bytes(rpc_response, 2, procedure_result);
+
+        std::vector<std::uint8_t> response;
+        krpc::append_bytes(response, 2, rpc_response);
+
+        krpc::RpcResult parsed;
+        assert(krpc::parse_rpc_result(response, parsed));
+        assert(!parsed.is_null);
+        assert(parsed.value == value);
+
+        std::vector<std::uint8_t> batch_response;
+        krpc::append_bytes(batch_response, 2, rpc_response);
+        assert(krpc::parse_rpc_batch_result(batch_response, 1));
+        assert(!krpc::parse_rpc_batch_result(batch_response, 2));
+
+        response.push_back(0x80);
+        krpc::RpcResult malformed;
+        assert(!krpc::parse_rpc_result(response, malformed));
+    }
+
+    {
+        std::vector<std::uint8_t> nan_bytes;
+        const double nan_value = std::numeric_limits<double>::quiet_NaN();
+        std::uint64_t nan_bits = 0;
+        std::memcpy(&nan_bits, &nan_value, sizeof(nan_bits));
+        for (std::uint8_t i = 0; i < 8; ++i) {
+            nan_bytes.push_back(
+                static_cast<std::uint8_t>(nan_bits >> (i * 8)));
+        }
+        double decoded_nan = 0.0;
+        assert(!krpc::decode_double(nan_bytes, decoded_nan));
+
+        std::vector<std::uint8_t> inf_bytes;
+        const float inf_value = std::numeric_limits<float>::infinity();
+        std::uint32_t inf_bits = 0;
+        std::memcpy(&inf_bits, &inf_value, sizeof(inf_bits));
+        krpc::append_u32(inf_bytes, inf_bits);
+        float decoded_inf = 0.0f;
+        assert(!krpc::decode_float(inf_bytes, decoded_inf));
+    }
     {
         kcan::StreamRouter router;
         router.scene_stream = 10;

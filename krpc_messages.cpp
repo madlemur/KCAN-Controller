@@ -91,16 +91,37 @@ bool parse_response_id(const std::vector<std::uint8_t>& envelope,
 
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                       RpcResult& result) {
+    result = {};
     const std::uint8_t* rpc_response = nullptr;
     std::size_t rpc_response_length = 0;
-    if (find_nested_field(response, 1, rpc_response, rpc_response_length)) {
-        return false;
+    bool saw_rpc_response = false;
+    bool saw_error = false;
+    FieldReader response_reader(response.data(), response.size());
+    std::uint32_t outer_field = 0;
+    std::uint32_t outer_wire = 0;
+    while (response_reader.next(outer_field, outer_wire)) {
+        if (outer_field == 1 && outer_wire == 2) {
+            saw_error = true;
+            if (!response_reader.skip(outer_wire)) {
+                return false;
+            }
+        } else if (outer_field == 2 && outer_wire == 2) {
+            if (saw_rpc_response ||
+                !response_reader.read_bytes(rpc_response,
+                                            rpc_response_length)) {
+                return false;
+            }
+            saw_rpc_response = true;
+        } else if (!response_reader.skip(outer_wire)) {
+            return false;
+        }
     }
-    if (!find_nested_field(response, 2, rpc_response, rpc_response_length)) {
+    if (!saw_rpc_response || saw_error || !response_reader.done()) {
         return false;
     }
 
-    result = {};
+    bool saw_value = false;
+    bool saw_null = false;
     FieldReader rpc_reader(rpc_response, rpc_response_length);
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
@@ -133,17 +154,22 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                     return false;
                 }
                 result.value.assign(value, value + value_length);
+                saw_value = true;
             } else if (field == 3 && wire_type == 0) {
                 std::uint64_t is_null = 0;
                 if (!result_reader.read_varint(is_null)) {
                     return false;
                 }
                 result.is_null = is_null != 0;
+                saw_null = true;
             } else if (!result_reader.skip(wire_type)) {
                 return false;
             }
         }
-        return result_reader.done();
+        if (!result_reader.done()) {
+            return false;
+        }
+        return saw_value || saw_null;
     }
     return false;
 }
@@ -152,10 +178,29 @@ bool parse_rpc_batch_result(const std::vector<std::uint8_t>& response,
                             std::size_t expected_result_count) {
     const std::uint8_t* rpc_response = nullptr;
     std::size_t rpc_response_length = 0;
-    if (find_nested_field(response, 1, rpc_response, rpc_response_length)) {
-        return false;
+    bool saw_rpc_response = false;
+    bool saw_error = false;
+    FieldReader response_reader(response.data(), response.size());
+    std::uint32_t outer_field = 0;
+    std::uint32_t outer_wire = 0;
+    while (response_reader.next(outer_field, outer_wire)) {
+        if (outer_field == 1 && outer_wire == 2) {
+            saw_error = true;
+            if (!response_reader.skip(outer_wire)) {
+                return false;
+            }
+        } else if (outer_field == 2 && outer_wire == 2) {
+            if (saw_rpc_response ||
+                !response_reader.read_bytes(rpc_response,
+                                            rpc_response_length)) {
+                return false;
+            }
+            saw_rpc_response = true;
+        } else if (!response_reader.skip(outer_wire)) {
+            return false;
+        }
     }
-    if (!find_nested_field(response, 2, rpc_response, rpc_response_length)) {
+    if (!saw_rpc_response || saw_error || !response_reader.done()) {
         return false;
     }
 
@@ -180,6 +225,9 @@ bool parse_rpc_batch_result(const std::vector<std::uint8_t>& response,
                 if (!result_reader.skip(wire_type)) {
                     return false;
                 }
+            }
+            if (!result_reader.done()) {
+                return false;
             }
             ++result_count;
         } else if (!rpc_reader.skip(wire_type)) {
@@ -237,7 +285,7 @@ bool decode_double(const std::vector<std::uint8_t>& value,
         raw |= static_cast<std::uint64_t>(value[i]) << (i * 8);
     }
     std::memcpy(&decoded, &raw, sizeof(decoded));
-    return true;
+    return std::isfinite(decoded);
 }
 
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
@@ -268,6 +316,11 @@ bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
         }
     }
     if (!found[0] || !found[1] || !found[2]) {
+        return false;
+    }
+    if (!std::isfinite(components[0]) ||
+        !std::isfinite(components[1]) ||
+        !std::isfinite(components[2])) {
         return false;
     }
     magnitude = std::sqrt(components[0] * components[0] +
