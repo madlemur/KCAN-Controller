@@ -9,6 +9,7 @@
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
 #include "krpc/transport.h"
+#include "session/resource_catalog.h"
 #include "status_display.h"
 
 #include "lwip/inet.h"
@@ -32,6 +33,8 @@
 #include <vector>
 
 namespace {
+using kcan::ResourceReading;
+using kcan::ResourceStream;
 
 constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
@@ -76,19 +79,6 @@ void update_traffic_display(std::uint32_t now_ms,
         rate_per_second(network_bytes, elapsed_ms),
         rate_per_second(can_frames, elapsed_ms));
 }
-
-struct ResourceStream {
-    std::uint64_t stream_id;
-    std::size_t resource_index;
-    bool is_capacity;
-};
-
-struct ResourceReading {
-    float amount;
-    float capacity;
-    bool has_amount;
-    bool has_capacity;
-};
 
 struct SequenceTracker {
     std::uint16_t last_sequence;
@@ -1093,7 +1083,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
         std::uint64_t maneuver_delta_v_stream = 0;
         std::uint64_t maneuver_node_id = 0;
         std::uint64_t active_vessel_id = 0;
-        std::uint64_t resources_id = 0;
+        kcan::ResourceCatalog resource_catalog;
         std::uint64_t control_object_id = 0;
         std::uint32_t last_scene =
             std::numeric_limits<std::uint32_t>::max();
@@ -1102,10 +1092,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
         bool sas_active = false;
         bool rcs_active = false;
         bool has_target = false;
-        std::uint16_t catalog_generation = 0;
         std::vector<std::uint64_t> flight_stream_ids;
-        std::vector<ResourceStream> resource_streams;
-        std::vector<ResourceReading> resource_readings;
         std::array<SequenceTracker, 16> button_sequences{};
         std::array<SequenceTracker, 251> action_group_sequences{};
         std::array<SequenceTracker, 2> joystick_sequences{};
@@ -1113,16 +1100,16 @@ void krpc_stream_task(const char* host, unsigned short port) {
         std::array<bool, 2> joystick_input_active{};
 
         auto publish_empty_catalog = [&]() {
-            ++catalog_generation;
-            if (!send_resource_catalog({}, catalog_generation)) {
+            ++resource_catalog.generation;
+            if (!send_resource_catalog({}, resource_catalog.generation)) {
                 std::printf("Failed to publish empty resource catalog\n");
             }
         };
 
         auto clear_vessel_streams = [&]() {
-            remove_resource_streams(pcb, resource_streams);
-            resource_streams.clear();
-            resource_readings.clear();
+            remove_resource_streams(pcb, resource_catalog.streams);
+            resource_catalog.streams.clear();
+            resource_catalog.readings.clear();
             if (maneuver_delta_v_stream != 0 &&
                 !remove_stream(pcb, maneuver_delta_v_stream)) {
                 std::printf("Failed to remove maneuver delta-v stream\n");
@@ -1139,7 +1126,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             target_stream = 0;
             stage_stream = 0;
             nodes_stream = 0;
-            resources_id = 0;
+            resource_catalog.resources_id = 0;
             control_object_id = 0;
             active_vessel_id = 0;
             sas_active = false;
@@ -1238,31 +1225,34 @@ void krpc_stream_task(const char* host, unsigned short port) {
             add_optional_stream("Vessel_get_Target", vessel_id, target_stream);
 
             std::vector<std::string> names;
-            if (!load_resource_names(pcb, vessel_id, resources_id, names)) {
+            if (!load_resource_names(pcb, vessel_id,
+                                     resource_catalog.resources_id, names)) {
                 std::printf("Failed to retrieve vessel resource names\n");
                 publish_empty_catalog();
                 return true;
             }
 
-            ++catalog_generation;
-            if (!send_resource_catalog(names, catalog_generation)) {
+            resource_catalog.set_names(names);
+            ++resource_catalog.generation;
+            if (!send_resource_catalog(names, resource_catalog.generation)) {
                 std::printf("Invalid or unpublishable vessel resource catalog\n");
                 publish_empty_catalog();
                 return true;
             }
 
-            resource_readings.assign(names.size(), {0.0f, 0.0f, false, false});
             for (std::size_t i = 0; i < names.size(); ++i) {
                 if (!add_resource_stream(
-                        pcb, "Resources_Amount", names[i], resources_id, i,
-                        false, resource_streams) ||
+                        pcb, "Resources_Amount", names[i],
+                        resource_catalog.resources_id, i,
+                        false, resource_catalog.streams) ||
                     !add_resource_stream(
-                        pcb, "Resources_Max", names[i], resources_id, i,
-                        true, resource_streams)) {
+                        pcb, "Resources_Max", names[i],
+                        resource_catalog.resources_id, i,
+                        true, resource_catalog.streams)) {
                     std::printf("Failed to add vessel resource stream\n");
-                    remove_resource_streams(pcb, resource_streams);
-                    resource_streams.clear();
-                    resource_readings.clear();
+                    remove_resource_streams(pcb, resource_catalog.streams);
+                    resource_catalog.streams.clear();
+                    resource_catalog.readings.clear();
                     publish_empty_catalog();
                     break;
                 }
@@ -1549,7 +1539,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         if (last_scene !=
                             static_cast<std::uint32_t>(kcan::Scene::Flight)) {
                             if (flight_streams_added ||
-                                !resource_streams.empty()) {
+                                !resource_catalog.streams.empty()) {
                                 clear_vessel_streams();
                                 publish_empty_catalog();
                             }
@@ -1680,10 +1670,10 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                    static_cast<std::uint32_t>(
                                        kcan::Scene::Flight)) {
                         for (const ResourceStream& resource_stream :
-                             resource_streams) {
+                             resource_catalog.streams) {
                             if (stream_id != resource_stream.stream_id ||
                                 resource_stream.resource_index >=
-                                    resource_readings.size()) {
+                                    resource_catalog.readings.size()) {
                                 continue;
                             }
                             float resource_value = 0.0f;
@@ -1695,7 +1685,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             }
 
                             ResourceReading& reading =
-                                resource_readings[
+                                resource_catalog.readings[
                                     resource_stream.resource_index];
                             if (resource_stream.is_capacity) {
                                 reading.capacity = resource_value;
