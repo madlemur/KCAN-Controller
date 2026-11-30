@@ -4,9 +4,10 @@ Use this checklist after rebuilding or changing the kRPC, CAN, Wi-Fi, or
 display code. Record the firmware commit, Pico UF2, KSP/kRPC versions, and the
 date below before starting.
 
-- Commit: `f0138dd` (tag: `known-good-baseline-f0138dd`)
-- Pico UF2: `build/KCAN-Controller-known-good-f0138dd.uf2`
-- Pico UF2 SHA-256: `b36110906b701efac4077c554f7ea7bf0638ca284f7cd68822ba001550066e89`
+- Commit under test: `cd8bc895eb8d`
+- Pico UF2: `build/KCAN-Controller.uf2`
+- Pico UF2 SHA-256: `50ff67d9ce04cbe691ea8576153b31dc616134dcf54098847cd80c1cb77ba790`
+- Known-good baseline: `f0138dd` (tag: `known-good-baseline-f0138dd`)
 - KSP version:
 - kRPC version:
 - Date:

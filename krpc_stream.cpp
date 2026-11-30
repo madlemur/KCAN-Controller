@@ -14,6 +14,7 @@
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "session/stream_router.h"
+#include "session/vessel_session.h"
 #include "status_display.h"
 
 #include "lwip/inet.h"
@@ -634,7 +635,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
         std::printf("kRPC connected\n");
         status_display_set_krpc_status("CONNECTED");
 
-        kcan::StreamRouter stream_router;
+        kcan::VesselSession session;
+        kcan::StreamRouter& stream_router = session.streams;
         if (!add_stream(pcb, "KRPC", "get_GameScene", {},
                         stream_router.scene_stream) ||
             !add_stream(pcb, "SpaceCenter", "get_ActiveVessel", {},
@@ -646,17 +648,17 @@ void krpc_stream_task(const char* host, unsigned short port) {
             continue;
         }
 
-        std::uint64_t maneuver_node_id = 0;
-        std::uint64_t active_vessel_id = 0;
-        kcan::ResourceCatalog resource_catalog;
-        kcan::ControlBridge control_bridge;
-        std::uint32_t last_scene =
-            std::numeric_limits<std::uint32_t>::max();
-        bool flight_streams_added = false;
-        bool sas_active = false;
-        bool rcs_active = false;
-        bool has_target = false;
-        std::vector<std::uint64_t> flight_stream_ids;
+        kcan::ResourceCatalog& resource_catalog = session.resource_catalog;
+        kcan::ControlBridge& control_bridge = session.control_bridge;
+        std::vector<std::uint64_t>& flight_stream_ids =
+            session.flight_stream_ids;
+        std::uint64_t& maneuver_node_id = session.maneuver_node_id;
+        std::uint64_t& active_vessel_id = session.active_vessel_id;
+        std::uint32_t& last_scene = session.last_scene;
+        bool& flight_streams_added = session.flight_streams_added;
+        bool& sas_active = session.sas_active;
+        bool& rcs_active = session.rcs_active;
+        bool& has_target = session.has_target;
 
         auto publish_empty_catalog = [&]() {
             ++resource_catalog.generation;
@@ -667,38 +669,16 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
         auto clear_vessel_streams = [&]() {
             remove_resource_streams(pcb, resource_catalog.streams);
-            resource_catalog.streams.clear();
-            resource_catalog.readings.clear();
             if (stream_router.maneuver_delta_v_stream != 0 &&
                 !remove_stream(pcb, stream_router.maneuver_delta_v_stream)) {
                 std::printf("Failed to remove maneuver delta-v stream\n");
             }
-            stream_router.maneuver_delta_v_stream = 0;
-            maneuver_node_id = 0;
             remove_streams(pcb, flight_stream_ids);
-            flight_stream_ids.clear();
-            stream_router.altitude_stream = 0;
-            stream_router.speed_stream = 0;
-            stream_router.vertical_speed_stream = 0;
-            stream_router.sas_stream = 0;
-            stream_router.rcs_stream = 0;
-            stream_router.target_stream = 0;
-            stream_router.stage_stream = 0;
-            stream_router.nodes_stream = 0;
-            stream_router.resource_streams.clear();
-            resource_catalog.resources_id = 0;
-            control_bridge.control_object_id = 0;
-            active_vessel_id = 0;
-            sas_active = false;
-            rcs_active = false;
-            has_target = false;
+            session.reset_vessel();
             can_set_navball_status({false, false, false});
             can_set_flight_vertical_speed(0);
             can_set_maneuver_delta_v_cm_per_s(0);
             can_set_current_stage(0);
-            control_bridge.joystick_input_active.fill(false);
-            flight_streams_added = false;
-            control_bridge.extended_action_groups_available = false;
         };
 
         auto configure_vessel = [&](std::uint64_t vessel_id) {

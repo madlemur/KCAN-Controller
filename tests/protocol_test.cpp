@@ -7,6 +7,7 @@
 #include "krpc/wire.h"
 #include "krpc/messages.h"
 #include "session/stream_router.h"
+#include "session/vessel_session.h"
 
 #include <cassert>
 #include <cmath>
@@ -14,6 +15,24 @@
 #include <limits>
 
 int main() {
+    {
+        kcan::VesselSession session;
+        session.active_vessel_id = 42;
+        session.maneuver_node_id = 7;
+        session.flight_streams_added = true;
+        session.sas_active = true;
+        session.resource_catalog.resources_id = 99;
+        session.control_bridge.control_object_id = 123;
+        session.streams.altitude_stream = 10;
+        session.reset_vessel();
+        assert(session.active_vessel_id == 0);
+        assert(session.maneuver_node_id == 0);
+        assert(!session.flight_streams_added);
+        assert(!session.sas_active);
+        assert(session.resource_catalog.resources_id == 0);
+        assert(session.control_bridge.control_object_id == 0);
+        assert(session.streams.altitude_stream == 0);
+    }
     {
         std::vector<std::uint8_t> procedure_result;
         std::vector<std::uint8_t> value = {'O', 'K'};
