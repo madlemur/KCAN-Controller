@@ -9,6 +9,7 @@
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
 #include "krpc/transport.h"
+#include "krpc/messages.h"
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "status_display.h"
@@ -202,182 +203,32 @@ bool receive_message_available(struct tcp_pcb* pcb, Buffer& message) {
 }
 
 bool parse_connection_response(const Buffer& message) {
-    const std::uint8_t* data = message.data.data();
-    const std::size_t length = message.data.size();
-    std::size_t position = 0;
-    while (position < length) {
-        std::uint64_t key = 0;
-        if (!read_varint(data, length, position, key)) return false;
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 5 && wire_type == 2) {
-            const std::uint8_t* response = nullptr;
-            std::size_t response_length = 0;
-            if (!read_bytes_field(data, length, position,
-                                  response, response_length)) {
-                return false;
-            }
-            std::size_t response_position = 0;
-            while (response_position < response_length) {
-                std::uint64_t response_key = 0;
-                if (!read_varint(response, response_length,
-                                 response_position, response_key)) {
-                    return false;
-                }
-                const std::uint32_t response_field =
-                    static_cast<std::uint32_t>(response_key >> 3);
-                const std::uint32_t response_wire =
-                    static_cast<std::uint32_t>(response_key & 7);
-                if (response_field == 1 && response_wire == 0) {
-                    std::uint64_t status = 0;
-                    if (!read_varint(response, response_length,
-                                     response_position, status)) {
-                        return false;
-                    }
-                    if (status != 0) return false;
-                } else if (response_field == 4 && response_wire == 0) {
-                    std::uint64_t protocol = 0;
-                    if (!read_varint(response, response_length,
-                                     response_position, protocol)) {
-                        return false;
-                    }
-                    if (protocol != kProtocolVersion) return false;
-                } else if (!skip_field(response, response_length,
-                                       response_position, response_wire)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (!skip_field(data, length, position, wire_type)) return false;
-    }
-    return false;
+    return krpc::parse_connection_response(message.data, kProtocolVersion);
 }
 
 bool parse_nested_field(const std::uint8_t* data, std::size_t length,
                         std::uint32_t field_number,
                         const std::uint8_t*& nested,
                         std::size_t& nested_length) {
-    std::size_t position = 0;
-    while (position < length) {
-        std::uint64_t key = 0;
-        if (!read_varint(data, length, position, key)) return false;
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == field_number && wire_type == 2) {
-            return read_bytes_field(data, length, position,
-                                    nested, nested_length);
-        }
-        if (!skip_field(data, length, position, wire_type)) return false;
-    }
-    return false;
+    return krpc::find_nested_field(data, length, field_number,
+                                   nested, nested_length);
 }
 
 bool parse_rpc_result(const Buffer& response, Buffer& value,
                       bool& is_null) {
-    const std::uint8_t* data = response.data.data();
-    const std::size_t length = response.data.size();
-    std::size_t position = 0;
-    const std::uint8_t* rpc_response = nullptr;
-    std::size_t rpc_response_length = 0;
-    bool response_has_error = false;
-
-    while (position < length) {
-        std::uint64_t key = 0;
-        if (!read_varint(data, length, position, key)) return false;
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 2) {
-            if (!skip_field(data, length, position, wire_type)) {
-                return false;
-            }
-            response_has_error = true;
-        } else if (field == 2 && wire_type == 2) {
-            if (!read_bytes_field(data, length, position,
-                                  rpc_response, rpc_response_length)) {
-                return false;
-            }
-        } else if (!skip_field(data, length, position, wire_type)) {
-            return false;
-        }
+    krpc::RpcResult parsed;
+    if (!krpc::parse_rpc_result(response.data, parsed)) {
+        return false;
     }
-    if (rpc_response == nullptr || response_has_error) return false;
-
-    position = 0;
-    while (position < rpc_response_length) {
-        std::uint64_t key = 0;
-        if (!read_varint(rpc_response, rpc_response_length,
-                         position, key)) return false;
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 2 && wire_type == 2) {
-            const std::uint8_t* procedure_result = nullptr;
-            std::size_t procedure_result_length = 0;
-            if (!read_bytes_field(rpc_response, rpc_response_length,
-                                  position, procedure_result,
-                                  procedure_result_length)) {
-                return false;
-            }
-            std::size_t result_position = 0;
-            bool procedure_has_error = false;
-            while (result_position < procedure_result_length) {
-                std::uint64_t result_key = 0;
-                if (!read_varint(procedure_result, procedure_result_length,
-                                 result_position, result_key)) return false;
-                const std::uint32_t result_field =
-                    static_cast<std::uint32_t>(result_key >> 3);
-                const std::uint32_t result_wire =
-                    static_cast<std::uint32_t>(result_key & 7);
-                if (result_field == 1 && result_wire == 2) {
-                    if (!skip_field(procedure_result,
-                                    procedure_result_length,
-                                    result_position, result_wire)) {
-                        return false;
-                    }
-                    procedure_has_error = true;
-                } else if (result_field == 2 && result_wire == 2) {
-                    const std::uint8_t* result_value = nullptr;
-                    std::size_t result_value_length = 0;
-                    if (!read_bytes_field(procedure_result,
-                                          procedure_result_length,
-                                          result_position, result_value,
-                                          result_value_length)) return false;
-                    value.data.assign(result_value,
-                                      result_value + result_value_length);
-                } else if (result_field == 3 && result_wire == 0) {
-                    std::uint64_t null_value = 0;
-                    if (!read_varint(procedure_result,
-                                     procedure_result_length,
-                                     result_position, null_value)) return false;
-                    is_null = null_value != 0;
-                } else if (!skip_field(procedure_result,
-                                       procedure_result_length,
-                                       result_position, result_wire)) {
-                    return false;
-                }
-            }
-            return !procedure_has_error;
-        }
-        if (!skip_field(rpc_response, rpc_response_length,
-                        position, wire_type)) return false;
-    }
-    return false;
+    value.data = std::move(parsed.value);
+    is_null = parsed.is_null;
+    return true;
 }
 
 bool parse_response_id(const std::uint8_t* data, std::size_t length,
                        std::uint64_t& response_id) {
-    std::size_t position = 0;
-    while (position < length) {
-        std::uint64_t key = 0;
-        if (!read_varint(data, length, position, key)) return false;
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 3 && wire_type == 0) {
-            return read_varint(data, length, position, response_id);
-        }
-        if (!skip_field(data, length, position, wire_type)) return false;
-    }
-    return false;
+    std::vector<std::uint8_t> envelope(data, data + length);
+    return krpc::parse_response_id(envelope, response_id);
 }
 
 bool invoke_rpc_calls(struct tcp_pcb* pcb, const std::vector<Buffer>& calls,
@@ -443,92 +294,8 @@ bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
 
 bool parse_rpc_batch_result(const Buffer& response,
                             std::size_t expected_result_count) {
-    const std::uint8_t* data = response.data.data();
-    const std::size_t length = response.data.size();
-    std::size_t position = 0;
-    const std::uint8_t* rpc_response = nullptr;
-    std::size_t rpc_response_length = 0;
-    bool response_has_error = false;
-
-    while (position < length) {
-        std::uint64_t key = 0;
-        if (!read_varint(data, length, position, key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 2) {
-            if (!skip_field(data, length, position, wire_type)) {
-                return false;
-            }
-            response_has_error = true;
-        } else if (field == 2 && wire_type == 2) {
-            if (!read_bytes_field(data, length, position, rpc_response,
-                                  rpc_response_length)) {
-                return false;
-            }
-        } else if (!skip_field(data, length, position, wire_type)) {
-            return false;
-        }
-    }
-    if (response_has_error || rpc_response == nullptr) {
-        return false;
-    }
-
-    std::size_t result_count = 0;
-    position = 0;
-    while (position < rpc_response_length) {
-        std::uint64_t key = 0;
-        if (!read_varint(rpc_response, rpc_response_length, position, key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 2 && wire_type == 2) {
-            const std::uint8_t* procedure_result = nullptr;
-            std::size_t procedure_result_length = 0;
-            if (!read_bytes_field(rpc_response, rpc_response_length, position,
-                                  procedure_result,
-                                  procedure_result_length)) {
-                return false;
-            }
-
-            bool procedure_has_error = false;
-            std::size_t result_position = 0;
-            while (result_position < procedure_result_length) {
-                std::uint64_t result_key = 0;
-                if (!read_varint(procedure_result,
-                                 procedure_result_length,
-                                 result_position, result_key)) {
-                    return false;
-                }
-                const std::uint32_t result_field =
-                    static_cast<std::uint32_t>(result_key >> 3);
-                const std::uint32_t result_wire =
-                    static_cast<std::uint32_t>(result_key & 7);
-                if (result_field == 1 && result_wire == 2) {
-                    if (!skip_field(procedure_result,
-                                    procedure_result_length,
-                                    result_position, result_wire)) {
-                        return false;
-                    }
-                    procedure_has_error = true;
-                } else if (!skip_field(procedure_result,
-                                       procedure_result_length,
-                                       result_position, result_wire)) {
-                    return false;
-                }
-            }
-            if (procedure_has_error) {
-                return false;
-            }
-            ++result_count;
-        } else if (!skip_field(rpc_response, rpc_response_length,
-                               position, wire_type)) {
-            return false;
-        }
-    }
-    return result_count == expected_result_count;
+    return krpc::parse_rpc_batch_result(response.data,
+                                        expected_result_count);
 }
 
 bool invoke_rpc_batch(struct tcp_pcb* pcb,
@@ -540,32 +307,12 @@ bool invoke_rpc_batch(struct tcp_pcb* pcb,
 
 std::uint64_t decode_u64(const Buffer& value) {
     std::uint64_t decoded = 0;
-    std::size_t position = 0;
-    read_varint(value.data.data(), value.data.size(), position, decoded);
+    krpc::decode_u64(value.data, decoded);
     return decoded;
 }
 
 bool decode_stream_id(const Buffer& value, std::uint64_t& stream_id) {
-    std::size_t position = 0;
-    while (position < value.data.size()) {
-        std::uint64_t key = 0;
-        if (!read_varint(value.data.data(), value.data.size(),
-                         position, key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 0) {
-            return read_varint(value.data.data(), value.data.size(),
-                               position, stream_id) &&
-                   stream_id != 0;
-        }
-        if (!skip_field(value.data.data(), value.data.size(),
-                        position, wire_type)) {
-            return false;
-        }
-    }
-    return false;
+    return krpc::decode_stream_id(value.data, stream_id);
 }
 
 std::uint32_t decode_enum(const Buffer& value) {
@@ -573,15 +320,8 @@ std::uint32_t decode_enum(const Buffer& value) {
 }
 
 double decode_double(const Buffer& value) {
-    if (value.data.size() != 8) {
-        return 0.0;
-    }
-    std::uint64_t raw = 0;
-    for (std::size_t i = 0; i < 8; ++i) {
-        raw |= static_cast<std::uint64_t>(value.data[i]) << (i * 8);
-    }
     double decoded = 0.0;
-    std::memcpy(&decoded, &raw, sizeof(decoded));
+    krpc::decode_double(value.data, decoded);
     return decoded;
 }
 
@@ -619,147 +359,20 @@ Buffer encode_float_argument(float value) {
 }
 
 bool decode_float(const Buffer& value, float& decoded) {
-    if (value.data.size() != sizeof(float)) {
-        return false;
-    }
-
-    const std::uint32_t bits =
-        static_cast<std::uint32_t>(value.data[0]) |
-        (static_cast<std::uint32_t>(value.data[1]) << 8) |
-        (static_cast<std::uint32_t>(value.data[2]) << 16) |
-        (static_cast<std::uint32_t>(value.data[3]) << 24);
-    std::memcpy(&decoded, &bits, sizeof(decoded));
-    return std::isfinite(static_cast<double>(decoded));
+    return krpc::decode_float(value.data, decoded);
 }
 
 bool decode_first_object_id(const Buffer& encoded, std::uint64_t& object_id) {
-    std::size_t position = 0;
-    object_id = 0;
-    while (position < encoded.data.size()) {
-        std::uint64_t key = 0;
-        if (!read_varint(encoded.data.data(), encoded.data.size(), position,
-                         key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 2) {
-            const std::uint8_t* item = nullptr;
-            std::size_t item_length = 0;
-            if (!read_bytes_field(encoded.data.data(), encoded.data.size(),
-                                  position, item, item_length)) {
-                return false;
-            }
-
-            std::size_t item_position = 0;
-            while (item_position < item_length) {
-                std::uint64_t item_key = 0;
-                if (!read_varint(item, item_length, item_position, item_key)) {
-                    return false;
-                }
-                const std::uint32_t item_field =
-                    static_cast<std::uint32_t>(item_key >> 3);
-                const std::uint32_t item_wire =
-                    static_cast<std::uint32_t>(item_key & 7);
-                if (item_field == 1 && item_wire == 0) {
-                    return read_varint(item, item_length, item_position,
-                                       object_id);
-                }
-                if (!skip_field(item, item_length, item_position, item_wire)) {
-                    return false;
-                }
-            }
-
-            item_position = 0;
-            return read_varint(item, item_length, item_position, object_id);
-        }
-        if (!skip_field(encoded.data.data(), encoded.data.size(), position,
-                        wire_type)) {
-            return false;
-        }
-    }
-    return true;
+    return krpc::decode_first_object_id(encoded.data, object_id);
 }
 
 bool decode_vector_magnitude(const Buffer& encoded, double& magnitude) {
-    double components[3] = {};
-    bool found[3] = {};
-    std::size_t position = 0;
-    while (position < encoded.data.size()) {
-        std::uint64_t key = 0;
-        if (!read_varint(encoded.data.data(), encoded.data.size(), position,
-                         key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field >= 1 && field <= 3 && wire_type == 1) {
-            if (position + sizeof(std::uint64_t) > encoded.data.size()) {
-                return false;
-            }
-            std::uint64_t bits = 0;
-            for (std::size_t i = 0; i < sizeof(bits); ++i) {
-                bits |= static_cast<std::uint64_t>(encoded.data[position + i])
-                        << (i * 8);
-            }
-            position += sizeof(bits);
-            const std::size_t component = field - 1;
-            std::memcpy(&components[component], &bits, sizeof(bits));
-            found[component] = true;
-        } else if (!skip_field(encoded.data.data(), encoded.data.size(),
-                               position, wire_type)) {
-            return false;
-        }
-    }
-    if (!found[0] || !found[1] || !found[2] ||
-        !std::isfinite(components[0]) || !std::isfinite(components[1]) ||
-        !std::isfinite(components[2])) {
-        return false;
-    }
-
-    magnitude = std::sqrt(components[0] * components[0] +
-                          components[1] * components[1] +
-                          components[2] * components[2]);
-    return std::isfinite(magnitude);
+    return krpc::decode_vector_magnitude(encoded.data, magnitude);
 }
 
 bool parse_resource_names(const Buffer& encoded,
                           std::vector<std::string>& names) {
-    std::vector<std::string> decoded_names;
-    std::size_t position = 0;
-    while (position < encoded.data.size()) {
-        std::uint64_t key = 0;
-        if (!read_varint(encoded.data.data(), encoded.data.size(),
-                         position, key)) {
-            return false;
-        }
-        const std::uint32_t field = static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type = static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 2) {
-            const std::uint8_t* item = nullptr;
-            std::size_t item_length = 0;
-            if (!read_bytes_field(encoded.data.data(), encoded.data.size(),
-                                  position, item, item_length)) {
-                return false;
-            }
-            std::size_t string_position = 0;
-            std::uint64_t string_length = 0;
-            if (!read_varint(item, item_length, string_position,
-                             string_length) ||
-                string_length != item_length - string_position) {
-                return false;
-            }
-            decoded_names.emplace_back(
-                reinterpret_cast<const char*>(item + string_position),
-                static_cast<std::size_t>(string_length));
-        } else if (!skip_field(encoded.data.data(), encoded.data.size(),
-                               position, wire_type)) {
-            return false;
-        }
-    }
-
-    names = std::move(decoded_names);
-    return true;
+    return krpc::parse_resource_names(encoded.data, names);
 }
 
 bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,

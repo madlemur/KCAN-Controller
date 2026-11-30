@@ -7,7 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(CTest)
 
-add_executable(kcan_protocol_test protocol_test.cpp)
+add_executable(kcan_protocol_test
+    protocol_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
 target_include_directories(kcan_protocol_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
 )

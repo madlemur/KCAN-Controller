@@ -5,12 +5,79 @@
  */
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
+#include "krpc/messages.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 
 int main() {
+    {
+        std::vector<std::uint8_t> envelope;
+        krpc::append_key(envelope, 2, 2);
+        std::vector<std::uint8_t> response;
+        krpc::append_u64_field(response, 3, 42);
+        krpc::append_bytes(envelope, 2, response);
+
+        std::uint64_t response_id = 0;
+        assert(krpc::parse_response_id(response, response_id));
+        assert(response_id == 42);
+
+        std::vector<std::uint8_t> name;
+        krpc::append_varint(name, 4);
+        name.insert(name.end(), {'F', 'u', 'e', 'l'});
+        std::vector<std::uint8_t> names;
+        krpc::append_bytes(names, 1, name);
+        std::vector<std::string> decoded_names;
+        assert(krpc::parse_resource_names(names, decoded_names));
+    }
+
+    {
+        std::vector<std::uint8_t> connection;
+        krpc::append_u32_field(connection, 1, 0);
+        krpc::append_u32_field(connection, 4, 2);
+        std::vector<std::uint8_t> handshake;
+        krpc::append_bytes(handshake, 5, connection);
+        assert(krpc::parse_connection_response(handshake, 2));
+
+        connection[1] = 1;
+        handshake.clear();
+        krpc::append_bytes(handshake, 5, connection);
+        assert(!krpc::parse_connection_response(handshake, 2));
+    }
+
+    {
+        std::vector<std::uint8_t> fixed;
+        for (std::size_t i = 0; i < 3; ++i) {
+            krpc::append_key(fixed, i + 1, 1);
+            std::uint64_t bits = 0;
+            if (i == 0) {
+                double value = 3.0;
+                std::memcpy(&bits, &value, sizeof(bits));
+            } else if (i == 1) {
+                double value = 4.0;
+                std::memcpy(&bits, &value, sizeof(bits));
+            } else {
+                double value = 0.0;
+                std::memcpy(&bits, &value, sizeof(bits));
+            }
+            for (std::uint8_t byte = 0; byte < 8; ++byte) {
+                fixed.push_back(static_cast<std::uint8_t>(bits >> (byte * 8)));
+            }
+        }
+        double magnitude = 0.0;
+        assert(krpc::decode_vector_magnitude(fixed, magnitude));
+        assert(std::fabs(magnitude - 5.0) < 0.0001);
+
+        std::vector<std::uint8_t> floating;
+        std::uint32_t bits = 0;
+        float value = -12.5f;
+        std::memcpy(&bits, &value, sizeof(bits));
+        krpc::append_u32(floating, bits);
+        float decoded = 0.0f;
+        assert(krpc::decode_float(floating, decoded));
+        assert(decoded == value);
+    }
     {
         std::vector<std::uint8_t> wire;
         krpc::append_varint(wire, 300);
