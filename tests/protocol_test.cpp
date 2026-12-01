@@ -7,6 +7,7 @@
 #include "krpc/wire.h"
 #include "krpc/messages.h"
 #include "session/stream_router.h"
+#include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "can/flight_state.h"
 #include "can/can_tx.h"
@@ -17,6 +18,33 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <vector>
+
+namespace {
+
+class FakeStreamOperations final : public kcan::StreamOperations {
+public:
+    bool add_stream(
+        const char*, const char*,
+        const std::vector<std::vector<std::uint8_t>>&,
+        std::uint64_t&) override {
+        return false;
+    }
+
+    bool remove_stream(std::uint64_t stream_id) override {
+        removed_streams.push_back(stream_id);
+        return stream_id != failed_stream_id;
+    }
+
+    bool set_stream_rate(std::uint64_t, float) override {
+        return false;
+    }
+
+    std::vector<std::uint64_t> removed_streams;
+    std::uint64_t failed_stream_id = 0;
+};
+
+}  // namespace
 
 int main() {
     {
@@ -199,6 +227,30 @@ int main() {
             1, kcan::ResourceReading{0.0f, 0.0f, false, false});
         assert(!session.set_resource_value(0, false, 10.0f));
         assert(session.set_resource_value(0, true, 20.0f));
+    }
+    {
+        kcan::VesselSession session;
+        session.flight_stream_ids = {10, 0, 11};
+        session.resource_catalog.streams = {
+            {12, 0, false},
+            {13, 0, true},
+        };
+        session.streams.maneuver_delta_v_stream = 14;
+        session.active_vessel_id = 42;
+        session.flight_streams_added = true;
+        session.control_bridge.control_object_id = 84;
+
+        FakeStreamOperations operations;
+        operations.failed_stream_id = 13;
+        assert(!session.remove_vessel_streams(operations));
+        assert((operations.removed_streams ==
+                std::vector<std::uint64_t>{12, 13, 14, 10, 11}));
+        assert(session.flight_stream_ids.empty());
+        assert(session.resource_catalog.streams.empty());
+        assert(session.active_vessel_id == 0);
+        assert(!session.flight_streams_added);
+        assert(session.control_bridge.control_object_id == 0);
+        assert(session.streams.maneuver_delta_v_stream == 0);
     }
     {
         std::vector<std::uint8_t> procedure_result;

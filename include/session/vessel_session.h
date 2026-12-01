@@ -6,6 +6,7 @@
 
 #include "control_bridge.h"
 #include "resource_catalog.h"
+#include "stream_operations.h"
 #include "stream_router.h"
 
 #include <cstdint>
@@ -106,6 +107,25 @@ public:
         streams.nodes_stream = 0;
         streams.maneuver_delta_v_stream = 0;
         streams.resource_streams.clear();
+    }
+
+    bool remove_vessel_streams(StreamOperations& operations) {
+        bool success = true;
+        const auto remove = [&operations, &success](std::uint64_t stream_id) {
+            if (stream_id != 0 && !operations.remove_stream(stream_id)) {
+                success = false;
+            }
+        };
+
+        for (const ResourceStream& stream : resource_catalog.streams) {
+            remove(stream.stream_id);
+        }
+        remove(streams.maneuver_delta_v_stream);
+        for (const std::uint64_t stream_id : flight_stream_ids) {
+            remove(stream_id);
+        }
+        reset_vessel();
+        return success;
     }
 
     StreamRouter streams;

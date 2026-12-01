@@ -15,6 +15,7 @@
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "session/stream_router.h"
+#include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
@@ -423,51 +424,56 @@ bool send_scene_change(std::uint32_t scene) {
     return true;
 }
 
-bool add_stream(const char* service,
-                const char* procedure,
-                const std::vector<std::vector<std::uint8_t>>& arguments,
-                std::uint64_t& stream_id) {
-    std::vector<std::uint8_t> nested_call;
-    if (!encode_procedure_call(service, procedure, arguments, nested_call)) {
-        return false;
+class KrpcStreamOperations final : public kcan::StreamOperations {
+public:
+    bool add_stream(
+        const char* service, const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
+        std::uint64_t& stream_id) override {
+        std::vector<std::uint8_t> nested_call;
+        if (!encode_procedure_call(
+                service, procedure, arguments, nested_call)) {
+            return false;
+        }
+
+        std::vector<std::uint8_t> result;
+        if (!invoke_rpc("KRPC", "AddStream", {nested_call}, result)) {
+            return false;
+        }
+        return decode_stream_id(result, stream_id);
     }
 
-    std::vector<std::uint8_t> result;
-    if (!invoke_rpc("KRPC", "AddStream",
-                    {nested_call}, result)) {
-        return false;
+    bool remove_stream(std::uint64_t stream_id) override {
+        std::vector<std::uint8_t> result;
+        return invoke_rpc("KRPC", "RemoveStream",
+                          {encode_u64_argument(stream_id)}, result);
     }
-    return decode_stream_id(result, stream_id);
-}
 
-bool remove_stream(std::uint64_t stream_id) {
-    std::vector<std::uint8_t> result;
-    return invoke_rpc("KRPC", "RemoveStream",
-                      {encode_u64_argument(stream_id)}, result);
-}
-
-bool set_stream_rate(std::uint64_t stream_id,
-                     float rate) {
-    std::vector<std::uint8_t> result;
-    return invoke_rpc("KRPC", "SetStreamRate",
-                      {encode_u64_argument(stream_id),
-                       encode_float_argument(rate)},
-                      result);
-}
+    bool set_stream_rate(
+        std::uint64_t stream_id, float rate) override {
+        std::vector<std::uint8_t> result;
+        return invoke_rpc("KRPC", "SetStreamRate",
+                          {encode_u64_argument(stream_id),
+                           encode_float_argument(rate)},
+                          result);
+    }
+};
 
 bool add_resource_stream(const char* procedure,
                          const std::string& name, std::uint64_t resources_id,
                          std::size_t resource_index, bool is_capacity,
-                         std::vector<ResourceStream>& streams) {
+                         std::vector<ResourceStream>& streams,
+                         kcan::StreamOperations& operations) {
     std::uint64_t stream_id = 0;
-    if (!add_stream("SpaceCenter", procedure,
-                    {encode_object_argument(resources_id),
-                     encode_string_argument(name)},
-                    stream_id)) {
+    if (!operations.add_stream(
+            "SpaceCenter", procedure,
+            {encode_object_argument(resources_id),
+             encode_string_argument(name)},
+            stream_id)) {
         return false;
     }
-    if (!set_stream_rate(stream_id, 1.0f)) {
-        if (!remove_stream(stream_id)) {
+    if (!operations.set_stream_rate(stream_id, 1.0f)) {
+        if (!operations.remove_stream(stream_id)) {
             std::printf("Failed to remove an unconfigured resource stream\n");
         }
         return false;
@@ -477,18 +483,21 @@ bool add_resource_stream(const char* procedure,
     return true;
 }
 
-void remove_streams(const std::vector<std::uint64_t>& stream_ids) {
+void remove_streams(kcan::StreamOperations& operations,
+                    const std::vector<std::uint64_t>& stream_ids) {
     for (const std::uint64_t stream_id : stream_ids) {
-        if (stream_id != 0 && !remove_stream(stream_id)) {
+        if (stream_id != 0 && !operations.remove_stream(stream_id)) {
             std::printf("Failed to remove kRPC stream %llu\n",
                         static_cast<unsigned long long>(stream_id));
         }
     }
 }
 
-void remove_resource_streams(const std::vector<ResourceStream>& streams) {
+void remove_resource_streams(
+    kcan::StreamOperations& operations,
+    const std::vector<ResourceStream>& streams) {
     for (const ResourceStream& stream : streams) {
-        if (!remove_stream(stream.stream_id)) {
+        if (!operations.remove_stream(stream.stream_id)) {
             std::printf("Failed to remove resource stream %llu\n",
                         static_cast<unsigned long long>(stream.stream_id));
         }
@@ -626,15 +635,11 @@ void publish_empty_resource_catalog(kcan::ResourceCatalog& catalog) {
     }
 }
 
-void clear_vessel_streams(kcan::VesselSession& session) {
-    remove_resource_streams(session.resource_catalog.streams);
-    if (session.streams.maneuver_delta_v_stream != 0 &&
-        !remove_stream(
-                       session.streams.maneuver_delta_v_stream)) {
-        std::printf("Failed to remove maneuver delta-v stream\n");
+void clear_vessel_streams(kcan::VesselSession& session,
+                           kcan::StreamOperations& operations) {
+    if (!session.remove_vessel_streams(operations)) {
+        std::printf("Failed to remove one or more vessel streams\n");
     }
-    remove_streams(session.flight_stream_ids);
-    session.reset_vessel();
     can_set_navball_status({false, false, false});
     can_set_flight_vertical_speed(0);
     can_set_maneuver_delta_v_cm_per_s(0);
@@ -642,7 +647,8 @@ void clear_vessel_streams(kcan::VesselSession& session) {
 }
 
 bool configure_vessel(kcan::VesselSession& session,
-                      std::uint64_t vessel_id) {
+                      std::uint64_t vessel_id,
+                      kcan::StreamOperations& operations) {
     kcan::StreamRouter& streams = session.streams;
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
@@ -657,25 +663,28 @@ bool configure_vessel(kcan::VesselSession& session,
     if (flight_object_id == 0) {
         return false;
     }
-    if (!add_stream("SpaceCenter", "Flight_get_Altitude",
-                    {encode_object_argument(flight_object_id)},
-                    streams.altitude_stream)) {
+    if (!operations.add_stream(
+            "SpaceCenter", "Flight_get_Altitude",
+            {encode_object_argument(flight_object_id)},
+            streams.altitude_stream)) {
         return false;
     }
     session.flight_stream_ids.push_back(streams.altitude_stream);
-    if (!add_stream("SpaceCenter", "Flight_get_Speed",
-                    {encode_object_argument(flight_object_id)},
-                    streams.speed_stream)) {
-        remove_streams(session.flight_stream_ids);
+    if (!operations.add_stream(
+            "SpaceCenter", "Flight_get_Speed",
+            {encode_object_argument(flight_object_id)},
+            streams.speed_stream)) {
+        remove_streams(operations, session.flight_stream_ids);
         session.flight_stream_ids.clear();
         streams.altitude_stream = 0;
         streams.speed_stream = 0;
         return false;
     }
     session.flight_stream_ids.push_back(streams.speed_stream);
-    if (add_stream("SpaceCenter", "Flight_get_VerticalSpeed",
-                   {encode_object_argument(flight_object_id)},
-                   streams.vertical_speed_stream)) {
+    if (operations.add_stream(
+            "SpaceCenter", "Flight_get_VerticalSpeed",
+            {encode_object_argument(flight_object_id)},
+            streams.vertical_speed_stream)) {
         session.flight_stream_ids.push_back(
             streams.vertical_speed_stream);
     } else {
@@ -687,9 +696,10 @@ bool configure_vessel(kcan::VesselSession& session,
     auto add_optional_stream = [&](const char* procedure,
                                    std::uint64_t object_id,
                                    std::uint64_t& stream_id) {
-        if (!add_stream("SpaceCenter", procedure,
-                        {encode_object_argument(object_id)},
-                        stream_id)) {
+        if (!operations.add_stream(
+                "SpaceCenter", procedure,
+                {encode_object_argument(object_id)},
+                stream_id)) {
             std::printf("%s stream unavailable\n", procedure);
             return false;
         }
@@ -754,13 +764,13 @@ bool configure_vessel(kcan::VesselSession& session,
         if (!add_resource_stream(
                 "Resources_Amount", names[i],
                 catalog.resources_id, i, false,
-                catalog.streams) ||
+                catalog.streams, operations) ||
             !add_resource_stream(
                 "Resources_Max", names[i],
                 catalog.resources_id, i, true,
-                catalog.streams)) {
+                catalog.streams, operations)) {
             std::printf("Failed to add vessel resource stream\n");
-            remove_resource_streams(catalog.streams);
+            remove_resource_streams(operations, catalog.streams);
             catalog.streams.clear();
             catalog.readings.clear();
             publish_empty_resource_catalog(catalog);
@@ -826,11 +836,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
         status_display_set_krpc_status("CONNECTED");
 
         kcan::VesselSession session;
+        KrpcStreamOperations stream_operations;
         kcan::StreamRouter& stream_router = session.streams;
-        if (!add_stream("KRPC", "get_GameScene", {},
-                        stream_router.scene_stream) ||
-            !add_stream("SpaceCenter", "get_ActiveVessel", {},
-                        stream_router.active_vessel_stream)) {
+        if (!stream_operations.add_stream(
+                "KRPC", "get_GameScene", {},
+                stream_router.scene_stream) ||
+            !stream_operations.add_stream(
+                "SpaceCenter", "get_ActiveVessel", {},
+                stream_router.active_vessel_stream)) {
             std::printf("Failed to add kRPC streams\n");
             status_display_set_krpc_status("ERROR");
             abort_tcp();
@@ -995,7 +1008,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             send_scene_change(scene);
                         }
                         if (transition.clear_vessel_streams) {
-                            clear_vessel_streams(session);
+                            clear_vessel_streams(
+                                session, stream_operations);
                             publish_empty_resource_catalog(
                                 resource_catalog);
                         }
@@ -1010,10 +1024,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
                         if (session.update_active_vessel(new_vessel_id)) {
-                            clear_vessel_streams(session);
+                            clear_vessel_streams(
+                                session, stream_operations);
                             publish_empty_resource_catalog(
                                 resource_catalog);
-                            if (!configure_vessel(session, new_vessel_id)) {
+                            if (!configure_vessel(
+                                    session, new_vessel_id,
+                                    stream_operations)) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
@@ -1078,8 +1095,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         if (session.set_maneuver_node(new_node_id)) {
                             if (stream_router.maneuver_delta_v_stream != 0 &&
-                                !remove_stream(
-                                               stream_router.maneuver_delta_v_stream)) {
+                                !stream_operations.remove_stream(
+                                    stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Failed to replace maneuver delta-v stream\n");
                             }
@@ -1087,7 +1104,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             maneuver_node_id = new_node_id;
                             can_set_maneuver_delta_v_cm_per_s(0);
                             if (maneuver_node_id != 0 &&
-                                !add_stream(
+                                !stream_operations.add_stream(
                                     "SpaceCenter",
                                     "ManeuverNode_get_DeltaV",
                                     {encode_object_argument(maneuver_node_id)},

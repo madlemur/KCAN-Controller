@@ -112,8 +112,8 @@ The MCP2515 driver is included as a Git submodule under
   control bridge state and RPC command generation.
 - `krpc_stream.cpp`, `krpc_transport.cpp`, `krpc_messages.cpp`,
   `krpc_client.cpp`: Pico kRPC integration and client implementation.
-- Scene/vessel transition decisions live in `VesselSession`; the kRPC stream
-  adapter performs the corresponding remote stream operations.
+- `VesselSession` owns scene/vessel transitions and stream teardown through
+  `StreamOperations`; the kRPC adapter implements the live stream RPCs.
 - `can_controller.cpp`, `can_tx.cpp`, `can_rx.cpp`: Pico CAN integration.
 - `tests/`: Host-side protocol and refactor tests.
 - `docs/`: Protocol, module contract, and hardware smoke documentation.
