@@ -9,6 +9,7 @@
 #include <cstdio>
 
 #include "kcan/protocol.h"
+#include "can/flight_state.h"
 #include "mcp2515/mcp2515.h"
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
@@ -51,12 +52,7 @@ struct JoystickMailboxSlot {
 };
 JoystickMailboxSlot joystick_mailbox[2] = {};
 std::atomic<bool> can_message_queue_ready{false};
-std::atomic<std::uint32_t> flight_altitude_cm{0};
-std::atomic<std::uint32_t> flight_speed_cm_per_s{0};
-std::atomic<std::uint8_t> navball_status_flags{0};
-std::atomic<std::int32_t> flight_vertical_speed_cm_per_s{0};
-std::atomic<std::uint32_t> maneuver_delta_v_cm_per_s{0};
-std::atomic<std::uint8_t> current_stage{0};
+kcan::FlightState flight_state;
 std::atomic<std::uint32_t> can_rx_frames{0};
 std::atomic<std::uint32_t> can_tx_frames{0};
 
@@ -97,6 +93,55 @@ void transmit_protocol_frame(MCP2515& can,
     } else {
         can_tx_frames.fetch_add(1, std::memory_order_relaxed);
     }
+}
+
+void transmit_periodic_telemetry(MCP2515& can) {
+    const kcan::FlightSnapshot snapshot = flight_state.load();
+    kcan::Frame frame = {};
+
+    const kcan::Telemetry telemetry = {
+        snapshot.altitude_cm,
+        snapshot.speed_cm_per_s,
+    };
+    if (!kcan::encode_telemetry(telemetry, frame)) {
+        stop_on_can_error("Failed to encode CAN telemetry");
+    }
+    transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
+
+    const kcan::NavballStatus status = {
+        (snapshot.navball_flags & 1U) != 0,
+        (snapshot.navball_flags & 2U) != 0,
+        (snapshot.navball_flags & 4U) != 0,
+    };
+    if (!kcan::encode_navball_status(status, frame)) {
+        stop_on_can_error("Failed to encode navball status");
+    }
+    transmit_protocol_frame(can, frame, "Failed to send navball status");
+
+    const kcan::NavballFlightReadout flight_readout = {
+        snapshot.altitude_cm,
+        snapshot.vertical_speed_cm_per_s,
+    };
+    if (!kcan::encode_navball_flight_readout(flight_readout, frame)) {
+        stop_on_can_error("Failed to encode navball flight readout");
+    }
+    transmit_protocol_frame(can, frame,
+                            "Failed to send navball flight readout");
+
+    const kcan::NavballManeuverDeltaV delta_v = {
+        static_cast<float>(snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
+    };
+    if (!kcan::encode_navball_maneuver_delta_v(delta_v, frame)) {
+        stop_on_can_error("Failed to encode maneuver delta-v");
+    }
+    transmit_protocol_frame(can, frame,
+                            "Failed to send maneuver delta-v");
+
+    const kcan::NavballStage stage = {snapshot.stage};
+    if (!kcan::encode_navball_stage(stage, frame)) {
+        stop_on_can_error("Failed to encode current stage");
+    }
+    transmit_protocol_frame(can, frame, "Failed to send current stage");
 }
 
 }  // namespace
@@ -160,34 +205,27 @@ bool can_publish_resource_value(const kcan::ResourceValue& value) {
 }
 
 void can_set_flight_altitude(std::uint32_t altitude_cm) {
-    flight_altitude_cm.store(altitude_cm, std::memory_order_release);
+    flight_state.set_altitude(altitude_cm);
 }
 
 void can_set_flight_speed(std::uint32_t speed_cm_per_s) {
-    flight_speed_cm_per_s.store(speed_cm_per_s,
-                                std::memory_order_release);
+    flight_state.set_speed(speed_cm_per_s);
 }
 
 void can_set_navball_status(const kcan::NavballStatus& status) {
-    const std::uint8_t flags = static_cast<std::uint8_t>(
-        (status.sas_active ? 1U : 0U) |
-        (status.rcs_active ? 2U : 0U) |
-        (status.has_target ? 4U : 0U));
-    navball_status_flags.store(flags, std::memory_order_release);
+    flight_state.set_navball_status(status);
 }
 
 void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s) {
-    flight_vertical_speed_cm_per_s.store(speed_cm_per_s,
-                                         std::memory_order_release);
+    flight_state.set_vertical_speed(speed_cm_per_s);
 }
 
 void can_set_maneuver_delta_v_cm_per_s(std::uint32_t delta_v_cm_per_s) {
-    maneuver_delta_v_cm_per_s.store(delta_v_cm_per_s,
-                                    std::memory_order_release);
+    flight_state.set_maneuver_delta_v(delta_v_cm_per_s);
 }
 
 void can_set_current_stage(std::uint8_t stage) {
-    current_stage.store(stage, std::memory_order_release);
+    flight_state.set_stage(stage);
 }
 
 void can_take_traffic_counts(std::uint32_t& rx_frames,
@@ -250,63 +288,7 @@ void can_core_task() {
         const std::uint32_t now_ms = to_ms_since_boot(get_absolute_time());
         if (flight_scene_active && now_ms - last_telemetry_ms >= 250) {
             last_telemetry_ms = now_ms;
-            kcan::Frame protocol_tx = {};
-            const kcan::Telemetry telemetry = {
-                flight_altitude_cm.load(std::memory_order_acquire),
-                flight_speed_cm_per_s.load(std::memory_order_acquire),
-            };
-            if (!kcan::encode_telemetry(telemetry, protocol_tx)) {
-                stop_on_can_error("Failed to encode CAN telemetry");
-            }
-
-            transmit_protocol_frame(can0, protocol_tx,
-                                    "Failed to send CAN telemetry");
-
-            const std::uint8_t flags =
-                navball_status_flags.load(std::memory_order_acquire);
-            const kcan::NavballStatus status = {
-                (flags & 1U) != 0,
-                (flags & 2U) != 0,
-                (flags & 4U) != 0,
-            };
-            if (!kcan::encode_navball_status(status, protocol_tx)) {
-                stop_on_can_error("Failed to encode navball status");
-            }
-            transmit_protocol_frame(can0, protocol_tx,
-                                    "Failed to send navball status");
-
-            const kcan::NavballFlightReadout flight_readout = {
-                flight_altitude_cm.load(std::memory_order_acquire),
-                flight_vertical_speed_cm_per_s.load(
-                    std::memory_order_acquire),
-            };
-            if (!kcan::encode_navball_flight_readout(flight_readout,
-                                                     protocol_tx)) {
-                stop_on_can_error("Failed to encode navball flight readout");
-            }
-            transmit_protocol_frame(can0, protocol_tx,
-                                    "Failed to send navball flight readout");
-
-            const kcan::NavballManeuverDeltaV delta_v = {
-                static_cast<float>(maneuver_delta_v_cm_per_s.load(
-                                       std::memory_order_acquire)) /
-                    100.0f,
-            };
-            if (!kcan::encode_navball_maneuver_delta_v(delta_v,
-                                                       protocol_tx)) {
-                stop_on_can_error("Failed to encode maneuver delta-v");
-            }
-            transmit_protocol_frame(can0, protocol_tx,
-                                    "Failed to send maneuver delta-v");
-
-            const kcan::NavballStage stage = {
-                current_stage.load(std::memory_order_acquire),
-            };
-            if (!kcan::encode_navball_stage(stage, protocol_tx)) {
-                stop_on_can_error("Failed to encode current stage");
-            }
-            transmit_protocol_frame(can0, protocol_tx,
-                                    "Failed to send current stage");
+            transmit_periodic_telemetry(can0);
         }
 
         while (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {

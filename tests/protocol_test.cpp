@@ -8,6 +8,7 @@
 #include "krpc/messages.h"
 #include "session/stream_router.h"
 #include "session/vessel_session.h"
+#include "can/flight_state.h"
 
 #include <cassert>
 #include <cmath>
@@ -15,6 +16,22 @@
 #include <limits>
 
 int main() {
+    {
+        kcan::FlightState state;
+        state.set_altitude(123456);
+        state.set_speed(789);
+        state.set_vertical_speed(-1234);
+        state.set_maneuver_delta_v(12345);
+        state.set_navball_status({true, false, true});
+        state.set_stage(7);
+        const kcan::FlightSnapshot snapshot = state.load();
+        assert(snapshot.altitude_cm == 123456);
+        assert(snapshot.speed_cm_per_s == 789);
+        assert(snapshot.vertical_speed_cm_per_s == -1234);
+        assert(snapshot.maneuver_delta_v_cm_per_s == 12345);
+        assert(snapshot.navball_flags == 0x05);
+        assert(snapshot.stage == 7);
+    }
     {
         kcan::VesselSession session;
         session.active_vessel_id = 42;
