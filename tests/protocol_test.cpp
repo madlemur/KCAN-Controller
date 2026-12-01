@@ -9,6 +9,7 @@
 #include "session/stream_router.h"
 #include "session/vessel_session.h"
 #include "can/flight_state.h"
+#include "can/can_tx.h"
 
 #include <cassert>
 #include <cmath>
@@ -16,6 +17,37 @@
 #include <limits>
 
 int main() {
+    {
+        kcan::Frame frame = {};
+        kcan::QueuedTx scene =
+            kcan::QueuedTx::scene_change(kcan::Scene::Flight);
+        assert(kcan::encode_queued_tx(scene, frame));
+        assert(frame.length == 1 && frame.data[0] == 1);
+
+        kcan::QueuedTx invalid_scene =
+            kcan::QueuedTx::scene_change(
+                static_cast<kcan::Scene>(10));
+        assert(!kcan::encode_queued_tx(invalid_scene, frame));
+
+        kcan::QueuedTx catalog =
+            kcan::QueuedTx::resource_catalog({0x1234, 2});
+        assert(kcan::encode_queued_tx(catalog, frame));
+
+        kcan::ResourceNameFragment name = {
+            0x1234, 2, 8, 3, 3, {'F', 'u', 'e'},
+        };
+        kcan::QueuedTx name_tx =
+            kcan::QueuedTx::resource_name(name);
+        assert(kcan::encode_queued_tx(name_tx, frame));
+
+        kcan::QueuedTx value =
+            kcan::QueuedTx::resource_value({2, 15.0f, 20.0f});
+        assert(kcan::encode_queued_tx(value, frame));
+
+        kcan::QueuedTx invalid_value =
+            kcan::QueuedTx::resource_value({0, 15.0f, 20.0f});
+        assert(!kcan::encode_queued_tx(invalid_value, frame));
+    }
     {
         kcan::FlightState state;
         state.set_altitude(123456);

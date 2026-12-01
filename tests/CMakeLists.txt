@@ -10,6 +10,7 @@ include(CTest)
 add_executable(kcan_protocol_test
     protocol_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../can_tx.cpp
 )
 target_include_directories(kcan_protocol_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include

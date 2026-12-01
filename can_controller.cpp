@@ -10,6 +10,7 @@
 
 #include "kcan/protocol.h"
 #include "can/flight_state.h"
+#include "can/can_tx.h"
 #include "mcp2515/mcp2515.h"
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
@@ -26,22 +27,6 @@ constexpr uint PIN_MOSI = 19;
 constexpr uint PIN_CS = 20;
 
 bool flight_scene_active = false;
-enum class CanMessageType : std::uint8_t {
-    SceneChange,
-    ResourceCatalog,
-    ResourceName,
-    ResourceValue,
-};
-
-struct CanMessage {
-    CanMessageType type;
-    union Payload {
-        kcan::Scene scene;
-        kcan::ResourceCatalogBegin resource_catalog;
-        kcan::ResourceNameFragment resource_name;
-        kcan::ResourceValue resource_value;
-    } payload;
-};
 
 queue_t can_message_queue;
 queue_t control_event_queue;
@@ -64,7 +49,7 @@ std::atomic<std::uint32_t> can_tx_frames{0};
     }
 }
 
-bool enqueue_message(const CanMessage& message) {
+bool enqueue_message(const kcan::QueuedTx& message) {
     return can_message_queue_ready.load(std::memory_order_acquire) &&
            queue_try_add(&can_message_queue, &message);
 }
@@ -148,7 +133,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
 
 void can_controller_init() {
     can_message_queue_ready.store(false, std::memory_order_release);
-    queue_init(&can_message_queue, sizeof(CanMessage), 32);
+    queue_init(&can_message_queue, sizeof(kcan::QueuedTx), 32);
     queue_init(&control_event_queue, sizeof(CanControlEvent), 32);
     critical_section_init(&joystick_mailbox_lock);
     joystick_mailbox[0] = {};
@@ -175,32 +160,28 @@ bool can_receive_joystick_event(kcan::JoystickEvent& event) {
 }
 
 bool can_publish_scene_change(kcan::Scene scene) {
-    CanMessage message{};
-    message.type = CanMessageType::SceneChange;
-    message.payload.scene = scene;
+    kcan::QueuedTx message =
+        kcan::QueuedTx::scene_change(scene);
     return enqueue_message(message);
 }
 
 bool can_publish_resource_catalog(
     const kcan::ResourceCatalogBegin& catalog) {
-    CanMessage message{};
-    message.type = CanMessageType::ResourceCatalog;
-    message.payload.resource_catalog = catalog;
+    kcan::QueuedTx message =
+        kcan::QueuedTx::resource_catalog(catalog);
     return enqueue_message(message);
 }
 
 bool can_publish_resource_name(
     const kcan::ResourceNameFragment& fragment) {
-    CanMessage message{};
-    message.type = CanMessageType::ResourceName;
-    message.payload.resource_name = fragment;
+    kcan::QueuedTx message =
+        kcan::QueuedTx::resource_name(fragment);
     return enqueue_message(message);
 }
 
 bool can_publish_resource_value(const kcan::ResourceValue& value) {
-    CanMessage message{};
-    message.type = CanMessageType::ResourceValue;
-    message.payload.resource_value = value;
+    kcan::QueuedTx message =
+        kcan::QueuedTx::resource_value(value);
     return enqueue_message(message);
 }
 
@@ -253,30 +234,15 @@ void can_core_task() {
     std::uint32_t last_unsupported_log_ms = 0;
 
     while (true) {
-        CanMessage message{};
+        kcan::QueuedTx message{};
         while (queue_try_remove(&can_message_queue, &message)) {
             kcan::Frame frame = {};
-            bool encoded = false;
-            switch (message.type) {
-                case CanMessageType::SceneChange:
-                    set_flight_scene_active(
-                        kcan::is_flight_scene(message.payload.scene));
-                    encoded = kcan::encode_scene_change(
-                        {message.payload.scene}, frame);
-                    break;
-                case CanMessageType::ResourceCatalog:
-                    encoded = kcan::encode_resource_catalog_begin(
-                        message.payload.resource_catalog, frame);
-                    break;
-                case CanMessageType::ResourceName:
-                    encoded = kcan::encode_resource_name_fragment(
-                        message.payload.resource_name, frame);
-                    break;
-                case CanMessageType::ResourceValue:
-                    encoded = kcan::encode_resource_value(
-                        message.payload.resource_value, frame);
-                    break;
+            if (message.type == kcan::QueuedTxType::SceneChange) {
+                set_flight_scene_active(
+                    kcan::is_flight_scene(message.payload.scene));
             }
+            const bool encoded =
+                kcan::encode_queued_tx(message, frame);
             if (!encoded) {
                 std::printf("Rejected invalid message from Core 0\n");
                 continue;
