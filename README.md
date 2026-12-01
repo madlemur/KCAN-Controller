@@ -68,11 +68,14 @@ The controller continues to run if the display is not detected.
 
 ## Tests
 
-The host-side CAN protocol tests can be run with:
+The host-side CAN, kRPC parser, CAN TX/RX, and session-state tests can be run
+with CMake:
 
 ```sh
-c++ -std=c++17 -Iinclude tests/protocol_test.cpp -o /tmp/kcan-protocol-test
-/tmp/kcan-protocol-test
+cmake -S tests -B build-tests -G Ninja \
+  -DCMAKE_CXX_FLAGS="-Wall -Wextra"
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
 ```
 
 The navball module stub has a separate host test; see
@@ -91,3 +94,16 @@ python3 scripts/validate_krpc_fixtures.py
 
 The MCP2515 driver is included as a Git submodule under
 `external/pico-mcp2515` and retains its upstream MIT license.
+
+## Source layout
+
+- `include/kcan/`: CAN protocol reference implementation.
+- `include/krpc/`: SDK-neutral wire, message, transport, and RPC client APIs.
+- `include/can/`: CAN flight snapshot, TX/RX dispatch, and event hub APIs.
+- `include/session/`: Vessel session, resource catalog, stream router, and
+  control bridge state.
+- `krpc_stream.cpp`, `krpc_transport.cpp`, `krpc_messages.cpp`,
+  `krpc_client.cpp`: Pico kRPC integration and client implementation.
+- `can_controller.cpp`, `can_tx.cpp`, `can_rx.cpp`: Pico CAN integration.
+- `tests/`: Host-side protocol and refactor tests.
+- `docs/`: Protocol, module contract, and hardware smoke documentation.

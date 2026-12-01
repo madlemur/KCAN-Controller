@@ -70,11 +70,11 @@ These are the protocol's typical message directions:
 | JoystickEvent | Modules to controller | Send rotation or translation axes |
 
 This table describes the wire protocol, not a promise that every message is
-currently handled by the controller firmware. The current firmware publishes
-telemetry, scene changes, and resource catalog/value frames; it accepts button,
-action-group, and joystick events. The protocol codecs for `Vector3`,
-`Quaternion`, and `EncoderEvent` exist, but the controller does not currently
-route those messages.
+currently handled by the controller firmware. The current controller publishes
+telemetry, navball status/readouts, maneuver delta-v, stage, scene changes,
+and resource catalog/value frames. It accepts button, action-group, and joystick
+events. The protocol codecs for `Vector3`, `Quaternion`, and `EncoderEvent`
+exist, but the controller does not currently route those messages.
 
 Modules should not assume that a message is available merely because its type
 is defined; for example, flight data is relevant only while the scene is
