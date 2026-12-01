@@ -24,6 +24,9 @@ public:
                       const std::vector<std::vector<std::uint8_t>>& calls,
                       std::vector<std::uint8_t>& response,
                       std::uint32_t timeout_ms = 5000);
+    bool send_calls(
+        struct tcp_pcb* pcb,
+        const std::vector<std::vector<std::uint8_t>>& calls);
     bool invoke(struct tcp_pcb* pcb,
                 const char* service,
                 const char* procedure,

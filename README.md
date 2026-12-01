@@ -54,6 +54,11 @@ Joystick axial deadbands are configured by the joystick input module (both
 default to `0.05`). The controller's joystick stale-input timeout is
 configurable with `JOYSTICK_TIMEOUT_MS` (default `500`).
 
+CAN control RPCs are sent without waiting for their kRPC response, so a slow
+or unavailable kRPC server does not block subsequent button and joystick
+processing. Setup and stream-management RPCs continue to use response
+timeouts.
+
 ## OLED status display
 
 An SH1106-compatible 128x64 I2C OLED displays Wi-Fi state, IP address, kRPC

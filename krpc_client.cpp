@@ -63,16 +63,10 @@ bool RpcClient::invoke_calls(
     if (calls.empty()) {
         return false;
     }
-    if (next_request_id_ ==
-        std::numeric_limits<std::uint64_t>::max()) {
-        next_request_id_ = 1;
-    }
-    const std::uint64_t request_id = next_request_id_++;
-    const std::vector<std::uint8_t> request =
-        encode_request(calls, request_id);
-    if (!transport_.send(pcb, request)) {
+    if (!send_calls(pcb, calls)) {
         return false;
     }
+    const std::uint64_t request_id = next_request_id_ - 1;
 
     const std::uint32_t deadline =
         to_ms_since_boot(get_absolute_time()) + timeout_ms;
@@ -93,7 +87,7 @@ bool RpcClient::invoke_calls(
                                                nested + nested_length),
                     response_id) ||
                 response_id != request_id) {
-                return false;
+                continue;
             }
             response = std::move(received);
             return true;
@@ -104,6 +98,20 @@ bool RpcClient::invoke_calls(
         }
     }
     return false;
+}
+
+bool RpcClient::send_calls(
+    struct tcp_pcb* pcb,
+    const std::vector<std::vector<std::uint8_t>>& calls) {
+    if (calls.empty()) {
+        return false;
+    }
+    if (next_request_id_ ==
+        std::numeric_limits<std::uint64_t>::max()) {
+        next_request_id_ = 1;
+    }
+    const std::uint64_t request_id = next_request_id_++;
+    return transport_.send(pcb, encode_request(calls, request_id));
 }
 
 bool RpcClient::invoke(

@@ -250,6 +250,16 @@ bool invoke_rpc_calls(struct tcp_pcb* pcb, const std::vector<Buffer>& calls,
     return true;
 }
 
+bool send_rpc_calls(struct tcp_pcb* pcb,
+                    const std::vector<Buffer>& calls) {
+    std::vector<std::vector<std::uint8_t>> wire_calls;
+    wire_calls.reserve(calls.size());
+    for (const Buffer& call : calls) {
+        wire_calls.push_back(call.data);
+    }
+    return rpc_client.send_calls(pcb, wire_calls);
+}
+
 bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
                 const char* procedure,
                 const std::vector<Buffer>& arguments,
@@ -264,19 +274,6 @@ bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
     }
     bool is_null = false;
     return parse_rpc_result(response, result, is_null) && !is_null;
-}
-
-bool parse_rpc_batch_result(const Buffer& response,
-                            std::size_t expected_result_count) {
-    return krpc::parse_rpc_batch_result(response.data,
-                                        expected_result_count);
-}
-
-bool invoke_rpc_batch(struct tcp_pcb* pcb,
-                      const std::vector<Buffer>& calls) {
-    Buffer response;
-    return invoke_rpc_calls(pcb, calls, response) &&
-           parse_rpc_batch_result(response, calls.size());
 }
 
 std::uint64_t decode_u64(const Buffer& value) {
@@ -562,7 +559,7 @@ bool send_joystick_axes(struct tcp_pcb* pcb, std::uint64_t control_object_id,
         }
         calls.push_back(std::move(call));
     }
-    return invoke_rpc_batch(pcb, calls);
+    return send_rpc_calls(pcb, calls);
 }
 
 void remove_streams(struct tcp_pcb* pcb,
@@ -615,14 +612,15 @@ void apply_control_event(struct tcp_pcb* pcb,
 
         const char* procedure =
             control_property_setter(button.button_id);
-        Buffer result;
+        Buffer call;
         if (procedure == nullptr ||
-            !invoke_rpc(
-                pcb, "SpaceCenter", procedure,
+            !encode_procedure_call(
+                "SpaceCenter", procedure,
                 {encode_object_argument(control.control_object_id),
                  encode_bool_argument(
                      button.state == kcan::ButtonState::Pressed)},
-                result)) {
+                call) ||
+            !send_rpc_calls(pcb, {call})) {
             std::printf("Failed to apply vessel control ID %u\n",
                         static_cast<unsigned>(button.button_id));
         }
@@ -653,12 +651,13 @@ void apply_control_event(struct tcp_pcb* pcb,
             return;
         }
 
-        Buffer result;
-        if (!invoke_rpc(
-                pcb, "SpaceCenter", "Control_ToggleActionGroup",
+        Buffer call;
+        if (!encode_procedure_call(
+                "SpaceCenter", "Control_ToggleActionGroup",
                 {encode_object_argument(control.control_object_id),
                  encode_u64_argument(action_group.group_id)},
-                result)) {
+                call) ||
+            !send_rpc_calls(pcb, {call})) {
             std::printf("Failed to toggle action group %u\n",
                         static_cast<unsigned>(action_group.group_id));
         }
