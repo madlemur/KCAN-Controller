@@ -40,6 +40,16 @@ cmake --build build
 The firmware image is generated at `build/KCAN-Controller.uf2`. The `build/`
 directory is ignored by Git; do not commit local credentials or build caches.
 
+## Build targets
+
+The controller CMake project separates reusable firmware areas into targets:
+
+- `kcan_protocol`: MCU-neutral protocol interfaces and header definitions.
+- `kcan_status`: SH1106 status display implementation.
+- `kcan_can`: CAN queue, flight snapshot, receive dispatch, and MCP2515 integration.
+- `kcan_krpc`: transport, message parsing, RPC client, and vessel stream handling.
+- `KCAN-Controller`: Pico W executable that connects the targets.
+
 Joystick axial deadbands are configured by the joystick input module (both
 default to `0.05`). The controller's joystick stale-input timeout is
 configurable with `JOYSTICK_TIMEOUT_MS` (default `500`).

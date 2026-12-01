@@ -40,6 +40,20 @@ set(PICO_CXX_ENABLE_EXCEPTIONS 1)
 # Initialise the Raspberry Pi Pico SDK
 pico_sdk_init()
 
+set(OLED_I2C_BUS "0" CACHE STRING "I2C bus for the SH1106 OLED (0 or 1)")
+set(OLED_I2C_SDA_PIN "4" CACHE STRING "OLED I2C SDA GPIO")
+set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
+set(OLED_I2C_ADDRESS "0x3C" CACHE STRING "SH1106 I2C address")
+set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
+    "Time without joystick samples before clearing its axes (milliseconds)")
+
+if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
+   JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
+   JOYSTICK_TIMEOUT_MS GREATER 2147483647)
+    message(FATAL_ERROR
+        "JOYSTICK_TIMEOUT_MS must be an integer in [1, 2147483647]")
+endif()
+
 # add_subdirectory(external/pico-mcp2515)
 
 add_library(mcp2515 STATIC
@@ -58,18 +72,64 @@ target_include_directories(kcan_protocol INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/include
 )
 
+add_library(kcan_status STATIC status_display.cpp)
+target_include_directories(kcan_status PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}
+)
+target_compile_definitions(kcan_status PRIVATE
+    OLED_I2C_BUS=${OLED_I2C_BUS}
+    OLED_I2C_SDA_PIN=${OLED_I2C_SDA_PIN}
+    OLED_I2C_SCL_PIN=${OLED_I2C_SCL_PIN}
+    OLED_I2C_ADDRESS=${OLED_I2C_ADDRESS}
+)
+target_link_libraries(kcan_status PUBLIC
+    pico_stdlib
+    hardware_i2c
+)
+
+add_library(kcan_can STATIC
+    can_controller.cpp
+    can_tx.cpp
+    can_rx.cpp
+)
+target_include_directories(kcan_can PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}
+)
+target_link_libraries(kcan_can PUBLIC
+    pico_stdlib
+    hardware_spi
+    pico_multicore
+    pico_sync
+    mcp2515
+    kcan_status
+    kcan_protocol
+)
+
+add_library(kcan_krpc STATIC
+    krpc_stream.cpp
+    krpc_transport.cpp
+    krpc_messages.cpp
+    krpc_client.cpp
+)
+target_include_directories(kcan_krpc PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}
+)
+target_compile_definitions(kcan_krpc PRIVATE
+    KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
+)
+target_link_libraries(kcan_krpc PUBLIC
+    pico_stdlib
+    pico_cyw43_arch_lwip_threadsafe_background
+    pico_sync
+    kcan_status
+    kcan_can
+    kcan_protocol
+)
+
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(KCAN-Controller
         KCAN-Controller.cpp
-        can_controller.cpp
-        krpc_stream.cpp
-        krpc_transport.cpp
-        krpc_messages.cpp
-        krpc_client.cpp
-        can_tx.cpp
-        can_rx.cpp
-        status_display.cpp
 )
 
 pico_set_program_name(KCAN-Controller "KCAN-Controller")
@@ -79,19 +139,6 @@ pico_set_program_version(KCAN-Controller "0.1")
 pico_enable_stdio_uart(KCAN-Controller 0)
 pico_enable_stdio_usb(KCAN-Controller 1)
 
-set(OLED_I2C_BUS "0" CACHE STRING "I2C bus for the SH1106 OLED (0 or 1)")
-set(OLED_I2C_SDA_PIN "4" CACHE STRING "OLED I2C SDA GPIO")
-set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
-set(OLED_I2C_ADDRESS "0x3C" CACHE STRING "SH1106 I2C address")
-set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
-    "Time without joystick samples before clearing its axes (milliseconds)")
-
-if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
-   JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
-   JOYSTICK_TIMEOUT_MS GREATER 2147483647)
-    message(FATAL_ERROR
-        "JOYSTICK_TIMEOUT_MS must be an integer in [1, 2147483647]")
-endif()
 
 target_compile_definitions(KCAN-Controller PRIVATE
     KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
@@ -115,8 +162,9 @@ target_link_libraries(KCAN-Controller
         hardware_spi
         hardware_i2c
         pico_multicore
-        pico_cyw43_arch_lwip_threadsafe_background
-        mcp2515
+        kcan_krpc
+        kcan_can
+        kcan_status
         kcan_protocol
         )
 
