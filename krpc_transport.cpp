@@ -56,36 +56,15 @@ err_t Transport::receive_callback(void* arg, struct tcp_pcb* pcb,
 
     std::size_t received = 0;
     critical_section_enter_blocking(&transport->receive_lock_);
-    for (struct pbuf* part = packet; part != nullptr;
-         part = part->next) {
-        transport->received_bytes_.insert(
-            transport->received_bytes_.end(),
-            static_cast<const std::uint8_t*>(part->payload),
-            static_cast<const std::uint8_t*>(part->payload) + part->len);
+    for (struct pbuf* part = packet; part != nullptr; part = part->next) {
+        transport->message_framer_.append(
+            static_cast<const std::uint8_t*>(part->payload), part->len);
         received += part->len;
     }
     transport->rx_bytes_.fetch_add(
         static_cast<std::uint32_t>(received),
         std::memory_order_relaxed);
 
-    while (!transport->received_bytes_.empty()) {
-        std::size_t position = 0;
-        std::uint64_t size = 0;
-        if (!read_varint(transport->received_bytes_.data(),
-                         transport->received_bytes_.size(),
-                         position, size) ||
-            position + size > transport->received_bytes_.size()) {
-            break;
-        }
-
-        std::vector<std::uint8_t> message(
-            transport->received_bytes_.begin() + position,
-            transport->received_bytes_.begin() + position + size);
-        transport->framed_messages_.push_back(std::move(message));
-        transport->received_bytes_.erase(
-            transport->received_bytes_.begin(),
-            transport->received_bytes_.begin() + position + size);
-    }
     critical_section_exit(&transport->receive_lock_);
 
     tcp_recved(pcb, received);
@@ -121,8 +100,7 @@ struct tcp_pcb* Transport::connect(const char* host,
     connected_.store(false, std::memory_order_release);
     closed_.store(false, std::memory_order_release);
     critical_section_enter_blocking(&receive_lock_);
-    received_bytes_.clear();
-    framed_messages_.clear();
+    message_framer_.reset();
     critical_section_exit(&receive_lock_);
     tcp_arg(pcb, this);
     tcp_recv(pcb, receive_callback);
@@ -194,14 +172,9 @@ bool Transport::send(const std::vector<std::uint8_t>& message) {
 
 bool Transport::receive(std::vector<std::uint8_t>& message) {
     critical_section_enter_blocking(&receive_lock_);
-    if (framed_messages_.empty()) {
-        critical_section_exit(&receive_lock_);
-        return false;
-    }
-    message = std::move(framed_messages_.front());
-    framed_messages_.pop_front();
+    const bool received = message_framer_.receive(message);
     critical_section_exit(&receive_lock_);
-    return true;
+    return received;
 }
 
 bool Transport::is_closed() const {

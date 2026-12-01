@@ -5,6 +5,7 @@
 #pragma once
 
 #include "krpc/byte_stream.h"
+#include "krpc/message_framer.h"
 
 #include "lwip/tcp.h"
 
@@ -12,7 +13,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <atomic>
 #include <vector>
 
@@ -39,8 +39,7 @@ private:
                                   struct pbuf* packet, err_t err);
     static void error_callback(void* arg, err_t err);
 
-    std::deque<std::vector<std::uint8_t>> framed_messages_;
-    std::vector<std::uint8_t> received_bytes_;
+    MessageFramer message_framer_;
     struct tcp_pcb* pcb_;
     std::atomic<bool> connected_;
     std::atomic<bool> closed_;

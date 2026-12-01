@@ -58,3 +58,12 @@ target_include_directories(kcan_byte_stream_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
 )
 add_test(NAME kcan_byte_stream_test COMMAND kcan_byte_stream_test)
+
+add_executable(kcan_transport_framing_test
+    transport_framing_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_message_framer.cpp
+)
+target_include_directories(kcan_transport_framing_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_transport_framing_test COMMAND kcan_transport_framing_test)

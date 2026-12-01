@@ -108,6 +108,7 @@ target_link_libraries(kcan_can PUBLIC
 add_library(kcan_krpc STATIC
     krpc_stream.cpp
     krpc_transport.cpp
+    krpc_message_framer.cpp
     krpc_messages.cpp
     krpc_client.cpp
 )
