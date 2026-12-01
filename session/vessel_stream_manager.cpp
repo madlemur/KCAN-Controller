@@ -24,7 +24,7 @@ bool add_resource_amount_or_capacity(
     ResourceCatalog& catalog, std::size_t resource_index,
     bool is_capacity, StreamOperations& operations,
     bool& rollback_succeeded) {
-    std::uint64_t stream_id = 0;
+    std::uint64_t stream_id = kInvalidStreamId;
     const std::string& name = catalog.names[resource_index];
     std::vector<std::uint8_t> resource_name(name.begin(), name.end());
     std::vector<std::uint8_t> encoded_name;
@@ -98,7 +98,7 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
             {encode_object_argument(flight_object_id)},
             streams.speed_stream)) {
         const bool rollback_succeeded =
-            streams.altitude_stream == 0 ||
+            streams.altitude_stream == kInvalidStreamId ||
             operations.remove_stream(streams.altitude_stream);
         session.flight_stream_ids.resize(initial_stream_count);
         streams.altitude_stream = previous_altitude_stream;

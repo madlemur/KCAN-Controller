@@ -97,22 +97,23 @@ public:
         resource_catalog.reset();
         control_bridge.reset();
 
-        streams.altitude_stream = 0;
-        streams.speed_stream = 0;
-        streams.vertical_speed_stream = 0;
-        streams.sas_stream = 0;
-        streams.rcs_stream = 0;
-        streams.target_stream = 0;
-        streams.stage_stream = 0;
-        streams.nodes_stream = 0;
-        streams.maneuver_delta_v_stream = 0;
+        streams.altitude_stream = kInvalidStreamId;
+        streams.speed_stream = kInvalidStreamId;
+        streams.vertical_speed_stream = kInvalidStreamId;
+        streams.sas_stream = kInvalidStreamId;
+        streams.rcs_stream = kInvalidStreamId;
+        streams.target_stream = kInvalidStreamId;
+        streams.stage_stream = kInvalidStreamId;
+        streams.nodes_stream = kInvalidStreamId;
+        streams.maneuver_delta_v_stream = kInvalidStreamId;
         streams.resource_streams.clear();
     }
 
     bool remove_vessel_streams(StreamOperations& operations) {
         bool success = true;
         const auto remove = [&operations, &success](std::uint64_t stream_id) {
-            if (stream_id != 0 && !operations.remove_stream(stream_id)) {
+            if (stream_id != kInvalidStreamId &&
+                !operations.remove_stream(stream_id)) {
                 success = false;
             }
         };

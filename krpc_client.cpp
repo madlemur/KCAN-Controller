@@ -19,6 +19,8 @@ RpcClient::RpcClient(ByteStream& stream, Clock& clock)
 void RpcClient::reset() {
     next_request_id_ = 1;
     stream_updates_.clear();
+    disconnect_info_ = {};
+    has_disconnect_ = false;
 }
 
 std::vector<std::uint8_t> RpcClient::encode_request(
@@ -74,6 +76,13 @@ bool RpcClient::invoke_calls(
             const std::uint32_t remaining_ms = timeout_ms - elapsed_ms;
             clock_.sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
             continue;
+        }
+
+        DisconnectInfo disconnect;
+        if (parse_disconnect(received, disconnect)) {
+            disconnect_info_ = std::move(disconnect);
+            has_disconnect_ = true;
+            return false;
         }
 
         const std::uint8_t* nested = nullptr;
@@ -146,6 +155,16 @@ bool RpcClient::receive_update(std::vector<std::uint8_t>& update) {
     }
     update = std::move(stream_updates_.front());
     stream_updates_.pop_front();
+    return true;
+}
+
+bool RpcClient::take_disconnect(DisconnectInfo& disconnect) {
+    if (!has_disconnect_) {
+        return false;
+    }
+    disconnect = std::move(disconnect_info_);
+    disconnect_info_ = {};
+    has_disconnect_ = false;
     return true;
 }
 

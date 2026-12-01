@@ -39,37 +39,215 @@ bool find_nested_field(const std::uint8_t* message,
     return false;
 }
 
-bool parse_connection_response(const std::vector<std::uint8_t>& message,
-                               unsigned int expected_protocol) {
-    const std::uint8_t* response = nullptr;
-    std::size_t response_length = 0;
-    if (!find_nested_field(message, 5, response, response_length)) {
-        return false;
-    }
-    FieldReader reader(response, response_length);
+namespace {
+
+bool parse_rpc_error_fields(const std::uint8_t* data,
+                            std::size_t length,
+                            RpcErrorInfo& error) {
+    FieldReader reader(data, length);
+    RpcErrorInfo parsed;
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
-    bool saw_status = false;
-    bool saw_protocol = false;
     while (reader.next(field, wire_type)) {
-        if (field == 1 && wire_type == 0) {
-            std::uint64_t status = 0;
-            if (!reader.read_varint(status) || status != 0) {
+        if (field >= 1 && field <= 4 && wire_type == 2) {
+            const std::uint8_t* text = nullptr;
+            std::size_t text_length = 0;
+            if (!reader.read_bytes(text, text_length)) {
                 return false;
             }
-            saw_status = true;
-        } else if (field == 4 && wire_type == 0) {
-            std::uint64_t protocol = 0;
-            if (!reader.read_varint(protocol) ||
-                protocol != expected_protocol) {
-                return false;
+            switch (field) {
+                case 1:
+                    parsed.service.assign(
+                        reinterpret_cast<const char*>(text), text_length);
+                    break;
+                case 2:
+                    parsed.exception.assign(
+                        reinterpret_cast<const char*>(text), text_length);
+                    break;
+                case 3:
+                    parsed.description.assign(
+                        reinterpret_cast<const char*>(text), text_length);
+                    break;
+                case 4:
+                    parsed.stack_trace.assign(
+                        reinterpret_cast<const char*>(text), text_length);
+                    break;
             }
-            saw_protocol = true;
         } else if (!reader.skip(wire_type)) {
             return false;
         }
     }
-    return saw_status && saw_protocol && reader.done();
+    if (!reader.done()) {
+        return false;
+    }
+    error = std::move(parsed);
+    return true;
+}
+
+bool parse_procedure_result_error(const std::uint8_t* data,
+                                  std::size_t length,
+                                  RpcErrorInfo& error) {
+    FieldReader reader(data, length);
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    while (reader.next(field, wire_type)) {
+        if (field == 1 && wire_type == 2) {
+            const std::uint8_t* encoded = nullptr;
+            std::size_t encoded_length = 0;
+            return reader.read_bytes(encoded, encoded_length) &&
+                   parse_rpc_error_fields(
+                       encoded, encoded_length, error);
+        }
+        if (!reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool parse_connection_response(const std::vector<std::uint8_t>& message,
+                               unsigned int expected_protocol) {
+    ConnectionResponseInfo response;
+    return parse_connection_response_info(message, response) &&
+           response.status == 0 &&
+           response.has_protocol_version &&
+           response.protocol_version == expected_protocol;
+}
+
+bool parse_connection_response_info(
+    const std::vector<std::uint8_t>& message,
+    ConnectionResponseInfo& response) {
+    const std::uint8_t* encoded = nullptr;
+    std::size_t encoded_length = 0;
+    if (!find_nested_field(message, 5, encoded, encoded_length)) {
+        return false;
+    }
+    FieldReader reader(encoded, encoded_length);
+    ConnectionResponseInfo parsed;
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    while (reader.next(field, wire_type)) {
+        if (field == 1 && wire_type == 0) {
+            std::uint64_t status = 0;
+            if (!reader.read_varint(status) ||
+                status > UINT32_MAX) {
+                return false;
+            }
+            parsed.status = static_cast<std::uint32_t>(status);
+            parsed.has_status = true;
+        } else if (field == 4 && wire_type == 0) {
+            std::uint64_t protocol = 0;
+            if (!reader.read_varint(protocol) ||
+                protocol > UINT32_MAX) {
+                return false;
+            }
+            parsed.protocol_version =
+                static_cast<std::uint32_t>(protocol);
+            parsed.has_protocol_version = true;
+        } else if (field == 2 && wire_type == 2) {
+            const std::uint8_t* text = nullptr;
+            std::size_t text_length = 0;
+            if (!reader.read_bytes(text, text_length)) {
+                return false;
+            }
+            parsed.message.assign(
+                reinterpret_cast<const char*>(text), text_length);
+        } else if (!reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    if (!reader.done()) {
+        return false;
+    }
+    response = std::move(parsed);
+    return true;
+}
+
+bool parse_disconnect(const std::vector<std::uint8_t>& message,
+                      DisconnectInfo& disconnect) {
+    const std::uint8_t* encoded = nullptr;
+    std::size_t encoded_length = 0;
+    if (!find_nested_field(message, 6, encoded, encoded_length)) {
+        return false;
+    }
+
+    DisconnectInfo parsed;
+    FieldReader reader(encoded, encoded_length);
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    while (reader.next(field, wire_type)) {
+        if (field == 1 && wire_type == 0) {
+            std::uint64_t reason = 0;
+            if (!reader.read_varint(reason) ||
+                reason > UINT32_MAX) {
+                return false;
+            }
+            parsed.reason = static_cast<std::uint32_t>(reason);
+        } else if (field == 2 && wire_type == 2) {
+            const std::uint8_t* text = nullptr;
+            std::size_t text_length = 0;
+            if (!reader.read_bytes(text, text_length)) {
+                return false;
+            }
+            parsed.message.assign(
+                reinterpret_cast<const char*>(text), text_length);
+        } else if (!reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    if (!reader.done()) {
+        return false;
+    }
+    disconnect = std::move(parsed);
+    return true;
+}
+
+bool parse_rpc_error(const std::vector<std::uint8_t>& message,
+                     RpcErrorInfo& error) {
+    const std::uint8_t* encoded = nullptr;
+    std::size_t encoded_length = 0;
+    if (!find_nested_field(message, 2, encoded, encoded_length)) {
+        return false;
+    }
+
+    FieldReader response_reader(encoded, encoded_length);
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    RpcErrorInfo parsed;
+    bool found_error = false;
+    while (response_reader.next(field, wire_type)) {
+        if (field == 1 && wire_type == 2) {
+            const std::uint8_t* error_bytes = nullptr;
+            std::size_t error_length = 0;
+            if (!response_reader.read_bytes(error_bytes, error_length) ||
+                !parse_rpc_error_fields(
+                    error_bytes, error_length, parsed)) {
+                return false;
+            }
+            found_error = true;
+        } else if (field == 2 && wire_type == 2) {
+            const std::uint8_t* result_bytes = nullptr;
+            std::size_t result_length = 0;
+            if (!response_reader.read_bytes(result_bytes, result_length)) {
+                return false;
+            }
+            RpcErrorInfo procedure_error;
+            if (parse_procedure_result_error(
+                    result_bytes, result_length, procedure_error)) {
+                parsed = std::move(procedure_error);
+                found_error = true;
+            }
+        } else if (!response_reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    if (!response_reader.done() || !found_error) {
+        return false;
+    }
+    error = std::move(parsed);
+    return true;
 }
 
 bool parse_response_id(const std::vector<std::uint8_t>& envelope,
@@ -249,15 +427,27 @@ bool decode_stream_id(const std::vector<std::uint8_t>& value,
     FieldReader reader(value.data(), value.size());
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
+    bool found_stream_id = false;
     while (reader.next(field, wire_type)) {
         if (field == 1 && wire_type == 0) {
-            return reader.read_varint(stream_id) && stream_id != 0;
+            if (!reader.read_varint(stream_id)) {
+                return false;
+            }
+            found_stream_id = true;
+            continue;
         }
         if (!reader.skip(wire_type)) {
-            return false;
+            break;
         }
     }
-    return false;
+    if (reader.done() && (found_stream_id || value.empty())) {
+        return true;
+    }
+
+    // Older servers return the stream identifier directly as a varint.
+    std::size_t position = 0;
+    return read_varint(value.data(), value.size(), position, stream_id) &&
+           position == value.size();
 }
 
 bool decode_float(const std::vector<std::uint8_t>& value,

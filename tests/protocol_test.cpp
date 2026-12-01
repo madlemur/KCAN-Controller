@@ -182,7 +182,8 @@ int main() {
         assert(!session.sas_active);
         assert(session.resource_catalog.resources_id == 0);
         assert(session.control_bridge.control_object_id == 0);
-        assert(session.streams.altitude_stream == 0);
+        assert(session.streams.altitude_stream ==
+               kcan::kInvalidStreamId);
         const kcan::SceneTransition initial_flight =
             session.update_scene(static_cast<std::uint32_t>(
                 kcan::Scene::Flight));
@@ -244,13 +245,14 @@ int main() {
         operations.failed_stream_id = 13;
         assert(!session.remove_vessel_streams(operations));
         assert((operations.removed_streams ==
-                std::vector<std::uint64_t>{12, 13, 14, 10, 11}));
+                std::vector<std::uint64_t>{12, 13, 14, 10, 0, 11}));
         assert(session.flight_stream_ids.empty());
         assert(session.resource_catalog.streams.empty());
         assert(session.active_vessel_id == 0);
         assert(!session.flight_streams_added);
         assert(session.control_bridge.control_object_id == 0);
-        assert(session.streams.maneuver_delta_v_stream == 0);
+        assert(session.streams.maneuver_delta_v_stream ==
+               kcan::kInvalidStreamId);
     }
     {
         std::vector<std::uint8_t> procedure_result;
@@ -277,6 +279,37 @@ int main() {
         krpc::RpcResult malformed;
         assert(!krpc::parse_rpc_result(response, malformed));
     }
+    {
+        std::vector<std::uint8_t> encoded_stream;
+        std::uint64_t stream_id = 99;
+        assert(krpc::decode_stream_id(encoded_stream, stream_id));
+        assert(stream_id == 0);
+
+        std::vector<std::uint8_t> empty_value;
+        std::vector<std::uint8_t> procedure_result;
+        krpc::append_bytes(procedure_result, 2, empty_value);
+        std::vector<std::uint8_t> rpc_response;
+        krpc::append_bytes(rpc_response, 2, procedure_result);
+        std::vector<std::uint8_t> response;
+        krpc::append_bytes(response, 2, rpc_response);
+        krpc::RpcResult parsed_result;
+        assert(krpc::parse_rpc_result(response, parsed_result));
+        assert(!parsed_result.is_null);
+        assert(krpc::decode_stream_id(
+            parsed_result.value, stream_id));
+        assert(stream_id == 0);
+
+        krpc::append_u64_field(encoded_stream, 1, 42);
+        assert(krpc::decode_stream_id(encoded_stream, stream_id));
+        assert(stream_id == 42);
+
+        const std::vector<std::uint8_t> legacy_stream_id = {0x43};
+        assert(krpc::decode_stream_id(legacy_stream_id, stream_id));
+        assert(stream_id == 67);
+
+        encoded_stream.push_back(0x80);
+        assert(!krpc::decode_stream_id(encoded_stream, stream_id));
+    }
 
     {
         std::vector<std::uint8_t> nan_bytes;
@@ -300,14 +333,16 @@ int main() {
     }
     {
         kcan::StreamRouter router;
-        router.scene_stream = 10;
+        router.scene_stream = 0;
         router.altitude_stream = 20;
         router.resource_streams = {30};
-        assert(router.route(10) == kcan::StreamKind::Scene);
+        assert(router.route(0) == kcan::StreamKind::Scene);
         assert(router.route(20) == kcan::StreamKind::Altitude);
         assert(router.is_resource(30));
         assert(router.route(30) == kcan::StreamKind::Unknown);
         assert(!router.is_resource(20));
+        router.reset();
+        assert(router.route(0) == kcan::StreamKind::Unknown);
     }
     {
         std::vector<std::uint8_t> envelope;
@@ -331,16 +366,91 @@ int main() {
 
     {
         std::vector<std::uint8_t> connection;
-        krpc::append_u32_field(connection, 1, 0);
         krpc::append_u32_field(connection, 4, 2);
+        std::vector<std::uint8_t> client_identifier(16, 1);
+        krpc::append_bytes(connection, 3, client_identifier);
         std::vector<std::uint8_t> handshake;
         krpc::append_bytes(handshake, 5, connection);
         assert(krpc::parse_connection_response(handshake, 2));
+        krpc::ConnectionResponseInfo successful_connection;
+        assert(krpc::parse_connection_response_info(
+            handshake, successful_connection));
+        assert(!successful_connection.has_status);
+        assert(successful_connection.status == 0);
 
-        connection[1] = 1;
+        std::vector<std::uint8_t> rejected_connection;
+        krpc::append_u32_field(rejected_connection, 1, 4);
+        krpc::append_string(
+            rejected_connection, 2, "wrong protocol version");
+        krpc::append_u32_field(rejected_connection, 4, 3);
         handshake.clear();
-        krpc::append_bytes(handshake, 5, connection);
+        krpc::append_bytes(handshake, 5, rejected_connection);
         assert(!krpc::parse_connection_response(handshake, 2));
+        krpc::ConnectionResponseInfo connection_info;
+        assert(krpc::parse_connection_response_info(
+            handshake, connection_info));
+        assert(connection_info.status == 4);
+        assert(connection_info.protocol_version == 3);
+        assert(connection_info.message == "wrong protocol version");
+
+        std::vector<std::uint8_t> status_only;
+        krpc::append_u32_field(status_only, 1, 5);
+        krpc::append_string(status_only, 2, "connection denied");
+        handshake.clear();
+        krpc::append_bytes(handshake, 5, status_only);
+        assert(krpc::parse_connection_response_info(
+            handshake, connection_info));
+        assert(!connection_info.has_protocol_version);
+        assert(connection_info.message == "connection denied");
+        assert(!krpc::parse_connection_response(handshake, 2));
+
+        std::vector<std::uint8_t> disconnect_message;
+        krpc::append_u32_field(disconnect_message, 1, 4);
+        krpc::append_string(
+            disconnect_message, 2, "wrong protocol version");
+        handshake.clear();
+        krpc::append_bytes(handshake, 6, disconnect_message);
+        krpc::DisconnectInfo disconnect;
+        assert(krpc::parse_disconnect(handshake, disconnect));
+        assert(disconnect.reason == 4);
+        assert(disconnect.message == "wrong protocol version");
+    }
+    {
+        std::vector<std::uint8_t> error;
+        krpc::append_string(error, 1, "KRPC");
+        krpc::append_string(error, 2, "InvalidArgumentException");
+        krpc::append_string(error, 3, "bad stream procedure");
+        krpc::append_string(error, 4, "stack");
+        std::vector<std::uint8_t> rpc_response;
+        krpc::append_bytes(rpc_response, 1, error);
+        krpc::append_u64_field(rpc_response, 3, 5);
+        std::vector<std::uint8_t> message;
+        krpc::append_bytes(message, 2, rpc_response);
+        krpc::RpcErrorInfo parsed_error;
+        assert(krpc::parse_rpc_error(message, parsed_error));
+        assert(parsed_error.service == "KRPC");
+        assert(parsed_error.exception == "InvalidArgumentException");
+        assert(parsed_error.description == "bad stream procedure");
+        assert(parsed_error.stack_trace == "stack");
+
+        std::vector<std::uint8_t> procedure_error;
+        krpc::append_string(procedure_error, 1, "SpaceCenter");
+        krpc::append_string(procedure_error, 2, "InvalidArgumentException");
+        krpc::append_string(procedure_error, 3, "missing argument");
+        std::vector<std::uint8_t> procedure_result;
+        krpc::append_bytes(procedure_result, 1, procedure_error);
+        std::vector<std::uint8_t> procedure_rpc_response;
+        krpc::append_bytes(
+            procedure_rpc_response, 2, procedure_result);
+        krpc::append_u64_field(procedure_rpc_response, 3, 5);
+        std::vector<std::uint8_t> procedure_response;
+        krpc::append_bytes(
+            procedure_response, 2, procedure_rpc_response);
+        assert(krpc::parse_rpc_error(
+            procedure_response, parsed_error));
+        assert(parsed_error.service == "SpaceCenter");
+        assert(parsed_error.exception == "InvalidArgumentException");
+        assert(parsed_error.description == "missing argument");
     }
 
     {

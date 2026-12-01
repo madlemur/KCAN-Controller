@@ -16,6 +16,26 @@ struct RpcResult {
     bool is_null = false;
 };
 
+struct DisconnectInfo {
+    std::uint32_t reason = 0;
+    std::string message;
+};
+
+struct ConnectionResponseInfo {
+    std::uint32_t status = 0;
+    std::uint32_t protocol_version = 0;
+    std::string message;
+    bool has_status = false;
+    bool has_protocol_version = false;
+};
+
+struct RpcErrorInfo {
+    std::string service;
+    std::string exception;
+    std::string description;
+    std::string stack_trace;
+};
+
 bool find_nested_field(const std::vector<std::uint8_t>& message,
                        std::uint32_t field_number,
                        const std::uint8_t*& nested,
@@ -28,6 +48,13 @@ bool find_nested_field(const std::uint8_t* message,
 
 bool parse_connection_response(const std::vector<std::uint8_t>& message,
                                unsigned int expected_protocol);
+bool parse_connection_response_info(
+    const std::vector<std::uint8_t>& message,
+    ConnectionResponseInfo& response);
+bool parse_disconnect(const std::vector<std::uint8_t>& message,
+                      DisconnectInfo& disconnect);
+bool parse_rpc_error(const std::vector<std::uint8_t>& message,
+                     RpcErrorInfo& error);
 bool parse_response_id(const std::vector<std::uint8_t>& envelope,
                        std::uint64_t& response_id);
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,

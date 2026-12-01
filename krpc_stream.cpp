@@ -186,6 +186,18 @@ bool pop_framed_message(std::vector<std::uint8_t>& message) {
     return true;
 }
 
+bool log_server_disconnect(
+    const std::vector<std::uint8_t>& message) {
+    krpc::DisconnectInfo disconnect;
+    if (!krpc::parse_disconnect(message, disconnect)) {
+        return false;
+    }
+    std::printf("kRPC server disconnect (reason %u): %s\n",
+                static_cast<unsigned>(disconnect.reason),
+                disconnect.message.c_str());
+    return true;
+}
+
 bool receive_framed(std::vector<std::uint8_t>& message) {
     const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
     while (!transport.is_closed() &&
@@ -205,14 +217,14 @@ bool receive_message_available(std::vector<std::uint8_t>& message) {
         return true;
     }
     if (pop_framed_message(message)) {
+        if (log_server_disconnect(message)) {
+            abort_tcp();
+            return false;
+        }
         return true;
     }
     sleep_ms(10);
     return false;
-}
-
-bool parse_connection_response(const std::vector<std::uint8_t>& message) {
-    return krpc::parse_connection_response(message, kProtocolVersion);
 }
 
 bool parse_nested_field(const std::uint8_t* data, std::size_t length,
@@ -228,6 +240,12 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                       bool& is_null) {
     krpc::RpcResult parsed;
     if (!krpc::parse_rpc_result(response, parsed)) {
+        krpc::RpcErrorInfo error;
+        if (krpc::parse_rpc_error(response, error)) {
+            std::printf("kRPC RPC error in %s.%s: %s\n",
+                        error.service.c_str(), error.exception.c_str(),
+                        error.description.c_str());
+        }
         return false;
     }
     value = std::move(parsed.value);
@@ -240,6 +258,13 @@ bool invoke_rpc_calls(
     std::vector<std::uint8_t>& response) {
     std::vector<std::uint8_t> wire_response;
     if (!rpc_client.invoke_calls(calls, wire_response, 5000)) {
+        krpc::DisconnectInfo disconnect;
+        if (rpc_client.take_disconnect(disconnect)) {
+            std::printf("kRPC server disconnect (reason %u): %s\n",
+                        static_cast<unsigned>(disconnect.reason),
+                        disconnect.message.c_str());
+            abort_tcp();
+        }
         return false;
     }
     response = std::move(wire_response);
@@ -432,9 +457,28 @@ public:
 
         std::vector<std::uint8_t> result;
         if (!invoke_rpc("KRPC", "AddStream", {nested_call}, result)) {
+            std::printf("Failed to add stream for %s.%s\n",
+                        service, procedure);
             return false;
         }
-        return decode_stream_id(result, stream_id);
+        if (!decode_stream_id(result, stream_id)) {
+            constexpr std::size_t kMaxLoggedResultBytes = 16;
+            const std::size_t logged_result_bytes =
+                std::min(result.size(), kMaxLoggedResultBytes);
+            std::printf(
+                "Invalid stream ID payload for %s.%s (%u bytes):",
+                service, procedure, static_cast<unsigned>(result.size()));
+            for (std::size_t index = 0;
+                 index < logged_result_bytes; ++index) {
+                std::printf(" %02x", static_cast<unsigned>(result[index]));
+            }
+            if (logged_result_bytes < result.size()) {
+                std::printf(" ...");
+            }
+            std::printf("\n");
+            return false;
+        }
+        return true;
     }
 
     bool remove_stream(std::uint64_t stream_id) override {
@@ -743,9 +787,35 @@ void krpc_stream_task(const char* host, unsigned short port) {
         }
 
         std::vector<std::uint8_t> handshake;
-        if (!receive_framed(handshake) ||
-            !parse_connection_response(handshake)) {
-            std::printf("kRPC handshake failed\n");
+        const bool handshake_received = receive_framed(handshake);
+        const bool handshake_accepted =
+            handshake_received &&
+            krpc::parse_connection_response(
+                handshake, kProtocolVersion);
+        if (!handshake_accepted) {
+            if (!handshake_received) {
+                std::printf("kRPC handshake response timed out or link closed\n");
+            } else {
+                krpc::ConnectionResponseInfo response;
+                if (krpc::parse_connection_response_info(
+                        handshake, response)) {
+                    if (response.has_protocol_version) {
+                        std::printf(
+                            "kRPC handshake rejected (status %u, protocol %u): %s\n",
+                            static_cast<unsigned>(response.status),
+                            static_cast<unsigned>(
+                                response.protocol_version),
+                            response.message.c_str());
+                    } else {
+                        std::printf(
+                            "kRPC handshake rejected (status %u): %s\n",
+                            static_cast<unsigned>(response.status),
+                            response.message.c_str());
+                    }
+                } else if (!log_server_disconnect(handshake)) {
+                    std::printf("kRPC handshake failed: invalid response\n");
+                }
+            }
             status_display_set_krpc_status("OFFLINE");
             abort_tcp();
             sleep_ms(5000);
@@ -760,11 +830,17 @@ void krpc_stream_task(const char* host, unsigned short port) {
         kcan::StreamRouter& stream_router = session.streams;
         if (!stream_operations.add_stream(
                 "KRPC", "get_GameScene", {},
-                stream_router.scene_stream) ||
-            !stream_operations.add_stream(
+                stream_router.scene_stream)) {
+            std::printf("Failed to add game-scene stream\n");
+            status_display_set_krpc_status("ERROR");
+            abort_tcp();
+            sleep_ms(5000);
+            continue;
+        }
+        if (!stream_operations.add_stream(
                 "SpaceCenter", "get_ActiveVessel", {},
                 stream_router.active_vessel_stream)) {
-            std::printf("Failed to add kRPC streams\n");
+            std::printf("Failed to add active-vessel stream\n");
             status_display_set_krpc_status("ERROR");
             abort_tcp();
             sleep_ms(5000);
@@ -1014,13 +1090,15 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             continue;
                         }
                         if (session.set_maneuver_node(new_node_id)) {
-                            if (stream_router.maneuver_delta_v_stream != 0 &&
+                            if (stream_router.maneuver_delta_v_stream !=
+                                    kcan::kInvalidStreamId &&
                                 !stream_operations.remove_stream(
                                     stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Failed to replace maneuver delta-v stream\n");
                             }
-                            stream_router.maneuver_delta_v_stream = 0;
+                            stream_router.maneuver_delta_v_stream =
+                                kcan::kInvalidStreamId;
                             maneuver_node_id = new_node_id;
                             can_set_maneuver_delta_v_cm_per_s(0);
                             if (maneuver_node_id != 0 &&
@@ -1031,7 +1109,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                     stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Maneuver delta-v stream unavailable\n");
-                                stream_router.maneuver_delta_v_stream = 0;
+                                stream_router.maneuver_delta_v_stream =
+                                    kcan::kInvalidStreamId;
                             }
                         }
                         break;

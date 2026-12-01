@@ -75,6 +75,16 @@ std::vector<std::uint8_t> make_response(std::uint64_t request_id) {
     return response;
 }
 
+std::vector<std::uint8_t> make_disconnect(
+    std::uint32_t reason, const char* message) {
+    std::vector<std::uint8_t> disconnect;
+    krpc::append_u32_field(disconnect, 1, reason);
+    krpc::append_string(disconnect, 2, message);
+    std::vector<std::uint8_t> envelope;
+    krpc::append_bytes(envelope, 6, disconnect);
+    return envelope;
+}
+
 void test_timeout(FakeByteStream& stream, FakeClock& clock,
                   krpc::RpcClient& client) {
     std::vector<std::uint8_t> response;
@@ -107,6 +117,22 @@ void test_reconnect(FakeByteStream& stream, krpc::RpcClient& client) {
     assert(stream.sent_messages.size() == 2);
 }
 
+void test_server_disconnect(FakeByteStream& stream,
+                            FakeClock& clock,
+                            krpc::RpcClient& client) {
+    stream.incoming.push_back(make_disconnect(4, "protocol rejected"));
+    std::vector<std::uint8_t> response;
+    const std::uint32_t start_ms = clock.now;
+    assert(!client.invoke_calls({{0x04}}, response, 5000));
+    assert(clock.now == start_ms);
+
+    krpc::DisconnectInfo disconnect;
+    assert(client.take_disconnect(disconnect));
+    assert(disconnect.reason == 4);
+    assert(disconnect.message == "protocol rejected");
+    assert(!client.take_disconnect(disconnect));
+}
+
 }  // namespace
 
 int main() {
@@ -117,4 +143,5 @@ int main() {
     test_timeout(stream, clock, client);
     test_closed_link(stream, clock, client);
     test_reconnect(stream, client);
+    test_server_disconnect(stream, clock, client);
 }

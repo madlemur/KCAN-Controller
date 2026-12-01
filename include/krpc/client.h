@@ -6,6 +6,7 @@
 
 #include "krpc/byte_stream.h"
 #include "krpc/clock.h"
+#include "krpc/messages.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,7 @@ public:
     bool invoke_batch(const std::vector<std::vector<std::uint8_t>>& calls,
                       std::uint32_t timeout_ms = 5000);
     bool receive_update(std::vector<std::uint8_t>& update);
+    bool take_disconnect(DisconnectInfo& disconnect);
 
     static std::vector<std::uint8_t> encode_request(
         const std::vector<std::vector<std::uint8_t>>& calls,
@@ -46,6 +48,8 @@ private:
     Clock& clock_;
     std::uint64_t next_request_id_;
     std::deque<std::vector<std::uint8_t>> stream_updates_;
+    DisconnectInfo disconnect_info_;
+    bool has_disconnect_ = false;
 };
 
 }  // namespace krpc
