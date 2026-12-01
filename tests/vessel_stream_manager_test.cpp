@@ -1,0 +1,162 @@
+/*
+ * Host tests for vessel stream setup and rollback.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "session/vessel_stream_manager.h"
+
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+class FakeStreamOperations final : public kcan::StreamOperations {
+public:
+    bool add_stream(
+        const char* service, const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
+        std::uint64_t& stream_id) override {
+        added_streams.emplace_back(service, procedure);
+        argument_counts.push_back(arguments.size());
+        arguments_by_stream.push_back(arguments);
+        if (procedure == failed_add_procedure) {
+            return false;
+        }
+        stream_id = next_stream_id++;
+        return true;
+    }
+
+    bool remove_stream(std::uint64_t stream_id) override {
+        removed_streams.push_back(stream_id);
+        return stream_id != failed_remove_id;
+    }
+
+    bool set_stream_rate(std::uint64_t stream_id, float) override {
+        rated_streams.push_back(stream_id);
+        return stream_id != failed_rate_id;
+    }
+
+    std::string failed_add_procedure;
+    std::uint64_t next_stream_id = 100;
+    std::uint64_t failed_rate_id = 0;
+    std::uint64_t failed_remove_id = 0;
+    std::vector<std::pair<std::string, std::string>> added_streams;
+    std::vector<std::size_t> argument_counts;
+    std::vector<std::vector<std::vector<std::uint8_t>>> arguments_by_stream;
+    std::vector<std::uint64_t> removed_streams;
+    std::vector<std::uint64_t> rated_streams;
+};
+
+void test_required_and_optional_flight_streams() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    FakeStreamOperations operations;
+
+    operations.failed_add_procedure = "Flight_get_Speed";
+    const kcan::StreamSetupResult failed =
+        manager.add_required_flight_streams(
+            session, 42, 99, operations);
+    assert(!failed.ready);
+    assert(failed.rollback_succeeded);
+    assert((operations.removed_streams ==
+            std::vector<std::uint64_t>{100}));
+    assert(session.flight_stream_ids.empty());
+    assert(session.streams.altitude_stream == 0);
+    assert(session.streams.speed_stream == 0);
+    assert(!session.flight_streams_added);
+
+    operations = FakeStreamOperations{};
+    const kcan::StreamSetupResult ready =
+        manager.add_required_flight_streams(
+            session, 42, 99, operations);
+    assert(ready.ready);
+    assert(ready.rollback_succeeded);
+    assert(session.active_vessel_id == 42);
+    assert(session.flight_streams_added);
+    assert(session.streams.altitude_stream == 100);
+    assert(session.streams.speed_stream == 101);
+    assert((session.flight_stream_ids ==
+            std::vector<std::uint64_t>{100, 101}));
+    assert((operations.arguments_by_stream[0][0] ==
+            std::vector<std::uint8_t>{99}));
+
+    operations.failed_add_procedure = "Flight_get_VerticalSpeed";
+    assert(!manager.add_optional_stream(
+        session, "Flight_get_VerticalSpeed", 99,
+        session.streams.vertical_speed_stream, operations));
+    assert(session.streams.vertical_speed_stream == 0);
+    assert((session.flight_stream_ids ==
+            std::vector<std::uint64_t>{100, 101}));
+
+    operations.failed_add_procedure.clear();
+    assert(manager.add_optional_stream(
+        session, "Control_get_SAS", 88,
+        session.streams.sas_stream, operations));
+    assert(session.streams.sas_stream == 102);
+    assert((session.flight_stream_ids ==
+            std::vector<std::uint64_t>{100, 101, 102}));
+}
+
+void test_resource_stream_rollback() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    FakeStreamOperations operations;
+    session.resource_catalog.resources_id = 7;
+    session.resource_catalog.set_names({"Ore"});
+    session.streams.resource_streams = {55};
+    operations.failed_rate_id = 101;
+    operations.failed_remove_id = 101;
+
+    const kcan::StreamSetupResult failed =
+        manager.add_resource_streams(session, operations);
+    assert(!failed.ready);
+    assert(!failed.rollback_succeeded);
+    assert((operations.removed_streams ==
+            std::vector<std::uint64_t>{101, 100}));
+    assert(session.resource_catalog.streams.empty());
+    assert(session.resource_catalog.readings.empty());
+    assert(session.resource_catalog.names.size() == 1);
+    assert(session.streams.resource_streams.empty());
+}
+
+void test_resource_stream_setup() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    FakeStreamOperations operations;
+    session.resource_catalog.resources_id = 7;
+    session.resource_catalog.set_names({"Ore", "Water"});
+
+    const kcan::StreamSetupResult result =
+        manager.add_resource_streams(session, operations);
+    assert(result.ready);
+    assert(result.rollback_succeeded);
+    assert(session.resource_catalog.streams.size() == 4);
+    assert((session.streams.resource_streams ==
+            std::vector<std::uint64_t>{100, 101, 102, 103}));
+    assert((operations.rated_streams ==
+            std::vector<std::uint64_t>{100, 101, 102, 103}));
+    assert(operations.argument_counts.size() == 4);
+    for (std::size_t count : operations.argument_counts) {
+        assert(count == 2);
+    }
+    assert(operations.added_streams[0] ==
+           std::make_pair(std::string("SpaceCenter"),
+                          std::string("Resources_Amount")));
+    assert(operations.added_streams[1] ==
+           std::make_pair(std::string("SpaceCenter"),
+                          std::string("Resources_Max")));
+    assert((operations.arguments_by_stream[0][0] ==
+            std::vector<std::uint8_t>{7}));
+    assert((operations.arguments_by_stream[0][1] ==
+            std::vector<std::uint8_t>{3, 'O', 'r', 'e'}));
+}
+
+}  // namespace
+
+int main() {
+    test_required_and_optional_flight_streams();
+    test_resource_stream_rollback();
+    test_resource_stream_setup();
+}

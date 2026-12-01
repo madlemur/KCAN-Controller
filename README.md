@@ -74,8 +74,9 @@ The controller continues to run if the display is not detected.
 ## Tests
 
 The host-side CAN, kRPC parser and framing, fake-TCP transport, CAN TX/RX,
-session-state and control-call generation, and byte-stream/RPC client tests
-(including timeout, closed-link, and reconnect behavior) can be run with CMake.
+session-state, control-call generation, vessel stream setup, and byte-stream/RPC
+client tests (including timeout, closed-link, and reconnect behavior) can be
+run with CMake.
 The fake-TCP test exercises the production framing and transport lifecycle;
 live lwIP behavior still requires the hardware smoke checklist.
 
@@ -108,8 +109,8 @@ The MCP2515 driver is included as a Git submodule under
 - `include/kcan/`: CAN protocol reference implementation.
 - `include/krpc/`: SDK-neutral wire, message, transport, and RPC client APIs.
 - `include/can/`: CAN flight snapshot, TX/RX dispatch, and event hub APIs.
-- `include/session/`: Vessel session, resource catalog, stream router, and
-  control bridge state and RPC command generation.
+- `include/session/`: Vessel session and stream manager, resource catalog,
+  stream router, and control bridge state and RPC command generation.
 - `krpc_stream.cpp`, `krpc_transport.cpp`, `krpc_messages.cpp`,
   `krpc_client.cpp`: Pico kRPC integration and client implementation.
 - `VesselSession` owns scene/vessel transitions and stream teardown through
