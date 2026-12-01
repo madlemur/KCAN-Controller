@@ -77,3 +77,15 @@ target_include_directories(kcan_transport_backend_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
 )
 add_test(NAME kcan_transport_backend_test COMMAND kcan_transport_backend_test)
+
+add_executable(kcan_control_bridge_test
+    control_bridge_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/control_bridge.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
+target_include_directories(kcan_control_bridge_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
+)
+add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)

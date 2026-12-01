@@ -297,12 +297,6 @@ std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
     return argument;
 }
 
-std::vector<std::uint8_t> encode_bool_argument(bool value) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, value ? 1 : 0);
-    return argument;
-}
-
 std::vector<std::uint8_t> encode_string_argument(const std::string& value) {
     std::vector<std::uint8_t> argument;
     krpc::append_varint(argument, value.size());
@@ -483,76 +477,6 @@ bool add_resource_stream(const char* procedure,
     return true;
 }
 
-const char* control_property_setter(std::uint8_t control_id) {
-    switch (static_cast<kcan::VesselControl>(control_id)) {
-        case kcan::VesselControl::SAS:
-            return "Control_set_SAS";
-        case kcan::VesselControl::RCS:
-            return "Control_set_RCS";
-        case kcan::VesselControl::Gear:
-            return "Control_set_Gear";
-        case kcan::VesselControl::Brakes:
-            return "Control_set_Brakes";
-        case kcan::VesselControl::Lights:
-            return "Control_set_Lights";
-        case kcan::VesselControl::Abort:
-            return "Control_set_Abort";
-        case kcan::VesselControl::ReactionWheels:
-            return "Control_set_ReactionWheels";
-        case kcan::VesselControl::EngineGimbals:
-            return "Control_set_EngineGimbals";
-        case kcan::VesselControl::Legs:
-            return "Control_set_Legs";
-        case kcan::VesselControl::Antennas:
-            return "Control_set_Antennas";
-        case kcan::VesselControl::CargoBays:
-            return "Control_set_CargoBays";
-        case kcan::VesselControl::Intakes:
-            return "Control_set_Intakes";
-        case kcan::VesselControl::Parachutes:
-            return "Control_set_Parachutes";
-        case kcan::VesselControl::Radiators:
-            return "Control_set_Radiators";
-        case kcan::VesselControl::ResourceHarvestersActive:
-            return "Control_set_ResourceHarvestersActive";
-        case kcan::VesselControl::SolarPanels:
-            return "Control_set_SolarPanels";
-    }
-    return nullptr;
-}
-
-bool send_joystick_axes(std::uint64_t control_object_id,
-                        kcan::Joystick joystick, float x, float y, float z) {
-    const char* setters[3] = {};
-    if (joystick == kcan::Joystick::Rotation) {
-        setters[0] = "Control_set_Pitch";
-        setters[1] = "Control_set_Yaw";
-        setters[2] = "Control_set_Roll";
-    } else if (joystick == kcan::Joystick::Translation) {
-        setters[0] = "Control_set_Right";
-        setters[1] = "Control_set_Up";
-        setters[2] = "Control_set_Forward";
-    } else {
-        return false;
-    }
-
-    const float axes[3] = {x, y, z};
-    std::vector<std::vector<std::uint8_t>> calls;
-    calls.reserve(3);
-    for (std::size_t i = 0; i < 3; ++i) {
-        std::vector<std::uint8_t> call;
-        if (!encode_procedure_call(
-                "SpaceCenter", setters[i],
-                {encode_object_argument(control_object_id),
-                 encode_float_argument(axes[i])},
-                call)) {
-            return false;
-        }
-        calls.push_back(std::move(call));
-    }
-    return send_rpc_calls(calls);
-}
-
 void remove_streams(const std::vector<std::uint64_t>& stream_ids) {
     for (const std::uint64_t stream_id : stream_ids) {
         if (stream_id != 0 && !remove_stream(stream_id)) {
@@ -598,16 +522,8 @@ void apply_control_event(kcan::VesselSession& session,
             return;
         }
 
-        const char* procedure =
-            control_property_setter(button.button_id);
         std::vector<std::uint8_t> call;
-        if (procedure == nullptr ||
-            !encode_procedure_call(
-                "SpaceCenter", procedure,
-                {encode_object_argument(control.control_object_id),
-                 encode_bool_argument(
-                     button.state == kcan::ButtonState::Pressed)},
-                call) ||
+        if (!control.make_button_call(button, call) ||
             !send_rpc_calls({call})) {
             std::printf("Failed to apply vessel control ID %u\n",
                         static_cast<unsigned>(button.button_id));
@@ -640,11 +556,7 @@ void apply_control_event(kcan::VesselSession& session,
         }
 
         std::vector<std::uint8_t> call;
-        if (!encode_procedure_call(
-                "SpaceCenter", "Control_ToggleActionGroup",
-                {encode_object_argument(control.control_object_id),
-                 encode_u64_argument(action_group.group_id)},
-                call) ||
+        if (!control.make_action_group_call(action_group, call) ||
             !send_rpc_calls({call})) {
             std::printf("Failed to toggle action group %u\n",
                         static_cast<unsigned>(action_group.group_id));
@@ -663,9 +575,10 @@ void apply_joystick_event(kcan::VesselSession& session,
     if (!control.accept_joystick(event.joystick, event.sequence)) {
         return;
     }
-    if (!send_joystick_axes(
-            control.control_object_id,
-            event.joystick, event.x, event.y, event.z)) {
+    std::vector<std::vector<std::uint8_t>> calls;
+    if (!control.make_joystick_calls(
+            event.joystick, event.x, event.y, event.z, calls) ||
+        !send_rpc_calls(calls)) {
         std::printf("Failed to apply %s joystick axes\n",
                     event.joystick == kcan::Joystick::Rotation
                         ? "rotation"
@@ -697,9 +610,10 @@ void clear_stale_joystick_axes(kcan::VesselSession& session) {
         }
         const kcan::Joystick joystick =
             static_cast<kcan::Joystick>(index);
-        if (send_joystick_axes(
-                control.control_object_id,
-                joystick, 0.0f, 0.0f, 0.0f)) {
+        std::vector<std::vector<std::uint8_t>> calls;
+        if (control.make_joystick_calls(
+                joystick, 0.0f, 0.0f, 0.0f, calls) &&
+            send_rpc_calls(calls)) {
             control.mark_joystick_cleared(index);
         } else {
             control.mark_joystick_update_failed(index, now_ms);

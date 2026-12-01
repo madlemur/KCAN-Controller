@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace kcan {
 
@@ -35,6 +36,16 @@ struct SequenceTracker {
 
 class ControlBridge {
 public:
+    static const char* button_setter(std::uint8_t control_id);
+
+    bool make_button_call(const ButtonEvent& event,
+                          std::vector<std::uint8_t>& call) const;
+    bool make_action_group_call(const ActionGroupEvent& event,
+                                std::vector<std::uint8_t>& call) const;
+    bool make_joystick_calls(
+        Joystick joystick, float x, float y, float z,
+        std::vector<std::vector<std::uint8_t>>& calls) const;
+
     void reset() {
         button_sequences = {};
         action_group_sequences = {};
