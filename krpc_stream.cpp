@@ -8,6 +8,7 @@
 #include "can_controller.h"
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
+#include "krpc/lwip_tcp_backend.h"
 #include "krpc/transport.h"
 #include "krpc/messages.h"
 #include "krpc/client.h"
@@ -20,7 +21,6 @@
 
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
-#include "lwip/tcp.h"
 #include "pico/cyw43_arch.h"
 #include "pico/critical_section.h"
 #include "cyw43.h"
@@ -79,13 +79,33 @@ public:
     }
 };
 
+class PicoLock final : public krpc::Lock {
+public:
+    PicoLock() {
+        critical_section_init(&section_);
+    }
+
+    void lock() override {
+        critical_section_enter_blocking(&section_);
+    }
+
+    void unlock() override {
+        critical_section_exit(&section_);
+    }
+
+private:
+    critical_section_t section_;
+};
+
 constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
 PicoClock clock;
-krpc::Transport transport;
+PicoLock receive_lock;
+krpc::LwipTcpBackend tcp_backend;
+krpc::Transport transport(tcp_backend, receive_lock);
 krpc::RpcClient rpc_client(transport, clock);
 
 std::uint32_t rate_per_second(std::uint64_t count,
@@ -149,13 +169,12 @@ std::vector<std::uint8_t> encode_connection_request(const char* name) {
     return message;
 }
 
-bool send_framed(struct tcp_pcb* pcb,
-                 const std::vector<std::uint8_t>& message) {
-    return transport.send(pcb, message);
+bool send_framed(const std::vector<std::uint8_t>& message) {
+    return transport.send(message);
 }
 
-void abort_tcp(struct tcp_pcb* pcb) {
-    transport.close(pcb);
+void abort_tcp() {
+    transport.close();
 }
 
 bool pop_framed_message(std::vector<std::uint8_t>& message) {
@@ -165,9 +184,7 @@ bool pop_framed_message(std::vector<std::uint8_t>& message) {
     return true;
 }
 
-bool receive_framed(struct tcp_pcb* pcb,
-                    std::vector<std::uint8_t>& message) {
-    (void)pcb;
+bool receive_framed(std::vector<std::uint8_t>& message) {
     const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
     while (!transport.is_closed() &&
            to_ms_since_boot(get_absolute_time()) < deadline) {
@@ -179,9 +196,7 @@ bool receive_framed(struct tcp_pcb* pcb,
     return false;
 }
 
-bool receive_message_available(struct tcp_pcb* pcb,
-                               std::vector<std::uint8_t>& message) {
-    (void)pcb;
+bool receive_message_available(std::vector<std::uint8_t>& message) {
     std::vector<std::uint8_t> rpc_update;
     if (rpc_client.receive_update(rpc_update)) {
         message = std::move(rpc_update);
@@ -219,10 +234,8 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
 }
 
 bool invoke_rpc_calls(
-    struct tcp_pcb* pcb,
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::vector<std::uint8_t>& response) {
-    (void)pcb;
     std::vector<std::uint8_t> wire_response;
     if (!rpc_client.invoke_calls(calls, wire_response, 5000)) {
         return false;
@@ -231,13 +244,11 @@ bool invoke_rpc_calls(
     return true;
 }
 
-bool send_rpc_calls(struct tcp_pcb* pcb,
-                    const std::vector<std::vector<std::uint8_t>>& calls) {
-    (void)pcb;
+bool send_rpc_calls(const std::vector<std::vector<std::uint8_t>>& calls) {
     return rpc_client.send_calls(calls);
 }
 
-bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
+bool invoke_rpc(const char* service,
                 const char* procedure,
                 const std::vector<std::vector<std::uint8_t>>& arguments,
                 std::vector<std::uint8_t>& result) {
@@ -246,7 +257,7 @@ bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
         return false;
     }
     std::vector<std::uint8_t> response;
-    if (!invoke_rpc_calls(pcb, {call}, response)) {
+    if (!invoke_rpc_calls({call}, response)) {
         return false;
     }
     bool is_null = false;
@@ -326,11 +337,11 @@ bool parse_resource_names(const std::vector<std::uint8_t>& encoded,
     return krpc::parse_resource_names(encoded, names);
 }
 
-bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,
+bool load_resource_names(std::uint64_t vessel_id,
                          std::uint64_t& resources_id,
                          std::vector<std::string>& names) {
     std::vector<std::uint8_t> resources_result;
-    if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Resources",
+    if (!invoke_rpc("SpaceCenter", "Vessel_Resources",
                     {encode_object_argument(vessel_id)}, resources_result)) {
         return false;
     }
@@ -340,7 +351,7 @@ bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,
     }
 
     std::vector<std::uint8_t> names_result;
-    if (!invoke_rpc(pcb, "SpaceCenter", "Resources_get_Names",
+    if (!invoke_rpc("SpaceCenter", "Resources_get_Names",
                     {encode_object_argument(resources_id)}, names_result)) {
         return false;
     }
@@ -403,7 +414,7 @@ bool send_resource_catalog(const std::vector<std::string>& names,
     return true;
 }
 
-struct tcp_pcb* connect_tcp(const char* host, unsigned short port) {
+bool connect_tcp(const char* host, unsigned short port) {
     return transport.connect(host, port);
 }
 
@@ -418,7 +429,7 @@ bool send_scene_change(std::uint32_t scene) {
     return true;
 }
 
-bool add_stream(struct tcp_pcb* pcb, const char* service,
+bool add_stream(const char* service,
                 const char* procedure,
                 const std::vector<std::vector<std::uint8_t>>& arguments,
                 std::uint64_t& stream_id) {
@@ -428,41 +439,41 @@ bool add_stream(struct tcp_pcb* pcb, const char* service,
     }
 
     std::vector<std::uint8_t> result;
-    if (!invoke_rpc(pcb, "KRPC", "AddStream",
+    if (!invoke_rpc("KRPC", "AddStream",
                     {nested_call}, result)) {
         return false;
     }
     return decode_stream_id(result, stream_id);
 }
 
-bool remove_stream(struct tcp_pcb* pcb, std::uint64_t stream_id) {
+bool remove_stream(std::uint64_t stream_id) {
     std::vector<std::uint8_t> result;
-    return invoke_rpc(pcb, "KRPC", "RemoveStream",
+    return invoke_rpc("KRPC", "RemoveStream",
                       {encode_u64_argument(stream_id)}, result);
 }
 
-bool set_stream_rate(struct tcp_pcb* pcb, std::uint64_t stream_id,
+bool set_stream_rate(std::uint64_t stream_id,
                      float rate) {
     std::vector<std::uint8_t> result;
-    return invoke_rpc(pcb, "KRPC", "SetStreamRate",
+    return invoke_rpc("KRPC", "SetStreamRate",
                       {encode_u64_argument(stream_id),
                        encode_float_argument(rate)},
                       result);
 }
 
-bool add_resource_stream(struct tcp_pcb* pcb, const char* procedure,
+bool add_resource_stream(const char* procedure,
                          const std::string& name, std::uint64_t resources_id,
                          std::size_t resource_index, bool is_capacity,
                          std::vector<ResourceStream>& streams) {
     std::uint64_t stream_id = 0;
-    if (!add_stream(pcb, "SpaceCenter", procedure,
+    if (!add_stream("SpaceCenter", procedure,
                     {encode_object_argument(resources_id),
                      encode_string_argument(name)},
                     stream_id)) {
         return false;
     }
-    if (!set_stream_rate(pcb, stream_id, 1.0f)) {
-        if (!remove_stream(pcb, stream_id)) {
+    if (!set_stream_rate(stream_id, 1.0f)) {
+        if (!remove_stream(stream_id)) {
             std::printf("Failed to remove an unconfigured resource stream\n");
         }
         return false;
@@ -510,7 +521,7 @@ const char* control_property_setter(std::uint8_t control_id) {
     return nullptr;
 }
 
-bool send_joystick_axes(struct tcp_pcb* pcb, std::uint64_t control_object_id,
+bool send_joystick_axes(std::uint64_t control_object_id,
                         kcan::Joystick joystick, float x, float y, float z) {
     const char* setters[3] = {};
     if (joystick == kcan::Joystick::Rotation) {
@@ -539,31 +550,28 @@ bool send_joystick_axes(struct tcp_pcb* pcb, std::uint64_t control_object_id,
         }
         calls.push_back(std::move(call));
     }
-    return send_rpc_calls(pcb, calls);
+    return send_rpc_calls(calls);
 }
 
-void remove_streams(struct tcp_pcb* pcb,
-                    const std::vector<std::uint64_t>& stream_ids) {
+void remove_streams(const std::vector<std::uint64_t>& stream_ids) {
     for (const std::uint64_t stream_id : stream_ids) {
-        if (stream_id != 0 && !remove_stream(pcb, stream_id)) {
+        if (stream_id != 0 && !remove_stream(stream_id)) {
             std::printf("Failed to remove kRPC stream %llu\n",
                         static_cast<unsigned long long>(stream_id));
         }
     }
 }
 
-void remove_resource_streams(
-    struct tcp_pcb* pcb, const std::vector<ResourceStream>& streams) {
+void remove_resource_streams(const std::vector<ResourceStream>& streams) {
     for (const ResourceStream& stream : streams) {
-        if (!remove_stream(pcb, stream.stream_id)) {
+        if (!remove_stream(stream.stream_id)) {
             std::printf("Failed to remove resource stream %llu\n",
                         static_cast<unsigned long long>(stream.stream_id));
         }
     }
 }
 
-void apply_control_event(struct tcp_pcb* pcb,
-                         kcan::VesselSession& session,
+void apply_control_event(kcan::VesselSession& session,
                          const CanControlEvent& event) {
     kcan::ControlBridge& control = session.control_bridge;
     if (session.last_scene !=
@@ -600,7 +608,7 @@ void apply_control_event(struct tcp_pcb* pcb,
                  encode_bool_argument(
                      button.state == kcan::ButtonState::Pressed)},
                 call) ||
-            !send_rpc_calls(pcb, {call})) {
+            !send_rpc_calls({call})) {
             std::printf("Failed to apply vessel control ID %u\n",
                         static_cast<unsigned>(button.button_id));
         }
@@ -637,15 +645,14 @@ void apply_control_event(struct tcp_pcb* pcb,
                 {encode_object_argument(control.control_object_id),
                  encode_u64_argument(action_group.group_id)},
                 call) ||
-            !send_rpc_calls(pcb, {call})) {
+            !send_rpc_calls({call})) {
             std::printf("Failed to toggle action group %u\n",
                         static_cast<unsigned>(action_group.group_id));
         }
     }
 }
 
-void apply_joystick_event(struct tcp_pcb* pcb,
-                          kcan::VesselSession& session,
+void apply_joystick_event(kcan::VesselSession& session,
                           const kcan::JoystickEvent& event) {
     kcan::ControlBridge& control = session.control_bridge;
     if (session.last_scene !=
@@ -657,7 +664,7 @@ void apply_joystick_event(struct tcp_pcb* pcb,
         return;
     }
     if (!send_joystick_axes(
-            pcb, control.control_object_id,
+            control.control_object_id,
             event.joystick, event.x, event.y, event.z)) {
         std::printf("Failed to apply %s joystick axes\n",
                     event.joystick == kcan::Joystick::Rotation
@@ -671,8 +678,7 @@ void apply_joystick_event(struct tcp_pcb* pcb,
         event.x, event.y, event.z);
 }
 
-void clear_stale_joystick_axes(struct tcp_pcb* pcb,
-                               kcan::VesselSession& session) {
+void clear_stale_joystick_axes(kcan::VesselSession& session) {
     kcan::ControlBridge& control = session.control_bridge;
     if (session.last_scene !=
             static_cast<std::uint32_t>(kcan::Scene::Flight) ||
@@ -692,7 +698,7 @@ void clear_stale_joystick_axes(struct tcp_pcb* pcb,
         const kcan::Joystick joystick =
             static_cast<kcan::Joystick>(index);
         if (send_joystick_axes(
-                pcb, control.control_object_id,
+                control.control_object_id,
                 joystick, 0.0f, 0.0f, 0.0f)) {
             control.mark_joystick_cleared(index);
         } else {
@@ -709,15 +715,14 @@ void publish_empty_resource_catalog(kcan::ResourceCatalog& catalog) {
     }
 }
 
-void clear_vessel_streams(struct tcp_pcb* pcb,
-                          kcan::VesselSession& session) {
-    remove_resource_streams(pcb, session.resource_catalog.streams);
+void clear_vessel_streams(kcan::VesselSession& session) {
+    remove_resource_streams(session.resource_catalog.streams);
     if (session.streams.maneuver_delta_v_stream != 0 &&
-        !remove_stream(pcb,
+        !remove_stream(
                        session.streams.maneuver_delta_v_stream)) {
         std::printf("Failed to remove maneuver delta-v stream\n");
     }
-    remove_streams(pcb, session.flight_stream_ids);
+    remove_streams(session.flight_stream_ids);
     session.reset_vessel();
     can_set_navball_status({false, false, false});
     can_set_flight_vertical_speed(0);
@@ -725,15 +730,14 @@ void clear_vessel_streams(struct tcp_pcb* pcb,
     can_set_current_stage(0);
 }
 
-bool configure_vessel(struct tcp_pcb* pcb,
-                      kcan::VesselSession& session,
+bool configure_vessel(kcan::VesselSession& session,
                       std::uint64_t vessel_id) {
     kcan::StreamRouter& streams = session.streams;
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
 
     std::vector<std::uint8_t> flight_result;
-    if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Flight",
+    if (!invoke_rpc("SpaceCenter", "Vessel_Flight",
                     {encode_object_argument(vessel_id)},
                     flight_result)) {
         return false;
@@ -742,23 +746,23 @@ bool configure_vessel(struct tcp_pcb* pcb,
     if (flight_object_id == 0) {
         return false;
     }
-    if (!add_stream(pcb, "SpaceCenter", "Flight_get_Altitude",
+    if (!add_stream("SpaceCenter", "Flight_get_Altitude",
                     {encode_object_argument(flight_object_id)},
                     streams.altitude_stream)) {
         return false;
     }
     session.flight_stream_ids.push_back(streams.altitude_stream);
-    if (!add_stream(pcb, "SpaceCenter", "Flight_get_Speed",
+    if (!add_stream("SpaceCenter", "Flight_get_Speed",
                     {encode_object_argument(flight_object_id)},
                     streams.speed_stream)) {
-        remove_streams(pcb, session.flight_stream_ids);
+        remove_streams(session.flight_stream_ids);
         session.flight_stream_ids.clear();
         streams.altitude_stream = 0;
         streams.speed_stream = 0;
         return false;
     }
     session.flight_stream_ids.push_back(streams.speed_stream);
-    if (add_stream(pcb, "SpaceCenter", "Flight_get_VerticalSpeed",
+    if (add_stream("SpaceCenter", "Flight_get_VerticalSpeed",
                    {encode_object_argument(flight_object_id)},
                    streams.vertical_speed_stream)) {
         session.flight_stream_ids.push_back(
@@ -772,7 +776,7 @@ bool configure_vessel(struct tcp_pcb* pcb,
     auto add_optional_stream = [&](const char* procedure,
                                    std::uint64_t object_id,
                                    std::uint64_t& stream_id) {
-        if (!add_stream(pcb, "SpaceCenter", procedure,
+        if (!add_stream("SpaceCenter", procedure,
                         {encode_object_argument(object_id)},
                         stream_id)) {
             std::printf("%s stream unavailable\n", procedure);
@@ -783,7 +787,7 @@ bool configure_vessel(struct tcp_pcb* pcb,
     };
 
     std::vector<std::uint8_t> control_result;
-    if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
+    if (invoke_rpc("SpaceCenter", "Vessel_Control",
                    {encode_object_argument(vessel_id)},
                    control_result)) {
         control.control_object_id = decode_u64(control_result);
@@ -791,7 +795,7 @@ bool configure_vessel(struct tcp_pcb* pcb,
     if (control.control_object_id != 0) {
         std::vector<std::uint8_t> action_group_probe;
         control.extended_action_groups_available = invoke_rpc(
-            pcb, "SpaceCenter", "Control_GetActionGroup",
+            "SpaceCenter", "Control_GetActionGroup",
             {encode_object_argument(control.control_object_id),
              encode_u64_argument(10)},
             action_group_probe);
@@ -820,7 +824,7 @@ bool configure_vessel(struct tcp_pcb* pcb,
                         streams.target_stream);
 
     std::vector<std::string> names;
-    if (!load_resource_names(pcb, vessel_id,
+    if (!load_resource_names(vessel_id,
                              catalog.resources_id, names)) {
         std::printf("Failed to retrieve vessel resource names\n");
         publish_empty_resource_catalog(catalog);
@@ -837,15 +841,15 @@ bool configure_vessel(struct tcp_pcb* pcb,
 
     for (std::size_t i = 0; i < names.size(); ++i) {
         if (!add_resource_stream(
-                pcb, "Resources_Amount", names[i],
+                "Resources_Amount", names[i],
                 catalog.resources_id, i, false,
                 catalog.streams) ||
             !add_resource_stream(
-                pcb, "Resources_Max", names[i],
+                "Resources_Max", names[i],
                 catalog.resources_id, i, true,
                 catalog.streams)) {
             std::printf("Failed to add vessel resource stream\n");
-            remove_resource_streams(pcb, catalog.streams);
+            remove_resource_streams(catalog.streams);
             catalog.streams.clear();
             catalog.readings.clear();
             publish_empty_resource_catalog(catalog);
@@ -882,29 +886,28 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                last_traffic_update_ms);
         status_display_set_krpc_status("CONNECTING");
         std::printf("Connecting to kRPC at %s:%u...\n", host, port);
-        struct tcp_pcb* pcb = connect_tcp(host, port);
-        if (pcb == nullptr) {
+        if (!connect_tcp(host, port)) {
             std::printf("kRPC connection failed\n");
             status_display_set_krpc_status("OFFLINE");
             sleep_ms(5000);
             continue;
         }
 
-        if (!send_framed(pcb,
-                         encode_connection_request("KCAN Controller"))) {
+        if (!send_framed(
+                encode_connection_request("KCAN Controller"))) {
             std::printf("kRPC handshake send failed\n");
             status_display_set_krpc_status("OFFLINE");
-            abort_tcp(pcb);
+            abort_tcp();
             sleep_ms(5000);
             continue;
         }
 
         std::vector<std::uint8_t> handshake;
-        if (!receive_framed(pcb, handshake) ||
+        if (!receive_framed(handshake) ||
             !parse_connection_response(handshake)) {
             std::printf("kRPC handshake failed\n");
             status_display_set_krpc_status("OFFLINE");
-            abort_tcp(pcb);
+            abort_tcp();
             sleep_ms(5000);
             continue;
         }
@@ -913,13 +916,13 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
         kcan::VesselSession session;
         kcan::StreamRouter& stream_router = session.streams;
-        if (!add_stream(pcb, "KRPC", "get_GameScene", {},
+        if (!add_stream("KRPC", "get_GameScene", {},
                         stream_router.scene_stream) ||
-            !add_stream(pcb, "SpaceCenter", "get_ActiveVessel", {},
+            !add_stream("SpaceCenter", "get_ActiveVessel", {},
                         stream_router.active_vessel_stream)) {
             std::printf("Failed to add kRPC streams\n");
             status_display_set_krpc_status("ERROR");
-            abort_tcp(pcb);
+            abort_tcp();
             sleep_ms(5000);
             continue;
         }
@@ -937,7 +940,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                    last_traffic_update_ms);
             if (!wifi_link_is_up()) {
                 ensure_wifi_connected();
-                abort_tcp(pcb);
+                abort_tcp();
                 std::printf("Wi-Fi link lost; reconnecting kRPC\n");
                 status_display_set_krpc_status("OFFLINE");
                 break;
@@ -949,17 +952,17 @@ void krpc_stream_task(const char* host, unsigned short port) {
             }
             kcan::JoystickEvent joystick_event{};
             while (can_receive_joystick_event(joystick_event)) {
-                apply_joystick_event(pcb, session, joystick_event);
+                apply_joystick_event(session, joystick_event);
             }
 
             CanControlEvent control_event{};
             while (can_receive_control_event(control_event)) {
-                apply_control_event(pcb, session, control_event);
+                apply_control_event(session, control_event);
             }
-            clear_stale_joystick_axes(pcb, session);
+            clear_stale_joystick_axes(session);
 
             std::vector<std::uint8_t> update;
-            if (!receive_message_available(pcb, update)) {
+            if (!receive_message_available(update)) {
                 continue;
             }
 
@@ -1084,7 +1087,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             static_cast<std::uint32_t>(kcan::Scene::Flight)) {
                             if (flight_streams_added ||
                                 !resource_catalog.streams.empty()) {
-                                clear_vessel_streams(pcb, session);
+                                clear_vessel_streams(session);
                                 publish_empty_resource_catalog(
                                     resource_catalog);
                             }
@@ -1101,11 +1104,10 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
                         if (session.set_active_vessel(new_vessel_id)) {
-                            clear_vessel_streams(pcb, session);
+                            clear_vessel_streams(session);
                             publish_empty_resource_catalog(
                                 resource_catalog);
-                            if (!configure_vessel(
-                                    pcb, session, new_vessel_id)) {
+                            if (!configure_vessel(session, new_vessel_id)) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
@@ -1170,7 +1172,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         if (session.set_maneuver_node(new_node_id)) {
                             if (stream_router.maneuver_delta_v_stream != 0 &&
-                                !remove_stream(pcb,
+                                !remove_stream(
                                                stream_router.maneuver_delta_v_stream)) {
                                 std::printf(
                                     "Failed to replace maneuver delta-v stream\n");
@@ -1180,7 +1182,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             can_set_maneuver_delta_v_cm_per_s(0);
                             if (maneuver_node_id != 0 &&
                                 !add_stream(
-                                    pcb, "SpaceCenter",
+                                    "SpaceCenter",
                                     "ManeuverNode_get_DeltaV",
                                     {encode_object_argument(maneuver_node_id)},
                                     stream_router.maneuver_delta_v_stream)) {

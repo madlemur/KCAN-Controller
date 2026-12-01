@@ -1,184 +1,53 @@
 /*
- * KCAN Controller kRPC TCP transport implementation.
+ * KCAN Controller kRPC framed transport implementation.
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "krpc/transport.h"
 
 #include "krpc/wire.h"
 
-#include "lwip/inet.h"
-#include "lwip/ip_addr.h"
-#include "pico/cyw43_arch.h"
-#include "pico/stdlib.h"
-
-#include <cstdio>
-#include <cstring>
+#include <utility>
 
 namespace krpc {
 
-namespace {
-constexpr std::uint32_t kConnectTimeoutMs = 5000;
+Transport::Transport(TcpBackend& backend, Lock& receive_lock)
+    : backend_(backend), receive_lock_(receive_lock) {}
+
+bool Transport::connect(const char* host, unsigned short port) {
+    {
+        LockGuard guard(receive_lock_);
+        message_framer_.reset();
+    }
+
+    const bool connected = backend_.connect(
+        host, port, receive_callback, this);
+    return connected && !backend_.is_closed();
 }
 
-Transport::Transport()
-    : pcb_(nullptr), connected_(false), closed_(true) {
-    critical_section_init(&receive_lock_);
+void Transport::close() {
+    backend_.close();
 }
 
-err_t Transport::connected_callback(void* arg, struct tcp_pcb* pcb,
-                                    err_t err) {
-    (void)pcb;
-    Transport* transport = static_cast<Transport*>(arg);
-    if (transport != nullptr) {
-        transport->connected_.store(err == ERR_OK,
-                                   std::memory_order_release);
-    }
-    return ERR_OK;
-}
-
-err_t Transport::receive_callback(void* arg, struct tcp_pcb* pcb,
-                                  struct pbuf* packet, err_t err) {
-    Transport* transport = static_cast<Transport*>(arg);
-    if (transport == nullptr) {
-        if (packet != nullptr) {
-            pbuf_free(packet);
-        }
-        return ERR_OK;
-    }
-    if (err != ERR_OK) {
-        transport->closed_.store(true, std::memory_order_release);
-        return ERR_OK;
-    }
-    if (packet == nullptr) {
-        transport->closed_.store(true, std::memory_order_release);
-        return ERR_OK;
-    }
-
-    std::size_t received = 0;
-    critical_section_enter_blocking(&transport->receive_lock_);
-    for (struct pbuf* part = packet; part != nullptr; part = part->next) {
-        transport->message_framer_.append(
-            static_cast<const std::uint8_t*>(part->payload), part->len);
-        received += part->len;
-    }
-    transport->rx_bytes_.fetch_add(
-        static_cast<std::uint32_t>(received),
-        std::memory_order_relaxed);
-
-    critical_section_exit(&transport->receive_lock_);
-
-    tcp_recved(pcb, received);
-    pbuf_free(packet);
-    return ERR_OK;
-}
-
-void Transport::error_callback(void* arg, err_t err) {
-    (void)err;
-    Transport* transport = static_cast<Transport*>(arg);
-    if (transport != nullptr) {
-        transport->closed_.store(true, std::memory_order_release);
-        transport->connected_.store(false, std::memory_order_release);
-    }
-}
-
-struct tcp_pcb* Transport::connect(const char* host,
-                                   unsigned short port) {
-    ip4_addr_t address_ip = {};
-    if (!ip4addr_aton(host, &address_ip)) {
-        return nullptr;
-    }
-
-    cyw43_arch_lwip_begin();
-    struct tcp_pcb* pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
-    if (pcb == nullptr) {
-        cyw43_arch_lwip_end();
-        return nullptr;
-    }
-
-    ip_addr_t address = IPADDR4_INIT(address_ip.addr);
-    pcb_ = pcb;
-    connected_.store(false, std::memory_order_release);
-    closed_.store(false, std::memory_order_release);
-    critical_section_enter_blocking(&receive_lock_);
-    message_framer_.reset();
-    critical_section_exit(&receive_lock_);
-    tcp_arg(pcb, this);
-    tcp_recv(pcb, receive_callback);
-    tcp_err(pcb, error_callback);
-    const err_t connect_result =
-        tcp_connect(pcb, &address, port, connected_callback);
-    cyw43_arch_lwip_end();
-
-    if (connect_result != ERR_OK) {
-        close(pcb);
-        return nullptr;
-    }
-
-    const std::uint32_t deadline =
-        to_ms_since_boot(get_absolute_time()) + kConnectTimeoutMs;
-    while (!connected_.load(std::memory_order_acquire) &&
-           !closed_.load(std::memory_order_acquire) &&
-           to_ms_since_boot(get_absolute_time()) < deadline) {
-        sleep_ms(10);
-    }
-    if (!connected_.load(std::memory_order_acquire) ||
-        closed_.load(std::memory_order_acquire)) {
-        close(pcb);
-        return nullptr;
-    }
-    return pcb;
-}
-
-void Transport::close(struct tcp_pcb* pcb) {
-    if (pcb == nullptr) {
-        pcb = pcb_;
-    }
-    cyw43_arch_lwip_begin();
-    if (pcb != nullptr) {
-        tcp_abort(pcb);
-    }
-    cyw43_arch_lwip_end();
-    pcb_ = nullptr;
-    connected_.store(false, std::memory_order_release);
-    closed_.store(true, std::memory_order_release);
-}
-
-bool Transport::send(struct tcp_pcb* pcb,
-                     const std::vector<std::uint8_t>& message) {
+bool Transport::send(const std::vector<std::uint8_t>& message) {
     std::vector<std::uint8_t> framed;
     append_varint(framed, message.size());
     framed.insert(framed.end(), message.begin(), message.end());
 
-    cyw43_arch_lwip_begin();
-    if (tcp_sndbuf(pcb) < framed.size()) {
-        cyw43_arch_lwip_end();
+    if (!backend_.send(framed.data(), framed.size())) {
         return false;
     }
-    if (tcp_write(pcb, framed.data(), framed.size(),
-                  TCP_WRITE_FLAG_COPY) != ERR_OK) {
-        cyw43_arch_lwip_end();
-        return false;
-    }
-    const bool success = tcp_output(pcb) == ERR_OK;
     tx_bytes_.fetch_add(static_cast<std::uint32_t>(framed.size()),
                         std::memory_order_relaxed);
-    cyw43_arch_lwip_end();
-    return success;
-}
-
-bool Transport::send(const std::vector<std::uint8_t>& message) {
-    return send(pcb_, message);
+    return true;
 }
 
 bool Transport::receive(std::vector<std::uint8_t>& message) {
-    critical_section_enter_blocking(&receive_lock_);
-    const bool received = message_framer_.receive(message);
-    critical_section_exit(&receive_lock_);
-    return received;
+    LockGuard guard(receive_lock_);
+    return message_framer_.receive(message);
 }
 
 bool Transport::is_closed() const {
-    return closed_.load(std::memory_order_acquire);
+    return backend_.is_closed();
 }
 
 std::uint32_t Transport::take_rx_bytes() {
@@ -187,6 +56,19 @@ std::uint32_t Transport::take_rx_bytes() {
 
 std::uint32_t Transport::take_tx_bytes() {
     return tx_bytes_.exchange(0, std::memory_order_acq_rel);
+}
+
+void Transport::receive_callback(void* context,
+                                 const std::uint8_t* bytes,
+                                 std::size_t length) {
+    Transport* transport = static_cast<Transport*>(context);
+    if (transport == nullptr) {
+        return;
+    }
+    LockGuard guard(transport->receive_lock_);
+    transport->message_framer_.append(bytes, length);
+    transport->rx_bytes_.fetch_add(static_cast<std::uint32_t>(length),
+                                   std::memory_order_relaxed);
 }
 
 }  // namespace krpc
