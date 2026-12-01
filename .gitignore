@@ -1,5 +1,6 @@
 build
 /build-tests/
+include/config/local_config.h
 !.vscode/*
 modules/navball/esp32/sdkconfig
 modules/navball/esp32/sdkconfig.old

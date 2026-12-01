@@ -1,0 +1,10 @@
+/*
+ * Copy this file to include/config/local_config.h and set local credentials.
+ * local_config.h is Git-ignored and must not be committed.
+ */
+#pragma once
+
+#define KCAN_WIFI_SSID "your-wifi-ssid"
+#define KCAN_WIFI_PASSWORD "your-wifi-password"
+#define KCAN_KRPC_HOST "192.168.1.100"
+#define KCAN_KRPC_PORT 50000

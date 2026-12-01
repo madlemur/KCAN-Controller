@@ -79,10 +79,6 @@ pico_set_program_version(KCAN-Controller "0.1")
 pico_enable_stdio_uart(KCAN-Controller 0)
 pico_enable_stdio_usb(KCAN-Controller 1)
 
-set(WIFI_SSID "YourNetworkName" CACHE STRING "Wi-Fi network SSID")
-set(WIFI_PASSWORD "YourNetworkPassword" CACHE STRING "Wi-Fi network Password")
-set(KRPC_HOST "192.168.1.100" CACHE STRING "kRPC server host")
-set(KRPC_PORT "50000" CACHE STRING "kRPC server TCP port")
 set(OLED_I2C_BUS "0" CACHE STRING "I2C bus for the SH1106 OLED (0 or 1)")
 set(OLED_I2C_SDA_PIN "4" CACHE STRING "OLED I2C SDA GPIO")
 set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
@@ -97,10 +93,6 @@ if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
         "JOYSTICK_TIMEOUT_MS must be an integer in [1, 2147483647]")
 endif()
 
-target_compile_definitions(KCAN-Controller PRIVATE WIFI_SSID=\"${WIFI_SSID}\") #"
-target_compile_definitions(KCAN-Controller PRIVATE WIFI_PASSWORD=\"${WIFI_PASSWORD}\") #"
-target_compile_definitions(KCAN-Controller PRIVATE KRPC_HOST=\"${KRPC_HOST}\") #"
-target_compile_definitions(KCAN-Controller PRIVATE KRPC_PORT=${KRPC_PORT})
 target_compile_definitions(KCAN-Controller PRIVATE
     KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
     OLED_I2C_BUS=${OLED_I2C_BUS}

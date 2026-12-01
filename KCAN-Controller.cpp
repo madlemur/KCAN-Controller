@@ -3,13 +3,14 @@
  * Author: Kenneth Cummins
  * SPDX-License-Identifier: GPL-3.0-only
  *
- * Build for the Pico W with CMake and configure WIFI_SSID, WIFI_PASSWORD,
- * KRPC_HOST, and KRPC_PORT. This starts CAN handling on Core 1 and runs the
- * Wi-Fi-connected kRPC client on Core 0.
+ * Build for the Pico W with CMake and configure the values in
+ * include/config/local_config.h. This starts CAN handling on Core 1 and runs
+ * the Wi-Fi-connected kRPC client on Core 0.
  */
 #include "can_controller.h"
 #include "krpc_stream.h"
 #include "status_display.h"
+#include "config/runtime_config.h"
 
 #include <cstdio>
 
@@ -36,11 +37,11 @@ int main() {
     }
 
     cyw43_arch_enable_sta_mode();
-    std::printf("Connecting to Wi-Fi: %s...\n", WIFI_SSID);
+    std::printf("Connecting to Wi-Fi: %s...\n", KCAN_WIFI_SSID);
     ensure_wifi_connected();
 
     while (true) {
         ensure_wifi_connected();
-        krpc_stream_task(KRPC_HOST, KRPC_PORT);
+        krpc_stream_task(KCAN_KRPC_HOST, KCAN_KRPC_PORT);
     }
 }

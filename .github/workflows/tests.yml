@@ -16,3 +16,5 @@ jobs:
           ctest --test-dir build-tests --output-on-failure
       - name: Validate kRPC capture fixtures
         run: python3 scripts/validate_krpc_fixtures.py
+      - name: Check source compile metadata
+        run: python3 scripts/check_compile_metadata.py

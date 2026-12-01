@@ -16,6 +16,7 @@
 #include "session/stream_router.h"
 #include "session/vessel_session.h"
 #include "status_display.h"
+#include "config/runtime_config.h"
 
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
@@ -50,7 +51,7 @@ bool ensure_wifi_connected_internal() {
         std::printf("Wi-Fi disconnected; reconnecting\n");
         status_display_set_wifi_status("CONNECTING");
         if (!cyw43_arch_wifi_connect_timeout_ms(
-                WIFI_SSID, WIFI_PASSWORD,
+                KCAN_WIFI_SSID, KCAN_WIFI_PASSWORD,
                 CYW43_AUTH_WPA2_AES_PSK, 30000)) {
             status_display_set_wifi_status("CONNECTED");
             const char* ip_address =

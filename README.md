@@ -20,16 +20,20 @@ The hardware-independent joystick input module is in
 - A running kRPC server reachable by the Pico W
 - The MCP2515 driver submodule (included when cloned recursively)
 
-Set `PICO_SDK_PATH` to the Pico SDK directory, then configure the project with
-your local network and kRPC settings:
+Set `PICO_SDK_PATH` to the Pico SDK directory. Configure your local network
+and kRPC settings in a Git-ignored source header:
+
+```sh
+cp include/config/local_config.h.example include/config/local_config.h
+```
+
+Edit `include/config/local_config.h` with your Wi-Fi and kRPC values. The
+header is ignored by Git and credentials are not passed as CMake compile
+definitions. Then configure and build:
 
 ```sh
 cmake -S . -B build -G Ninja \
-  -DPICO_BOARD=pico_w \
-  -DWIFI_SSID="your-ssid" \
-  -DWIFI_PASSWORD="your-password" \
-  -DKRPC_HOST="your-krpc-host" \
-  -DKRPC_PORT=50000
+  -DPICO_BOARD=pico_w
 cmake --build build
 ```
 
