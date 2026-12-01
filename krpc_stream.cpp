@@ -76,10 +76,6 @@ static_assert(kJoystickTimeoutMs > 0);
 krpc::Transport transport;
 krpc::RpcClient rpc_client(transport);
 
-struct Buffer {
-    std::vector<std::uint8_t> data;
-};
-
 std::uint32_t rate_per_second(std::uint64_t count,
                               std::uint32_t elapsed_ms) {
     const std::uint64_t rate = count * 1000 / elapsed_ms;
@@ -110,82 +106,55 @@ void update_traffic_display(std::uint32_t now_ms,
         rate_per_second(can_frames, elapsed_ms));
 }
 
-void append_u32(Buffer& buffer, std::uint32_t value) {
-    krpc::append_u32(buffer.data, value);
-}
-
-void append_varint(Buffer& buffer, std::uint64_t value) {
-    krpc::append_varint(buffer.data, value);
-}
-
-void append_bytes(Buffer& buffer, std::uint32_t field,
-                  const std::uint8_t* value, std::size_t length) {
-    krpc::append_bytes(buffer.data, field, value, length);
-}
-
-void append_bytes(Buffer& buffer, std::uint32_t field,
-                  const Buffer& value) {
-    append_bytes(buffer, field, value.data.data(), value.data.size());
-}
-
-void append_string(Buffer& buffer, std::uint32_t field,
-                   const char* value) {
-    krpc::append_string(buffer.data, field, value);
-}
-
-void append_u32_field(Buffer& buffer, std::uint32_t field,
-                      std::uint32_t value) {
-    krpc::append_u32_field(buffer.data, field, value);
-}
-
 using krpc::read_varint;
 using krpc::read_bytes_field;
 using krpc::skip_field;
 
 bool encode_procedure_call(const char* service, const char* procedure,
-                           const std::vector<Buffer>& arguments,
-                           Buffer& call) {
-    call.data.clear();
-    append_string(call, 1, service);
-    append_string(call, 2, procedure);
+                           const std::vector<std::vector<std::uint8_t>>&
+                               arguments,
+                           std::vector<std::uint8_t>& call) {
+    call.clear();
+    krpc::append_string(call, 1, service);
+    krpc::append_string(call, 2, procedure);
     for (std::size_t i = 0; i < arguments.size(); ++i) {
-        Buffer argument;
-        append_u32_field(argument, 1, static_cast<std::uint32_t>(i));
-        append_bytes(argument, 2, arguments[i]);
+        std::vector<std::uint8_t> argument;
+        krpc::append_u32_field(argument, 1, static_cast<std::uint32_t>(i));
+        krpc::append_bytes(argument, 2, arguments[i]);
 
-        append_bytes(call, 3, argument);
+        krpc::append_bytes(call, 3, argument);
     }
     return true;
 }
 
-Buffer encode_connection_request(const char* name) {
-    Buffer request;
-    append_string(request, 2, name);
-    append_u32_field(request, 4, kProtocolVersion);
+std::vector<std::uint8_t> encode_connection_request(const char* name) {
+    std::vector<std::uint8_t> request;
+    krpc::append_string(request, 2, name);
+    krpc::append_u32_field(request, 4, kProtocolVersion);
 
-    Buffer message;
-    append_bytes(message, 4, request);
+    std::vector<std::uint8_t> message;
+    krpc::append_bytes(message, 4, request);
     return message;
 }
 
-bool send_framed(struct tcp_pcb* pcb, const Buffer& message) {
-    return transport.send(pcb, message.data);
+bool send_framed(struct tcp_pcb* pcb,
+                 const std::vector<std::uint8_t>& message) {
+    return transport.send(pcb, message);
 }
 
 void abort_tcp(struct tcp_pcb* pcb) {
     transport.close(pcb);
 }
 
-bool pop_framed_message(Buffer& message) {
-    std::vector<std::uint8_t> data;
-    if (!transport.receive(data)) {
+bool pop_framed_message(std::vector<std::uint8_t>& message) {
+    if (!transport.receive(message)) {
         return false;
     }
-    message.data = std::move(data);
     return true;
 }
 
-bool receive_framed(struct tcp_pcb* pcb, Buffer& message) {
+bool receive_framed(struct tcp_pcb* pcb,
+                    std::vector<std::uint8_t>& message) {
     (void)pcb;
     const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
     while (!transport.is_closed() &&
@@ -198,11 +167,12 @@ bool receive_framed(struct tcp_pcb* pcb, Buffer& message) {
     return false;
 }
 
-bool receive_message_available(struct tcp_pcb* pcb, Buffer& message) {
+bool receive_message_available(struct tcp_pcb* pcb,
+                               std::vector<std::uint8_t>& message) {
     (void)pcb;
     std::vector<std::uint8_t> rpc_update;
     if (rpc_client.receive_update(rpc_update)) {
-        message.data = std::move(rpc_update);
+        message = std::move(rpc_update);
         return true;
     }
     if (pop_framed_message(message)) {
@@ -212,8 +182,8 @@ bool receive_message_available(struct tcp_pcb* pcb, Buffer& message) {
     return false;
 }
 
-bool parse_connection_response(const Buffer& message) {
-    return krpc::parse_connection_response(message.data, kProtocolVersion);
+bool parse_connection_response(const std::vector<std::uint8_t>& message) {
+    return krpc::parse_connection_response(message, kProtocolVersion);
 }
 
 bool parse_nested_field(const std::uint8_t* data, std::size_t length,
@@ -224,51 +194,44 @@ bool parse_nested_field(const std::uint8_t* data, std::size_t length,
                                    nested, nested_length);
 }
 
-bool parse_rpc_result(const Buffer& response, Buffer& value,
+bool parse_rpc_result(const std::vector<std::uint8_t>& response,
+                      std::vector<std::uint8_t>& value,
                       bool& is_null) {
     krpc::RpcResult parsed;
-    if (!krpc::parse_rpc_result(response.data, parsed)) {
+    if (!krpc::parse_rpc_result(response, parsed)) {
         return false;
     }
-    value.data = std::move(parsed.value);
+    value = std::move(parsed.value);
     is_null = parsed.is_null;
     return true;
 }
 
-bool invoke_rpc_calls(struct tcp_pcb* pcb, const std::vector<Buffer>& calls,
-                      Buffer& response) {
-    std::vector<std::vector<std::uint8_t>> wire_calls;
-    wire_calls.reserve(calls.size());
-    for (const Buffer& call : calls) {
-        wire_calls.push_back(call.data);
-    }
+bool invoke_rpc_calls(
+    struct tcp_pcb* pcb,
+    const std::vector<std::vector<std::uint8_t>>& calls,
+    std::vector<std::uint8_t>& response) {
     std::vector<std::uint8_t> wire_response;
-    if (!rpc_client.invoke_calls(pcb, wire_calls, wire_response, 5000)) {
+    if (!rpc_client.invoke_calls(pcb, calls, wire_response, 5000)) {
         return false;
     }
-    response.data = std::move(wire_response);
+    response = std::move(wire_response);
     return true;
 }
 
 bool send_rpc_calls(struct tcp_pcb* pcb,
-                    const std::vector<Buffer>& calls) {
-    std::vector<std::vector<std::uint8_t>> wire_calls;
-    wire_calls.reserve(calls.size());
-    for (const Buffer& call : calls) {
-        wire_calls.push_back(call.data);
-    }
-    return rpc_client.send_calls(pcb, wire_calls);
+                    const std::vector<std::vector<std::uint8_t>>& calls) {
+    return rpc_client.send_calls(pcb, calls);
 }
 
 bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
                 const char* procedure,
-                const std::vector<Buffer>& arguments,
-                Buffer& result) {
-    Buffer call;
+                const std::vector<std::vector<std::uint8_t>>& arguments,
+                std::vector<std::uint8_t>& result) {
+    std::vector<std::uint8_t> call;
     if (!encode_procedure_call(service, procedure, arguments, call)) {
         return false;
     }
-    Buffer response;
+    std::vector<std::uint8_t> response;
     if (!invoke_rpc_calls(pcb, {call}, response)) {
         return false;
     }
@@ -276,80 +239,83 @@ bool invoke_rpc(struct tcp_pcb* pcb, const char* service,
     return parse_rpc_result(response, result, is_null) && !is_null;
 }
 
-std::uint64_t decode_u64(const Buffer& value) {
+std::uint64_t decode_u64(const std::vector<std::uint8_t>& value) {
     std::uint64_t decoded = 0;
-    krpc::decode_u64(value.data, decoded);
+    krpc::decode_u64(value, decoded);
     return decoded;
 }
 
-bool decode_stream_id(const Buffer& value, std::uint64_t& stream_id) {
-    return krpc::decode_stream_id(value.data, stream_id);
+bool decode_stream_id(const std::vector<std::uint8_t>& value,
+                      std::uint64_t& stream_id) {
+    return krpc::decode_stream_id(value, stream_id);
 }
 
-std::uint32_t decode_enum(const Buffer& value) {
+std::uint32_t decode_enum(const std::vector<std::uint8_t>& value) {
     return static_cast<std::uint32_t>(decode_u64(value));
 }
 
-double decode_double(const Buffer& value) {
+double decode_double(const std::vector<std::uint8_t>& value) {
     double decoded = 0.0;
-    krpc::decode_double(value.data, decoded);
+    krpc::decode_double(value, decoded);
     return decoded;
 }
 
-Buffer encode_object_argument(std::uint64_t object_id) {
-    Buffer argument;
-    append_varint(argument, object_id);
+std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, object_id);
     return argument;
 }
 
-Buffer encode_u64_argument(std::uint64_t value) {
-    Buffer argument;
-    append_varint(argument, value);
+std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, value);
     return argument;
 }
 
-Buffer encode_bool_argument(bool value) {
-    Buffer argument;
-    append_varint(argument, value ? 1 : 0);
+std::vector<std::uint8_t> encode_bool_argument(bool value) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, value ? 1 : 0);
     return argument;
 }
 
-Buffer encode_string_argument(const std::string& value) {
-    Buffer argument;
-    append_varint(argument, value.size());
-    argument.data.insert(argument.data.end(), value.begin(), value.end());
+std::vector<std::uint8_t> encode_string_argument(const std::string& value) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, value.size());
+    argument.insert(argument.end(), value.begin(), value.end());
     return argument;
 }
 
-Buffer encode_float_argument(float value) {
-    Buffer argument;
+std::vector<std::uint8_t> encode_float_argument(float value) {
+    std::vector<std::uint8_t> argument;
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
-    append_u32(argument, bits);
+    krpc::append_u32(argument, bits);
     return argument;
 }
 
-bool decode_float(const Buffer& value, float& decoded) {
-    return krpc::decode_float(value.data, decoded);
+bool decode_float(const std::vector<std::uint8_t>& value, float& decoded) {
+    return krpc::decode_float(value, decoded);
 }
 
-bool decode_first_object_id(const Buffer& encoded, std::uint64_t& object_id) {
-    return krpc::decode_first_object_id(encoded.data, object_id);
+bool decode_first_object_id(const std::vector<std::uint8_t>& encoded,
+                            std::uint64_t& object_id) {
+    return krpc::decode_first_object_id(encoded, object_id);
 }
 
-bool decode_vector_magnitude(const Buffer& encoded, double& magnitude) {
-    return krpc::decode_vector_magnitude(encoded.data, magnitude);
+bool decode_vector_magnitude(const std::vector<std::uint8_t>& encoded,
+                             double& magnitude) {
+    return krpc::decode_vector_magnitude(encoded, magnitude);
 }
 
-bool parse_resource_names(const Buffer& encoded,
+bool parse_resource_names(const std::vector<std::uint8_t>& encoded,
                           std::vector<std::string>& names) {
-    return krpc::parse_resource_names(encoded.data, names);
+    return krpc::parse_resource_names(encoded, names);
 }
 
 bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,
                          std::uint64_t& resources_id,
                          std::vector<std::string>& names) {
-    Buffer resources_result;
+    std::vector<std::uint8_t> resources_result;
     if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Resources",
                     {encode_object_argument(vessel_id)}, resources_result)) {
         return false;
@@ -359,7 +325,7 @@ bool load_resource_names(struct tcp_pcb* pcb, std::uint64_t vessel_id,
         return false;
     }
 
-    Buffer names_result;
+    std::vector<std::uint8_t> names_result;
     if (!invoke_rpc(pcb, "SpaceCenter", "Resources_get_Names",
                     {encode_object_argument(resources_id)}, names_result)) {
         return false;
@@ -440,14 +406,14 @@ bool send_scene_change(std::uint32_t scene) {
 
 bool add_stream(struct tcp_pcb* pcb, const char* service,
                 const char* procedure,
-                const std::vector<Buffer>& arguments,
+                const std::vector<std::vector<std::uint8_t>>& arguments,
                 std::uint64_t& stream_id) {
-    Buffer nested_call;
+    std::vector<std::uint8_t> nested_call;
     if (!encode_procedure_call(service, procedure, arguments, nested_call)) {
         return false;
     }
 
-    Buffer result;
+    std::vector<std::uint8_t> result;
     if (!invoke_rpc(pcb, "KRPC", "AddStream",
                     {nested_call}, result)) {
         return false;
@@ -456,14 +422,14 @@ bool add_stream(struct tcp_pcb* pcb, const char* service,
 }
 
 bool remove_stream(struct tcp_pcb* pcb, std::uint64_t stream_id) {
-    Buffer result;
+    std::vector<std::uint8_t> result;
     return invoke_rpc(pcb, "KRPC", "RemoveStream",
                       {encode_u64_argument(stream_id)}, result);
 }
 
 bool set_stream_rate(struct tcp_pcb* pcb, std::uint64_t stream_id,
                      float rate) {
-    Buffer result;
+    std::vector<std::uint8_t> result;
     return invoke_rpc(pcb, "KRPC", "SetStreamRate",
                       {encode_u64_argument(stream_id),
                        encode_float_argument(rate)},
@@ -546,10 +512,10 @@ bool send_joystick_axes(struct tcp_pcb* pcb, std::uint64_t control_object_id,
     }
 
     const float axes[3] = {x, y, z};
-    std::vector<Buffer> calls;
+    std::vector<std::vector<std::uint8_t>> calls;
     calls.reserve(3);
     for (std::size_t i = 0; i < 3; ++i) {
-        Buffer call;
+        std::vector<std::uint8_t> call;
         if (!encode_procedure_call(
                 "SpaceCenter", setters[i],
                 {encode_object_argument(control_object_id),
@@ -612,7 +578,7 @@ void apply_control_event(struct tcp_pcb* pcb,
 
         const char* procedure =
             control_property_setter(button.button_id);
-        Buffer call;
+        std::vector<std::uint8_t> call;
         if (procedure == nullptr ||
             !encode_procedure_call(
                 "SpaceCenter", procedure,
@@ -651,7 +617,7 @@ void apply_control_event(struct tcp_pcb* pcb,
             return;
         }
 
-        Buffer call;
+        std::vector<std::uint8_t> call;
         if (!encode_procedure_call(
                 "SpaceCenter", "Control_ToggleActionGroup",
                 {encode_object_argument(control.control_object_id),
@@ -752,7 +718,7 @@ bool configure_vessel(struct tcp_pcb* pcb,
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
 
-    Buffer flight_result;
+    std::vector<std::uint8_t> flight_result;
     if (!invoke_rpc(pcb, "SpaceCenter", "Vessel_Flight",
                     {encode_object_argument(vessel_id)},
                     flight_result)) {
@@ -802,14 +768,14 @@ bool configure_vessel(struct tcp_pcb* pcb,
         return true;
     };
 
-    Buffer control_result;
+    std::vector<std::uint8_t> control_result;
     if (invoke_rpc(pcb, "SpaceCenter", "Vessel_Control",
                    {encode_object_argument(vessel_id)},
                    control_result)) {
         control.control_object_id = decode_u64(control_result);
     }
     if (control.control_object_id != 0) {
-        Buffer action_group_probe;
+        std::vector<std::uint8_t> action_group_probe;
         control.extended_action_groups_available = invoke_rpc(
             pcb, "SpaceCenter", "Control_GetActionGroup",
             {encode_object_argument(control.control_object_id),
@@ -919,7 +885,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
             continue;
         }
 
-        Buffer handshake;
+        std::vector<std::uint8_t> handshake;
         if (!receive_framed(pcb, handshake) ||
             !parse_connection_response(handshake)) {
             std::printf("kRPC handshake failed\n");
@@ -978,14 +944,14 @@ void krpc_stream_task(const char* host, unsigned short port) {
             }
             clear_stale_joystick_axes(pcb, session);
 
-            Buffer update;
+            std::vector<std::uint8_t> update;
             if (!receive_message_available(pcb, update)) {
                 continue;
             }
 
             const std::uint8_t* stream_update = nullptr;
             std::size_t stream_update_length = 0;
-            if (!parse_nested_field(update.data.data(), update.data.size(),
+            if (!parse_nested_field(update.data(), update.size(),
                                     3, stream_update,
                                     stream_update_length)) {
                 continue;
@@ -1014,7 +980,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
                     std::size_t result_position = 0;
                     std::uint64_t stream_id = 0;
-                    Buffer stream_value;
+                    std::vector<std::uint8_t> stream_value;
                     bool stream_is_null = false;
                     while (result_position < result_length) {
                         std::uint64_t result_key = 0;
@@ -1066,7 +1032,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                             bytes, bytes_length)) {
                                         break;
                                     }
-                                    stream_value.data.assign(
+                                    stream_value.assign(
                                         bytes, bytes + bytes_length);
                                 } else if (procedure_field == 3 &&
                                            procedure_wire == 0) {
@@ -1093,7 +1059,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                     {
                         const std::uint32_t scene =
                             decode_enum(stream_value);
@@ -1112,7 +1078,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::ActiveVessel:
-                        if (stream_is_null || stream_value.data.empty() ||
+                        if (stream_is_null || stream_value.empty() ||
                             last_scene != static_cast<std::uint32_t>(
                                                kcan::Scene::Flight)) {
                             break;
@@ -1133,7 +1099,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::SAS:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                         sas_active = decode_u64(stream_value) != 0;
                         session.set_navball_status(
                             sas_active, rcs_active, has_target);
@@ -1141,7 +1107,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             {sas_active, rcs_active, has_target});
                         break;
                     case kcan::StreamKind::RCS:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                         rcs_active = decode_u64(stream_value) != 0;
                         session.set_navball_status(
                             sas_active, rcs_active, has_target);
@@ -1150,7 +1116,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     case kcan::StreamKind::Target:
                         has_target = !stream_is_null &&
-                                     !stream_value.data.empty() &&
+                                     !stream_value.empty() &&
                                      decode_u64(stream_value) != 0;
                         session.set_navball_status(
                             sas_active, rcs_active, has_target);
@@ -1158,7 +1124,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                             {sas_active, rcs_active, has_target});
                         break;
                     case kcan::StreamKind::VerticalSpeed:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                     {
                         const double speed =
                             decode_double(stream_value) * 100.0;
@@ -1171,7 +1137,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::Stage:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                     {
                         const std::uint64_t stage = decode_u64(stream_value);
                         if (stage <= UINT8_MAX) {
@@ -1182,7 +1148,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     }
                     case kcan::StreamKind::Nodes: {
                         std::uint64_t new_node_id = 0;
-                        if (!stream_is_null && !stream_value.data.empty() &&
+                        if (!stream_is_null && !stream_value.empty() &&
                             !decode_first_object_id(stream_value,
                                                     new_node_id)) {
                             std::printf("Received invalid maneuver node list\n");
@@ -1212,7 +1178,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::ManeuverDeltaV:
-                        if (stream_is_null || stream_value.data.empty()) break;
+                        if (stream_is_null || stream_value.empty()) break;
                     {
                         double delta_v = 0.0;
                         if (decode_vector_magnitude(stream_value, delta_v) &&

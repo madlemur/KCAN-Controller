@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "krpc/byte_stream.h"
+
 #include "lwip/tcp.h"
 
 #include "pico/critical_section.h"
@@ -16,7 +18,7 @@
 
 namespace krpc {
 
-class Transport {
+class Transport : public ByteStream {
 public:
     Transport();
 
@@ -24,8 +26,9 @@ public:
     void close(struct tcp_pcb* pcb);
     bool send(struct tcp_pcb* pcb,
               const std::vector<std::uint8_t>& message);
-    bool receive(std::vector<std::uint8_t>& message);
-    bool is_closed() const;
+    bool send(const std::vector<std::uint8_t>& message) override;
+    bool receive(std::vector<std::uint8_t>& message) override;
+    bool is_closed() const override;
     std::uint32_t take_rx_bytes();
     std::uint32_t take_tx_bytes();
 

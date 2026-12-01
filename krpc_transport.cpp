@@ -188,6 +188,10 @@ bool Transport::send(struct tcp_pcb* pcb,
     return success;
 }
 
+bool Transport::send(const std::vector<std::uint8_t>& message) {
+    return send(pcb_, message);
+}
+
 bool Transport::receive(std::vector<std::uint8_t>& message) {
     critical_section_enter_blocking(&receive_lock_);
     if (framed_messages_.empty()) {

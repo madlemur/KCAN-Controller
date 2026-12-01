@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "krpc/byte_stream.h"
+
 #include "lwip/tcp.h"
 
 #include <cstddef>
@@ -13,11 +15,9 @@
 
 namespace krpc {
 
-class Transport;
-
 class RpcClient {
 public:
-    explicit RpcClient(Transport& transport);
+    explicit RpcClient(ByteStream& stream);
 
     void reset();
     bool invoke_calls(struct tcp_pcb* pcb,
@@ -47,7 +47,7 @@ public:
         const std::vector<std::vector<std::uint8_t>>& arguments);
 
 private:
-    Transport& transport_;
+    ByteStream& stream_;
     std::uint64_t next_request_id_;
     std::deque<std::vector<std::uint8_t>> stream_updates_;
 };

@@ -5,7 +5,6 @@
 #include "krpc/client.h"
 
 #include "krpc/messages.h"
-#include "krpc/transport.h"
 #include "krpc/wire.h"
 
 #include "pico/stdlib.h"
@@ -16,8 +15,8 @@
 
 namespace krpc {
 
-RpcClient::RpcClient(Transport& transport)
-    : transport_(transport), next_request_id_(1) {}
+RpcClient::RpcClient(ByteStream& stream)
+    : stream_(stream), next_request_id_(1) {}
 
 void RpcClient::reset() {
     next_request_id_ = 1;
@@ -70,10 +69,10 @@ bool RpcClient::invoke_calls(
 
     const std::uint32_t deadline =
         to_ms_since_boot(get_absolute_time()) + timeout_ms;
-    while (!transport_.is_closed() &&
+    while (!stream_.is_closed() &&
            to_ms_since_boot(get_absolute_time()) < deadline) {
         std::vector<std::uint8_t> received;
-        if (!transport_.receive(received)) {
+        if (!stream_.receive(received)) {
             sleep_ms(10);
             continue;
         }
@@ -111,7 +110,8 @@ bool RpcClient::send_calls(
         next_request_id_ = 1;
     }
     const std::uint64_t request_id = next_request_id_++;
-    return transport_.send(pcb, encode_request(calls, request_id));
+    (void)pcb;
+    return stream_.send(encode_request(calls, request_id));
 }
 
 bool RpcClient::invoke(
