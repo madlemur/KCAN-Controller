@@ -1,8 +1,9 @@
 /*
- * Host tests for the kRPC byte-stream contract.
+ * Host tests for the kRPC client with a fake byte stream and clock.
  * SPDX-License-Identifier: GPL-3.0-only
  */
-#include "krpc/byte_stream.h"
+#include "krpc/client.h"
+#include "krpc/wire.h"
 
 #include <cassert>
 #include <cstdint>
@@ -23,7 +24,7 @@ public:
     }
 
     bool receive(std::vector<std::uint8_t>& message) override {
-        if (incoming.empty()) {
+        if (closed_ || incoming.empty()) {
             return false;
         }
         message = std::move(incoming.front());
@@ -50,26 +51,70 @@ private:
     bool closed_ = false;
 };
 
+class FakeClock final : public krpc::Clock {
+public:
+    std::uint32_t now_ms() const override {
+        return now;
+    }
+
+    void sleep_ms(std::uint32_t duration_ms) override {
+        now += duration_ms;
+        slept_ms += duration_ms;
+    }
+
+    std::uint32_t now = 0;
+    std::uint32_t slept_ms = 0;
+};
+
+std::vector<std::uint8_t> make_response(std::uint64_t request_id) {
+    std::vector<std::uint8_t> response_envelope;
+    krpc::append_u64_field(response_envelope, 3, request_id);
+
+    std::vector<std::uint8_t> response;
+    krpc::append_bytes(response, 2, response_envelope);
+    return response;
+}
+
+void test_timeout(FakeByteStream& stream, FakeClock& clock,
+                  krpc::RpcClient& client) {
+    std::vector<std::uint8_t> response;
+    assert(!client.invoke_calls({{0x01}}, response, 25));
+    assert(clock.now == 25);
+    assert(clock.slept_ms == 25);
+    assert(stream.sent_messages.size() == 1);
+}
+
+void test_closed_link(FakeByteStream& stream, FakeClock& clock,
+                      krpc::RpcClient& client) {
+    stream.close();
+    const std::uint32_t start_ms = clock.now;
+    const std::size_t send_count = stream.sent_messages.size();
+
+    std::vector<std::uint8_t> response;
+    assert(!client.invoke_calls({{0x02}}, response, 100));
+    assert(stream.sent_messages.size() == send_count);
+    assert(clock.now == start_ms);
+}
+
+void test_reconnect(FakeByteStream& stream, krpc::RpcClient& client) {
+    stream.reconnect();
+    stream.incoming.push_back(make_response(99));
+    stream.incoming.push_back(make_response(3));
+
+    std::vector<std::uint8_t> response;
+    assert(client.invoke_calls({{0x03}}, response, 100));
+    assert(response == make_response(3));
+    assert(stream.sent_messages.size() == 2);
+}
+
 }  // namespace
 
 int main() {
     FakeByteStream stream;
-    const std::vector<std::uint8_t> request = {1, 2, 3};
-    stream.incoming.push_back({4, 5});
+    FakeClock clock;
+    krpc::RpcClient client(stream, clock);
 
-    assert(stream.send(request));
-    assert(stream.sent_messages.size() == 1);
-    assert(stream.sent_messages.front() == request);
-
-    std::vector<std::uint8_t> response;
-    assert(stream.receive(response));
-    assert(response == std::vector<std::uint8_t>({4, 5}));
-    assert(!stream.receive(response));
-
-    stream.close();
-    assert(stream.is_closed());
-    assert(!stream.send(request));
-    stream.reconnect();
-    assert(!stream.is_closed());
-    assert(stream.send(request));
+    test_timeout(stream, clock, client);
+    test_closed_link(stream, clock, client);
+    test_reconnect(stream, client);
 }

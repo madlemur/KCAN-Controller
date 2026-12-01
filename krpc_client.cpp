@@ -7,16 +7,14 @@
 #include "krpc/messages.h"
 #include "krpc/wire.h"
 
-#include "pico/stdlib.h"
-
 #include <cstring>
 #include <limits>
 #include <utility>
 
 namespace krpc {
 
-RpcClient::RpcClient(ByteStream& stream)
-    : stream_(stream), next_request_id_(1) {}
+RpcClient::RpcClient(ByteStream& stream, Clock& clock)
+    : stream_(stream), clock_(clock), next_request_id_(1) {}
 
 void RpcClient::reset() {
     next_request_id_ = 1;
@@ -55,25 +53,26 @@ std::vector<std::uint8_t> RpcClient::encode_procedure_call(
 }
 
 bool RpcClient::invoke_calls(
-    struct tcp_pcb* pcb,
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::vector<std::uint8_t>& response,
     std::uint32_t timeout_ms) {
     if (calls.empty()) {
         return false;
     }
-    if (!send_calls(pcb, calls)) {
+    if (!send_calls(calls)) {
         return false;
     }
     const std::uint64_t request_id = next_request_id_ - 1;
 
-    const std::uint32_t deadline =
-        to_ms_since_boot(get_absolute_time()) + timeout_ms;
+    const std::uint32_t start_ms = clock_.now_ms();
     while (!stream_.is_closed() &&
-           to_ms_since_boot(get_absolute_time()) < deadline) {
+           clock_.now_ms() - start_ms < timeout_ms) {
         std::vector<std::uint8_t> received;
         if (!stream_.receive(received)) {
-            sleep_ms(10);
+            const std::uint32_t elapsed_ms =
+                clock_.now_ms() - start_ms;
+            const std::uint32_t remaining_ms = timeout_ms - elapsed_ms;
+            clock_.sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
             continue;
         }
 
@@ -100,7 +99,6 @@ bool RpcClient::invoke_calls(
 }
 
 bool RpcClient::send_calls(
-    struct tcp_pcb* pcb,
     const std::vector<std::vector<std::uint8_t>>& calls) {
     if (calls.empty()) {
         return false;
@@ -110,12 +108,10 @@ bool RpcClient::send_calls(
         next_request_id_ = 1;
     }
     const std::uint64_t request_id = next_request_id_++;
-    (void)pcb;
     return stream_.send(encode_request(calls, request_id));
 }
 
 bool RpcClient::invoke(
-    struct tcp_pcb* pcb,
     const char* service,
     const char* procedure,
     const std::vector<std::vector<std::uint8_t>>& arguments,
@@ -124,7 +120,7 @@ bool RpcClient::invoke(
     const std::vector<std::uint8_t> call =
         encode_procedure_call(service, procedure, arguments);
     std::vector<std::uint8_t> response;
-    if (!invoke_calls(pcb, {call}, response, timeout_ms)) {
+    if (!invoke_calls({call}, response, timeout_ms)) {
         return false;
     }
     RpcResult parsed;
@@ -137,11 +133,10 @@ bool RpcClient::invoke(
 }
 
 bool RpcClient::invoke_batch(
-    struct tcp_pcb* pcb,
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::uint32_t timeout_ms) {
     std::vector<std::uint8_t> response;
-    return invoke_calls(pcb, calls, response, timeout_ms) &&
+    return invoke_calls(calls, response, timeout_ms) &&
            parse_rpc_batch_result(response, calls.size());
 }
 

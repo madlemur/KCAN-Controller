@@ -68,13 +68,25 @@ bool ensure_wifi_connected_internal() {
 using kcan::ResourceReading;
 using kcan::ResourceStream;
 
+class PicoClock final : public krpc::Clock {
+public:
+    std::uint32_t now_ms() const override {
+        return to_ms_since_boot(get_absolute_time());
+    }
+
+    void sleep_ms(std::uint32_t duration_ms) override {
+        ::sleep_ms(duration_ms);
+    }
+};
+
 constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
+PicoClock clock;
 krpc::Transport transport;
-krpc::RpcClient rpc_client(transport);
+krpc::RpcClient rpc_client(transport, clock);
 
 std::uint32_t rate_per_second(std::uint64_t count,
                               std::uint32_t elapsed_ms) {
@@ -210,8 +222,9 @@ bool invoke_rpc_calls(
     struct tcp_pcb* pcb,
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::vector<std::uint8_t>& response) {
+    (void)pcb;
     std::vector<std::uint8_t> wire_response;
-    if (!rpc_client.invoke_calls(pcb, calls, wire_response, 5000)) {
+    if (!rpc_client.invoke_calls(calls, wire_response, 5000)) {
         return false;
     }
     response = std::move(wire_response);
@@ -220,7 +233,8 @@ bool invoke_rpc_calls(
 
 bool send_rpc_calls(struct tcp_pcb* pcb,
                     const std::vector<std::vector<std::uint8_t>>& calls) {
-    return rpc_client.send_calls(pcb, calls);
+    (void)pcb;
+    return rpc_client.send_calls(calls);
 }
 
 bool invoke_rpc(struct tcp_pcb* pcb, const char* service,

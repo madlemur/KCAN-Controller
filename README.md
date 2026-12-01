@@ -73,8 +73,9 @@ The controller continues to run if the display is not detected.
 
 ## Tests
 
-The host-side CAN, kRPC parser, CAN TX/RX, session-state, and byte-stream
-contract tests can be run with CMake:
+The host-side CAN, kRPC parser, CAN TX/RX, session-state, and byte-stream/RPC
+client tests (including timeout, closed-link, and reconnect behavior) can be
+run with CMake:
 
 ```sh
 cmake -S tests -B build-tests -G Ninja \
