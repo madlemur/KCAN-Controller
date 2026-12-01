@@ -7,6 +7,7 @@
 
 #include "kcan/protocol.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace kcan::modules {
@@ -72,32 +73,53 @@ public:
     // Returns true only when a valid frame used by this module was consumed.
     bool on_frame(const kcan::Frame& frame);
 
+    // True for the identifiers this module consumes: scene changes, the
+    // navball status signal, and the five navball marker vectors. Receivers can
+    // use this to avoid queueing frames the module would ignore.
+    static bool uses_identifier(const kcan::Identifier& identifier);
+
     // Call outside the CAN receive path so display I/O cannot block reception.
     void render();
     void set_can_link_stale(bool stale);
 
 private:
+    static constexpr std::size_t kMarkerCount = 5;
+
     struct MarkerState {
         kcan::NormalizedVector3 direction;
         bool available;
     };
 
-    void clear_flight_data();
+    // Everything received during Flight; reset as a unit on any scene change.
+    // Only the navball status (SAS, RCS, target) and the direction markers are
+    // used; altitude, speed, vertical speed, delta-v and stage are not decoded.
+    struct FlightData {
+        kcan::NavballStatus status{};
+        bool has_status = false;
+        MarkerState markers[kMarkerCount]{};
+    };
+
+    struct Sphere {
+        std::int16_t center_x;
+        std::int16_t center_y;
+        std::int16_t radius;
+    };
+
+    bool on_vector_frame(const kcan::Frame& frame);
+
+    void draw_sphere(const Sphere& sphere);
+    void draw_heading_ticks(const Sphere& sphere);
+    void draw_pitch_ticks(const Sphere& sphere);
+    void draw_markers(const Sphere& sphere);
+    void draw_status_pills(const Sphere& sphere);
+    void draw_arc_pill(const Sphere& sphere, float angle_degrees,
+                       const char* text, NavballPillStyle style,
+                       std::int16_t rotation_degrees);
 
     NavballDisplay& display_;
-    kcan::Telemetry telemetry_{};
-    kcan::NavballStatus status_{};
-    kcan::NavballFlightReadout flight_readout_{};
-    kcan::NavballManeuverDeltaV maneuver_delta_v_{};
-    kcan::NavballStage stage_{};
-    bool has_telemetry_ = false;
-    bool has_status_ = false;
-    bool has_flight_readout_ = false;
-    bool has_maneuver_delta_v_ = false;
-    bool has_stage_ = false;
+    FlightData flight_{};
     bool can_link_stale_ = false;
     bool flight_active_ = false;
-    MarkerState markers_[5]{};
 };
 
 }  // namespace kcan::modules

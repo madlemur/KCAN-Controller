@@ -123,7 +123,7 @@ int main() {
     assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_telemetry({123456, 789}, frame));
-    assert(module.on_frame(frame));
+    assert(!module.on_frame(frame));  // altitude and speed are not used
 
     assert(kcan::encode_vector3(
         kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, frame));
@@ -131,18 +131,18 @@ int main() {
     assert(kcan::encode_navball_status({true, false, true}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_navball_flight_readout({234567, -1234}, frame));
-    assert(module.on_frame(frame));
+    assert(!module.on_frame(frame));  // not used
     assert(kcan::encode_navball_maneuver_delta_v({123.6f}, frame));
-    assert(module.on_frame(frame));
+    assert(!module.on_frame(frame));  // not used
     assert(kcan::encode_navball_stage({4}, frame));
-    assert(module.on_frame(frame));
+    assert(!module.on_frame(frame));  // not used
     module.set_can_link_stale(true);
 
     module.render();
     assert(display.hemisphere_count == 2);
     assert(display.hemisphere_x == 206);
     assert(display.hemisphere_y == 206);
-    assert(display.hemisphere_radius == 137);
+    assert(display.hemisphere_radius == 164);
     assert(display.hemisphere_upper[0]);
     assert(display.hemisphere_colors[0] == kcan::modules::DisplayColor::Sky);
     assert(!display.hemisphere_upper[1]);
@@ -153,7 +153,7 @@ int main() {
     assert(display.line_count == 36);
     assert(display.marker_count == 1);
     assert(display.last_marker == kcan::modules::NavballMarker::Prograde);
-    assert(display.last_marker_x == 206 + 137);
+    assert(display.last_marker_x == 206 + 164);
     assert(display.last_marker_y == 206);
     assert(display.last_marker_front);
     assert(display.pill_count == 4);
@@ -161,10 +161,10 @@ int main() {
     assert(display.pill_styles[1] == kcan::modules::NavballPillStyle::Inactive);
     assert(display.pill_styles[2] == kcan::modules::NavballPillStyle::Target);
     assert(display.pill_styles[3] == kcan::modules::NavballPillStyle::Warning);
-    assert(display.pill_x[0] == 99 && display.pill_y[0] == 99);
-    assert(display.pill_x[1] == 206 && display.pill_y[1] == 55);
-    assert(display.pill_x[2] == 313 && display.pill_y[2] == 99);
-    assert(display.pill_x[3] == 99 && display.pill_y[3] == 313);
+    assert(display.pill_x[0] == 80 && display.pill_y[0] == 80);
+    assert(display.pill_x[1] == 206 && display.pill_y[1] == 28);
+    assert(display.pill_x[2] == 332 && display.pill_y[2] == 80);
+    assert(display.pill_x[3] == 80 && display.pill_y[3] == 332);
     assert(display.pill_angles[0] == -45);
     assert(display.pill_angles[1] == 0);
     assert(display.pill_angles[2] == 45);
@@ -184,5 +184,29 @@ int main() {
 
     frame.length = 5;
     assert(!module.on_frame(frame));
+
+    // Which identifiers the module consumes.
+    const auto uses = [](const kcan::Frame& f) {
+        kcan::Identifier id{};
+        return kcan::decode_identifier(f.id, id) &&
+               kcan::modules::NavballModule::uses_identifier(id);
+    };
+    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(uses(frame));
+    assert(kcan::encode_navball_status({true, true, false}, frame));
+    assert(uses(frame));
+    assert(kcan::encode_vector3(kcan::kNavballManeuverSignalId,
+                                {0.0f, 1.0f, 0.0f}, frame));
+    assert(uses(frame));
+    assert(kcan::encode_vector3(99, {0.0f, 1.0f, 0.0f}, frame));
+    assert(!uses(frame));
+    assert(kcan::encode_telemetry({1, 2}, frame));
+    assert(!uses(frame));
+    assert(kcan::encode_navball_flight_readout({1, 2}, frame));
+    assert(!uses(frame));
+    assert(kcan::encode_navball_maneuver_delta_v({1.0f}, frame));
+    assert(!uses(frame));
+    assert(kcan::encode_navball_stage({1}, frame));
+    assert(!uses(frame));
     return 0;
 }

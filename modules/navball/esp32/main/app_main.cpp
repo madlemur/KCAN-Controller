@@ -45,9 +45,7 @@ bool is_navball_frame(const twai_message_t& message) {
     if (!kcan::decode_identifier(message.identifier, identifier)) {
         return false;
     }
-    return identifier.type == kcan::MessageType::SceneChange ||
-           identifier.type == kcan::MessageType::Telemetry ||
-           identifier.type == kcan::MessageType::Vector3;
+    return kcan::modules::NavballModule::uses_identifier(identifier);
 }
 
 void can_receive_task(void*) {
@@ -90,43 +88,11 @@ void feed_demo_frames(kcan::modules::NavballModule& navball,
         navball.on_frame(frame);
     }
 
-    const kcan::Telemetry telemetry = {
-        1000000 + (sample % 10000) * 125,
-        25000 + (sample % 100) * 125,
-    };
-    if (!kcan::encode_telemetry(telemetry, frame)) {
-        ESP_LOGE(kTag, "Unable to encode demo telemetry");
-        abort();
-    }
-    navball.on_frame(frame);
-
     const kcan::NavballStatus status = {
         true, (sample / 20) % 2 == 0, true,
     };
     if (!kcan::encode_navball_status(status, frame)) {
         ESP_LOGE(kTag, "Unable to encode demo navball status");
-        abort();
-    }
-    navball.on_frame(frame);
-
-    const std::int32_t vertical_speed =
-        (static_cast<std::int32_t>(sample % 101) - 50) * 125;
-    if (!kcan::encode_navball_flight_readout(
-            {telemetry.altitude_cm, vertical_speed}, frame)) {
-        ESP_LOGE(kTag, "Unable to encode demo flight readout");
-        abort();
-    }
-    navball.on_frame(frame);
-
-    if (!kcan::encode_navball_maneuver_delta_v(
-            {1250.0f - static_cast<float>(sample % 100) * 2.5f}, frame)) {
-        ESP_LOGE(kTag, "Unable to encode demo maneuver delta-v");
-        abort();
-    }
-    navball.on_frame(frame);
-
-    if (!kcan::encode_navball_stage({3}, frame)) {
-        ESP_LOGE(kTag, "Unable to encode demo stage");
         abort();
     }
     navball.on_frame(frame);

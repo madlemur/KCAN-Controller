@@ -11,46 +11,63 @@
 namespace kcan::modules {
 namespace {
 
-bool marker_index(std::uint16_t signal_id, std::size_t& index) {
-    switch (signal_id) {
-        case kcan::kNavballProgradeSignalId:
-            index = 0;
-            return true;
-        case kcan::kNavballRetrogradeSignalId:
-            index = 1;
-            return true;
-        case kcan::kNavballTargetSignalId:
-            index = 2;
-            return true;
-        case kcan::kNavballAntiTargetSignalId:
-            index = 3;
-            return true;
-        case kcan::kNavballManeuverSignalId:
-            index = 4;
-            return true;
-        default:
-            return false;
-    }
-}
+constexpr float kDegreesToRadians = 0.017453292519943295f;
 
-NavballMarker marker_type(std::size_t index) {
-    switch (index) {
-        case 0:
-            return NavballMarker::Prograde;
-        case 1:
-            return NavballMarker::Retrograde;
-        case 2:
-            return NavballMarker::Target;
-        case 3:
-            return NavballMarker::AntiTarget;
-        default:
-            return NavballMarker::Maneuver;
+// The sphere fills min(width, height) / kSphereSizeDivisor of the display.
+constexpr double kSphereSizeDivisor = 2.5;
+constexpr float kIndicatorOffset = 14.0f;
+constexpr int kHeadingTickStepDegrees = 15;
+constexpr int kMajorHeadingTickStepDegrees = 45;
+constexpr int kMajorHeadingTickLength = 9;
+constexpr int kMinorHeadingTickLength = 4;
+constexpr int kPitchTickStepDegrees = 15;
+constexpr int kPitchTickMaxDegrees = 75;
+constexpr int kMajorPitchTickStepDegrees = 30;
+constexpr std::int16_t kMajorPitchHalfWidth = 6;
+constexpr std::int16_t kMinorPitchHalfWidth = 3;
+
+// One row per marker, in NavballMarker order; the enum value is the index
+// into FlightData::markers.
+struct MarkerInfo {
+    std::uint16_t signal_id;
+    NavballMarker marker;
+};
+constexpr MarkerInfo kMarkerTable[] = {
+    {kcan::kNavballProgradeSignalId, NavballMarker::Prograde},
+    {kcan::kNavballRetrogradeSignalId, NavballMarker::Retrograde},
+    {kcan::kNavballTargetSignalId, NavballMarker::Target},
+    {kcan::kNavballAntiTargetSignalId, NavballMarker::AntiTarget},
+    {kcan::kNavballManeuverSignalId, NavballMarker::Maneuver},
+};
+
+bool find_marker(std::uint16_t signal_id, NavballMarker& marker) {
+    for (const MarkerInfo& info : kMarkerTable) {
+        if (info.signal_id == signal_id) {
+            marker = info.marker;
+            return true;
+        }
     }
+    return false;
 }
 
 }  // namespace
 
 NavballModule::NavballModule(NavballDisplay& display) : display_(display) {}
+
+bool NavballModule::uses_identifier(const kcan::Identifier& identifier) {
+    switch (identifier.type) {
+        case kcan::MessageType::SceneChange:
+            return true;
+        case kcan::MessageType::Telemetry:
+            return identifier.signal_id == kcan::kNavballStatusSignalId;
+        case kcan::MessageType::Vector3: {
+            NavballMarker marker{};
+            return find_marker(identifier.signal_id, marker);
+        }
+        default:
+            return false;
+    }
+}
 
 bool NavballModule::on_frame(const kcan::Frame& frame) {
     kcan::Identifier identifier{};
@@ -63,71 +80,36 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         if (!kcan::decode_scene_change(frame, change)) {
             return false;
         }
-
         flight_active_ = kcan::is_flight_scene(change.scene);
-        clear_flight_data();
+        flight_ = FlightData{};
         return true;
     }
 
-    if (!flight_active_) {
+    if (!flight_active_ || !uses_identifier(identifier)) {
         return false;
     }
-
     if (identifier.type == kcan::MessageType::Telemetry) {
-        switch (identifier.signal_id) {
-            case kcan::kVesselTelemetrySignalId:
-                if (!kcan::decode_telemetry(frame, telemetry_)) {
-                    return false;
-                }
-                has_telemetry_ = true;
-                return true;
-            case kcan::kNavballStatusSignalId:
-                if (!kcan::decode_navball_status(frame, status_)) {
-                    return false;
-                }
-                has_status_ = true;
-                return true;
-            case kcan::kNavballFlightReadoutSignalId:
-                if (!kcan::decode_navball_flight_readout(frame,
-                                                         flight_readout_)) {
-                    return false;
-                }
-                has_flight_readout_ = true;
-                return true;
-            case kcan::kNavballManeuverDeltaVSignalId:
-                if (!kcan::decode_navball_maneuver_delta_v(
-                        frame, maneuver_delta_v_)) {
-                    return false;
-                }
-                has_maneuver_delta_v_ = true;
-                return true;
-            case kcan::kNavballStageSignalId:
-                if (!kcan::decode_navball_stage(frame, stage_)) {
-                    return false;
-                }
-                has_stage_ = true;
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    if (identifier.type == kcan::MessageType::Vector3) {
-        std::uint16_t signal_id = 0;
-        kcan::NormalizedVector3 direction{};
-        if (!kcan::decode_vector3(frame, signal_id, direction)) {
+        if (!kcan::decode_navball_status(frame, flight_.status)) {
             return false;
         }
-
-        std::size_t index = 0;
-        if (!marker_index(signal_id, index)) {
-            return false;
-        }
-        markers_[index] = {direction, true};
+        flight_.has_status = true;
         return true;
     }
+    return on_vector_frame(frame);
+}
 
-    return false;
+bool NavballModule::on_vector_frame(const kcan::Frame& frame) {
+    std::uint16_t signal_id = 0;
+    kcan::NormalizedVector3 direction{};
+    if (!kcan::decode_vector3(frame, signal_id, direction)) {
+        return false;
+    }
+    NavballMarker marker{};
+    if (!find_marker(signal_id, marker)) {
+        return false;
+    }
+    flight_.markers[static_cast<std::size_t>(marker)] = {direction, true};
+    return true;
 }
 
 void NavballModule::set_can_link_stale(bool stale) {
@@ -144,104 +126,114 @@ void NavballModule::render() {
 
     const std::int16_t width = static_cast<std::int16_t>(display_.width());
     const std::int16_t height = static_cast<std::int16_t>(display_.height());
-    const std::int16_t radius =
-        static_cast<std::int16_t>(std::min(width, height) / 2.5);
-    const std::int16_t center_x = width / 2;
-    const std::int16_t center_y = height / 2;
-
-    display_.fill_hemisphere(center_x, center_y, radius, true,
-                             DisplayColor::Sky);
-    display_.fill_hemisphere(center_x, center_y, radius, false,
-                             DisplayColor::Ground);
-    display_.draw_circle(center_x, center_y, radius, DisplayColor::Sphere);
-    display_.draw_ellipse(center_x, center_y, radius, radius / 2,
-                          DisplayColor::Grid);
-    display_.draw_ellipse(center_x, center_y, radius / 2, radius,
-                          DisplayColor::Grid);
-    display_.draw_line(center_x - radius, center_y, center_x + radius,
-                       center_y, DisplayColor::Grid);
-
-    constexpr float kDegreesToRadians = 0.017453292519943295f;
-    for (int degrees = 0; degrees < 360; degrees += 15) {
-        const float angle = degrees * kDegreesToRadians;
-        const std::int16_t inner_radius =
-            static_cast<std::int16_t>(radius - (degrees % 45 == 0 ? 9 : 4));
-        display_.draw_line(
-            static_cast<std::int16_t>(
-                center_x + std::lround(std::sin(angle) * radius)),
-            static_cast<std::int16_t>(
-                center_y - std::lround(std::cos(angle) * radius)),
-            static_cast<std::int16_t>(
-                center_x + std::lround(std::sin(angle) * inner_radius)),
-            static_cast<std::int16_t>(
-                center_y - std::lround(std::cos(angle) * inner_radius)),
-            DisplayColor::Grid);
-    }
-
-    for (int degrees = -75; degrees <= 75; degrees += 15) {
-        const float angle = degrees * kDegreesToRadians;
-        const std::int16_t half_width =
-            degrees % 30 == 0 ? 6 : 3;
-        const std::int16_t y = static_cast<std::int16_t>(
-            center_y - std::lround(std::sin(angle) * radius));
-        display_.draw_line(center_x - half_width, y, center_x + half_width, y,
-                           DisplayColor::Grid);
-    }
-
-    for (std::size_t i = 0; i < 5; ++i) {
-        if (!markers_[i].available) {
-            continue;
-        }
-
-        const kcan::NormalizedVector3& direction = markers_[i].direction;
-        const std::int16_t x = static_cast<std::int16_t>(
-            center_x + std::lround(direction.x * radius));
-        const std::int16_t y = static_cast<std::int16_t>(
-            center_y - std::lround(direction.y * radius));
-        display_.draw_marker(marker_type(i), x, y, direction.z >= 0.0f);
-    }
-
-    const float indicator_radius = radius + 14.0f;
-    const auto draw_arc_pill = [&](float angle_degrees, const char* text,
-                                   NavballPillStyle style,
-                                   std::int16_t rotation_degrees) {
-        const float angle = angle_degrees * kDegreesToRadians;
-        const std::int16_t x = static_cast<std::int16_t>(
-            center_x + std::lround(std::cos(angle) * indicator_radius));
-        const std::int16_t y = static_cast<std::int16_t>(
-            center_y + std::lround(std::sin(angle) * indicator_radius));
-        display_.draw_pill(x, y, text, style, rotation_degrees);
+    const Sphere sphere = {
+        static_cast<std::int16_t>(width / 2),
+        static_cast<std::int16_t>(height / 2),
+        static_cast<std::int16_t>(std::min(width, height) /
+                                  kSphereSizeDivisor),
     };
 
-    if (has_status_) {
-        draw_arc_pill(-135.0f, "SAS",
-                      status_.sas_active ? NavballPillStyle::SasActive
-                                         : NavballPillStyle::Inactive,
-                      -45);
-        draw_arc_pill(-90.0f, "RCS",
-                      status_.rcs_active ? NavballPillStyle::RcsActive
-                                         : NavballPillStyle::Inactive,
-                      0);
-        if (status_.has_target) {
-            draw_arc_pill(-45.0f, "TGT", NavballPillStyle::Target, 45);
-        }
-    }
-    if (can_link_stale_) {
-        draw_arc_pill(135.0f, "NO CAN", NavballPillStyle::Warning, 45);
-    }
-
+    draw_sphere(sphere);
+    draw_heading_ticks(sphere);
+    draw_pitch_ticks(sphere);
+    draw_markers(sphere);
+    draw_status_pills(sphere);
     display_.present();
 }
 
-void NavballModule::clear_flight_data() {
-    has_telemetry_ = false;
-    has_status_ = false;
-    has_flight_readout_ = false;
-    has_maneuver_delta_v_ = false;
-    has_stage_ = false;
-    for (MarkerState& marker : markers_) {
-        marker.available = false;
+void NavballModule::draw_sphere(const Sphere& s) {
+    display_.fill_hemisphere(s.center_x, s.center_y, s.radius, true,
+                             DisplayColor::Sky);
+    display_.fill_hemisphere(s.center_x, s.center_y, s.radius, false,
+                             DisplayColor::Ground);
+    display_.draw_circle(s.center_x, s.center_y, s.radius,
+                         DisplayColor::Sphere);
+    display_.draw_ellipse(s.center_x, s.center_y, s.radius, s.radius / 2,
+                          DisplayColor::Grid);
+    display_.draw_ellipse(s.center_x, s.center_y, s.radius / 2, s.radius,
+                          DisplayColor::Grid);
+    display_.draw_line(s.center_x - s.radius, s.center_y,
+                       s.center_x + s.radius, s.center_y, DisplayColor::Grid);
+}
+
+void NavballModule::draw_heading_ticks(const Sphere& s) {
+    for (int degrees = 0; degrees < 360; degrees += kHeadingTickStepDegrees) {
+        const float angle = degrees * kDegreesToRadians;
+        const bool major = degrees % kMajorHeadingTickStepDegrees == 0;
+        const std::int16_t inner_radius = static_cast<std::int16_t>(
+            s.radius -
+            (major ? kMajorHeadingTickLength : kMinorHeadingTickLength));
+        display_.draw_line(
+            static_cast<std::int16_t>(
+                s.center_x + std::lround(std::sin(angle) * s.radius)),
+            static_cast<std::int16_t>(
+                s.center_y - std::lround(std::cos(angle) * s.radius)),
+            static_cast<std::int16_t>(
+                s.center_x + std::lround(std::sin(angle) * inner_radius)),
+            static_cast<std::int16_t>(
+                s.center_y - std::lround(std::cos(angle) * inner_radius)),
+            DisplayColor::Grid);
     }
+}
+
+void NavballModule::draw_pitch_ticks(const Sphere& s) {
+    for (int degrees = -kPitchTickMaxDegrees; degrees <= kPitchTickMaxDegrees;
+         degrees += kPitchTickStepDegrees) {
+        const float angle = degrees * kDegreesToRadians;
+        const std::int16_t half_width =
+            degrees % kMajorPitchTickStepDegrees == 0 ? kMajorPitchHalfWidth
+                                                      : kMinorPitchHalfWidth;
+        const std::int16_t y = static_cast<std::int16_t>(
+            s.center_y - std::lround(std::sin(angle) * s.radius));
+        display_.draw_line(s.center_x - half_width, y,
+                           s.center_x + half_width, y, DisplayColor::Grid);
+    }
+}
+
+void NavballModule::draw_markers(const Sphere& s) {
+    for (const MarkerInfo& info : kMarkerTable) {
+        const MarkerState& state =
+            flight_.markers[static_cast<std::size_t>(info.marker)];
+        if (!state.available) {
+            continue;
+        }
+        const std::int16_t x = static_cast<std::int16_t>(
+            s.center_x + std::lround(state.direction.x * s.radius));
+        const std::int16_t y = static_cast<std::int16_t>(
+            s.center_y - std::lround(state.direction.y * s.radius));
+        display_.draw_marker(info.marker, x, y, state.direction.z >= 0.0f);
+    }
+}
+
+void NavballModule::draw_status_pills(const Sphere& s) {
+    if (flight_.has_status) {
+        draw_arc_pill(s, -135.0f, "SAS",
+                      flight_.status.sas_active ? NavballPillStyle::SasActive
+                                                : NavballPillStyle::Inactive,
+                      -45);
+        draw_arc_pill(s, -90.0f, "RCS",
+                      flight_.status.rcs_active ? NavballPillStyle::RcsActive
+                                                : NavballPillStyle::Inactive,
+                      0);
+        if (flight_.status.has_target) {
+            draw_arc_pill(s, -45.0f, "TGT", NavballPillStyle::Target, 45);
+        }
+    }
+    if (can_link_stale_) {
+        draw_arc_pill(s, 135.0f, "NO CAN", NavballPillStyle::Warning, 45);
+    }
+}
+
+void NavballModule::draw_arc_pill(const Sphere& s, float angle_degrees,
+                                  const char* text, NavballPillStyle style,
+                                  std::int16_t rotation_degrees) {
+    const float indicator_radius = s.radius + kIndicatorOffset;
+    const float angle = angle_degrees * kDegreesToRadians;
+    const std::int16_t x = static_cast<std::int16_t>(
+        s.center_x + std::lround(std::cos(angle) * indicator_radius));
+    const std::int16_t y = static_cast<std::int16_t>(
+        s.center_y + std::lround(std::sin(angle) * indicator_radius));
+    display_.draw_pill(x, y, text, style, rotation_degrees);
 }
 
 }  // namespace kcan::modules

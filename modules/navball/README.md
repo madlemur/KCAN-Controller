@@ -42,8 +42,9 @@ TWAI driver API.
 
 ## Runtime behavior
 
-Normally, the CAN task receives extended frames and queues only scene,
-telemetry, and Vector3 messages. A separate display task updates the navball
+Normally, the CAN task receives extended frames and queues only the frames the
+module uses: scene changes, the navball status signal, and the five marker
+vectors. A separate display task updates the navball
 at 10 Hz so SPI transfers do not block CAN reception. TWAI runs in normal mode
 to acknowledge valid bus traffic; this module does not transmit KCAN
 application frames.
@@ -51,12 +52,14 @@ application frames.
 To test the display before CAN hardware is available, enable **Run display demo
 without CAN hardware** in `idf.py menuconfig` under **KCAN Navball hardware**.
 The application then skips TWAI initialization and CAN GPIO requirements, and
-feeds a synthetic Flight scene, changing telemetry, and animated examples of
+feeds a synthetic Flight scene, changing SAS/RCS/target status, and animated examples of
 all five navball markers to the same module renderer. Disable this option to
 return to normal CAN operation. You can iterate on the navball module and LCD
 adapter while using the demo; no transceiver is needed.
 
 The display shows SAS/RCS/target status and a CAN-link warning around the edge.
+Altitude, speed, vertical speed, maneuver delta-v, and stage frames are
+ignored; this module does not display or decode them.
 The navball has blue sky and brown ground hemispheres, a spherical grid with
 static heading ticks around the rim and AoA ticks along the vertical centerline,
 and any available Prograde, Retrograde, Target, Anti-target, and Maneuver
