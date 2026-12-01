@@ -155,14 +155,46 @@ int main() {
         assert(session.resource_catalog.resources_id == 0);
         assert(session.control_bridge.control_object_id == 0);
         assert(session.streams.altitude_stream == 0);
-        assert(session.set_scene(static_cast<std::uint32_t>(
-                   kcan::Scene::Flight)));
-        assert(!session.set_scene(static_cast<std::uint32_t>(
-                   kcan::Scene::Flight)));
-        assert(session.set_active_vessel(42));
-        assert(!session.set_active_vessel(42));
+        const kcan::SceneTransition initial_flight =
+            session.update_scene(static_cast<std::uint32_t>(
+                kcan::Scene::Flight));
+        assert(initial_flight.changed);
+        assert(!initial_flight.clear_vessel_streams);
+        const kcan::SceneTransition repeated_flight =
+            session.update_scene(static_cast<std::uint32_t>(
+                kcan::Scene::Flight));
+        assert(!repeated_flight.changed);
+        assert(!repeated_flight.clear_vessel_streams);
+        assert(session.update_active_vessel(42));
+        assert(!session.update_active_vessel(42));
+        assert(session.update_active_vessel(43));
+        assert(!session.update_active_vessel(43));
         assert(session.set_maneuver_node(7));
         assert(!session.set_maneuver_node(7));
+        assert(!session.has_vessel_streams());
+        assert(!session.should_process_flight_streams());
+        session.flight_streams_added = true;
+        assert(session.has_vessel_streams());
+        assert(session.should_process_flight_streams());
+        const kcan::SceneTransition leaving_flight =
+            session.update_scene(static_cast<std::uint32_t>(
+                kcan::Scene::SpaceCenter));
+        assert(leaving_flight.changed);
+        assert(leaving_flight.clear_vessel_streams);
+        assert(!session.is_flight_scene());
+        assert(!session.update_active_vessel(44));
+        session.reset_vessel();
+        const kcan::SceneTransition unchanged_scene =
+            session.update_scene(static_cast<std::uint32_t>(
+                kcan::Scene::SpaceCenter));
+        assert(!unchanged_scene.changed);
+        assert(!unchanged_scene.clear_vessel_streams);
+        const kcan::SceneTransition entering_flight =
+            session.update_scene(static_cast<std::uint32_t>(
+                kcan::Scene::Flight));
+        assert(entering_flight.changed);
+        assert(!entering_flight.clear_vessel_streams);
+        assert(session.update_active_vessel(44));
         session.resource_catalog.readings.assign(
             1, kcan::ResourceReading{0.0f, 0.0f, false, false});
         assert(!session.set_resource_value(0, false, 10.0f));

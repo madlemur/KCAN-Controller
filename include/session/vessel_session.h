@@ -14,14 +14,34 @@
 
 namespace kcan {
 
+struct SceneTransition {
+    bool changed;
+    bool clear_vessel_streams;
+};
+
 class VesselSession {
 public:
-    bool set_scene(std::uint32_t scene) {
-        if (scene == last_scene) {
-            return false;
+    SceneTransition update_scene(std::uint32_t scene) {
+        const bool changed = scene != last_scene;
+        if (changed) {
+            last_scene = scene;
         }
-        last_scene = scene;
-        return true;
+        const bool should_clear_vessel_streams =
+            scene != static_cast<std::uint32_t>(Scene::Flight) &&
+            has_vessel_streams();
+        return {changed, should_clear_vessel_streams};
+    }
+
+    bool is_flight_scene() const {
+        return last_scene == static_cast<std::uint32_t>(Scene::Flight);
+    }
+
+    bool has_vessel_streams() const {
+        return flight_streams_added || !resource_catalog.streams.empty();
+    }
+
+    bool should_process_flight_streams() const {
+        return is_flight_scene() && flight_streams_added;
     }
 
     void set_navball_status(bool sas, bool rcs, bool target) {
@@ -30,8 +50,9 @@ public:
         has_target = target;
     }
 
-    bool set_active_vessel(std::uint64_t vessel_id) {
-        if (vessel_id == 0 || vessel_id == active_vessel_id) {
+    bool update_active_vessel(std::uint64_t vessel_id) {
+        if (!is_flight_scene() || vessel_id == 0 ||
+            vessel_id == active_vessel_id) {
             return false;
         }
         active_vessel_id = vessel_id;

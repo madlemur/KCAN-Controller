@@ -498,8 +498,7 @@ void remove_resource_streams(const std::vector<ResourceStream>& streams) {
 void apply_control_event(kcan::VesselSession& session,
                          const CanControlEvent& event) {
     kcan::ControlBridge& control = session.control_bridge;
-    if (session.last_scene !=
-            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+    if (!session.is_flight_scene() ||
         control.control_object_id == 0) {
         std::printf("Ignoring CAN control without an active Flight control\n");
         return;
@@ -567,8 +566,7 @@ void apply_control_event(kcan::VesselSession& session,
 void apply_joystick_event(kcan::VesselSession& session,
                           const kcan::JoystickEvent& event) {
     kcan::ControlBridge& control = session.control_bridge;
-    if (session.last_scene !=
-            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+    if (!session.is_flight_scene() ||
         control.control_object_id == 0) {
         return;
     }
@@ -593,8 +591,7 @@ void apply_joystick_event(kcan::VesselSession& session,
 
 void clear_stale_joystick_axes(kcan::VesselSession& session) {
     kcan::ControlBridge& control = session.control_bridge;
-    if (session.last_scene !=
-            static_cast<std::uint32_t>(kcan::Scene::Flight) ||
+    if (!session.is_flight_scene() ||
         control.control_object_id == 0) {
         return;
     }
@@ -843,8 +840,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
 
         kcan::ResourceCatalog& resource_catalog = session.resource_catalog;
         std::uint64_t& maneuver_node_id = session.maneuver_node_id;
-        std::uint32_t& last_scene = session.last_scene;
-        bool& flight_streams_added = session.flight_streams_added;
         bool& sas_active = session.sas_active;
         bool& rcs_active = session.rcs_active;
         bool& has_target = session.has_target;
@@ -994,30 +989,27 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     {
                         const std::uint32_t scene =
                             decode_enum(stream_value);
-                        if (session.set_scene(scene)) {
-                            send_scene_change(last_scene);
+                        const kcan::SceneTransition transition =
+                            session.update_scene(scene);
+                        if (transition.changed) {
+                            send_scene_change(scene);
                         }
-                        if (last_scene !=
-                            static_cast<std::uint32_t>(kcan::Scene::Flight)) {
-                            if (flight_streams_added ||
-                                !resource_catalog.streams.empty()) {
-                                clear_vessel_streams(session);
-                                publish_empty_resource_catalog(
-                                    resource_catalog);
-                            }
+                        if (transition.clear_vessel_streams) {
+                            clear_vessel_streams(session);
+                            publish_empty_resource_catalog(
+                                resource_catalog);
                         }
                         break;
                     }
                     case kcan::StreamKind::ActiveVessel:
                         if (stream_is_null || stream_value.empty() ||
-                            last_scene != static_cast<std::uint32_t>(
-                                               kcan::Scene::Flight)) {
+                            !session.is_flight_scene()) {
                             break;
                         }
                     {
                         const std::uint64_t new_vessel_id =
                             decode_u64(stream_value);
-                        if (session.set_active_vessel(new_vessel_id)) {
+                        if (session.update_active_vessel(new_vessel_id)) {
                             clear_vessel_streams(session);
                             publish_empty_resource_catalog(
                                 resource_catalog);
@@ -1123,9 +1115,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::Altitude:
-                        if (!flight_streams_added ||
-                            last_scene != static_cast<std::uint32_t>(
-                                               kcan::Scene::Flight)) break;
+                        if (!session.should_process_flight_streams()) break;
                     {
                         const double altitude = decode_double(stream_value);
                         const double altitude_cm = altitude * 100.0;
@@ -1137,9 +1127,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         break;
                     }
                     case kcan::StreamKind::Speed:
-                        if (!flight_streams_added ||
-                            last_scene != static_cast<std::uint32_t>(
-                                               kcan::Scene::Flight)) break;
+                        if (!session.should_process_flight_streams()) break;
                     {
                         const double speed = decode_double(stream_value);
                         const double speed_cm =
@@ -1154,9 +1142,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     case kcan::StreamKind::Unknown:
                     default:
                         if (!stream_router.is_resource(stream_id) ||
-                            !flight_streams_added ||
-                            last_scene != static_cast<std::uint32_t>(
-                                               kcan::Scene::Flight)) break;
+                            !session.should_process_flight_streams()) break;
                         for (const ResourceStream& resource_stream :
                              resource_catalog.streams) {
                             if (stream_id != resource_stream.stream_id ||
