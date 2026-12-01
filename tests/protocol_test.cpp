@@ -11,6 +11,7 @@
 #include "can/flight_state.h"
 #include "can/can_tx.h"
 #include "can/can_rx.h"
+#include "can/can_event_hub.h"
 
 #include <cassert>
 #include <cmath>
@@ -18,6 +19,34 @@
 #include <limits>
 
 int main() {
+    {
+        kcan::CanEventHub hub;
+        kcan::JoystickEvent joystick = {
+            kcan::Joystick::Rotation, 0.5f, -0.25f, 0.0f, 10,
+        };
+        assert(!hub.publish_joystick(joystick));
+        hub.set_scene_active(true);
+        assert(hub.scene_active());
+        assert(hub.publish_joystick(joystick));
+        kcan::JoystickEvent received_joystick = {};
+        assert(hub.receive_joystick(received_joystick));
+        assert(received_joystick.sequence == 10);
+        assert(!hub.receive_joystick(received_joystick));
+
+        kcan::ControlEvent button = {};
+        button.type = kcan::ControlEventType::Button;
+        button.payload.button = {
+            42, kcan::ButtonState::Pressed, 65535,
+        };
+        assert(hub.publish_control(button));
+        kcan::ControlEvent received_control = {};
+        assert(hub.receive_control(received_control));
+        assert(received_control.payload.button.button_id == 42);
+
+        hub.set_scene_active(false);
+        assert(!hub.scene_active());
+        assert(!hub.publish_control(button));
+    }
     {
         kcan::Frame frame = {};
 

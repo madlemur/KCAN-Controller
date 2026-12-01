@@ -12,8 +12,8 @@
 #include "can/flight_state.h"
 #include "can/can_tx.h"
 #include "can/can_rx.h"
+#include "can/can_event_hub.h"
 #include "mcp2515/mcp2515.h"
-#include "pico/critical_section.h"
 #include "pico/stdlib.h"
 #include "pico/util/queue.h"
 
@@ -27,18 +27,10 @@ constexpr uint PIN_SCK = 18;
 constexpr uint PIN_MOSI = 19;
 constexpr uint PIN_CS = 20;
 
-bool flight_scene_active = false;
-
 queue_t can_message_queue;
-queue_t control_event_queue;
-critical_section_t joystick_mailbox_lock;
-struct JoystickMailboxSlot {
-    kcan::JoystickEvent event;
-    bool pending;
-};
-JoystickMailboxSlot joystick_mailbox[2] = {};
 std::atomic<bool> can_message_queue_ready{false};
 kcan::FlightState flight_state;
+kcan::CanEventHub event_hub;
 std::atomic<std::uint32_t> can_rx_frames{0};
 std::atomic<std::uint32_t> can_tx_frames{0};
 
@@ -56,13 +48,7 @@ bool enqueue_message(const kcan::QueuedTx& message) {
 }
 
 void set_flight_scene_active(bool active) {
-    flight_scene_active = active;
-    if (!active) {
-        critical_section_enter_blocking(&joystick_mailbox_lock);
-        joystick_mailbox[0].pending = false;
-        joystick_mailbox[1].pending = false;
-        critical_section_exit(&joystick_mailbox_lock);
-    }
+    event_hub.set_scene_active(active);
 }
 
 void transmit_protocol_frame(MCP2515& can,
@@ -135,29 +121,26 @@ void transmit_periodic_telemetry(MCP2515& can) {
 void can_controller_init() {
     can_message_queue_ready.store(false, std::memory_order_release);
     queue_init(&can_message_queue, sizeof(kcan::QueuedTx), 32);
-    queue_init(&control_event_queue, sizeof(CanControlEvent), 32);
-    critical_section_init(&joystick_mailbox_lock);
-    joystick_mailbox[0] = {};
-    joystick_mailbox[1] = {};
     can_message_queue_ready.store(true, std::memory_order_release);
 }
 
 bool can_receive_control_event(CanControlEvent& event) {
-    return queue_try_remove(&control_event_queue, &event);
+    kcan::ControlEvent hub_event = {};
+    if (!event_hub.receive_control(hub_event)) {
+        return false;
+    }
+    if (hub_event.type == kcan::ControlEventType::Button) {
+        event.type = CanControlEventType::Button;
+        event.payload.button = hub_event.payload.button;
+    } else {
+        event.type = CanControlEventType::ActionGroup;
+        event.payload.action_group = hub_event.payload.action_group;
+    }
+    return true;
 }
 
 bool can_receive_joystick_event(kcan::JoystickEvent& event) {
-    critical_section_enter_blocking(&joystick_mailbox_lock);
-    for (JoystickMailboxSlot& slot : joystick_mailbox) {
-        if (slot.pending) {
-            event = slot.event;
-            slot.pending = false;
-            critical_section_exit(&joystick_mailbox_lock);
-            return true;
-        }
-    }
-    critical_section_exit(&joystick_mailbox_lock);
-    return false;
+    return event_hub.receive_joystick(event);
 }
 
 bool can_publish_scene_change(kcan::Scene scene) {
@@ -253,7 +236,8 @@ void can_core_task() {
         }
 
         const std::uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-        if (flight_scene_active && now_ms - last_telemetry_ms >= 250) {
+        if (event_hub.scene_active() &&
+            now_ms - last_telemetry_ms >= 250) {
             last_telemetry_ms = now_ms;
             transmit_periodic_telemetry(can0);
         }
@@ -284,17 +268,16 @@ void can_core_task() {
                 std::printf("Scene changed: %u, flight active: %s\n",
                             static_cast<unsigned>(
                                 dispatch.payload.scene_change.scene),
-                            flight_scene_active ? "yes" : "no");
+                            event_hub.scene_active() ? "yes" : "no");
                 continue;
             }
             if (dispatch.kind == kcan::RxKind::Button) {
-                CanControlEvent control_event{};
-                control_event.type = CanControlEventType::Button;
+                kcan::ControlEvent control_event{};
+                control_event.type = kcan::ControlEventType::Button;
                 control_event.payload.button =
                     dispatch.payload.button;
-                if (flight_scene_active) {
-                    if (!queue_try_add(&control_event_queue,
-                                       &control_event)) {
+                if (event_hub.scene_active()) {
+                    if (!event_hub.publish_control(control_event)) {
                         std::printf("CAN control event queue is full\n");
                     }
                 } else {
@@ -303,13 +286,12 @@ void can_core_task() {
                 continue;
             }
             if (dispatch.kind == kcan::RxKind::ActionGroup) {
-                CanControlEvent control_event{};
-                control_event.type = CanControlEventType::ActionGroup;
+                kcan::ControlEvent control_event{};
+                control_event.type = kcan::ControlEventType::ActionGroup;
                 control_event.payload.action_group =
                     dispatch.payload.action_group;
-                if (flight_scene_active) {
-                    if (!queue_try_add(&control_event_queue,
-                                       &control_event)) {
+                if (event_hub.scene_active()) {
+                    if (!event_hub.publish_control(control_event)) {
                         std::printf("CAN control event queue is full\n");
                     }
                 } else {
@@ -320,26 +302,21 @@ void can_core_task() {
             if (dispatch.kind == kcan::RxKind::Joystick) {
                 const kcan::JoystickEvent& joystick_event =
                     dispatch.payload.joystick;
-                if (flight_scene_active) {
-                    const std::size_t index =
-                        static_cast<std::size_t>(joystick_event.joystick);
-                    if (index >= std::size(joystick_mailbox)) {
+                if (!event_hub.publish_joystick(joystick_event)) {
+                    if (!event_hub.scene_active()) {
+                        std::printf("Ignoring joystick input outside Flight\n");
+                    } else {
                         std::printf("Received joystick event with invalid index\n");
-                        continue;
                     }
-                    critical_section_enter_blocking(
-                        &joystick_mailbox_lock);
-                    joystick_mailbox[index].event = joystick_event;
-                    joystick_mailbox[index].pending = true;
-                    critical_section_exit(&joystick_mailbox_lock);
-                } else {
+                }
+                if (!event_hub.scene_active()) {
                     std::printf("Ignoring joystick input outside Flight\n");
                 }
                 continue;
             }
 
             if (dispatch.kind == kcan::RxKind::Telemetry &&
-                flight_scene_active) {
+                event_hub.scene_active()) {
                 const kcan::Telemetry& received_telemetry =
                     dispatch.payload.telemetry;
                 std::printf("RX altitude: %lu cm, speed: %lu cm/s\n",

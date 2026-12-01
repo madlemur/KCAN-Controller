@@ -1,0 +1,118 @@
+/*
+ * KCAN Controller CAN control event and joystick mailbox state.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#pragma once
+
+#include "kcan/protocol.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace kcan {
+
+enum class ControlEventType : std::uint8_t {
+    Button,
+    ActionGroup,
+};
+
+struct ControlEvent {
+    ControlEventType type;
+    union Payload {
+        ButtonEvent button;
+        ActionGroupEvent action_group;
+    } payload;
+};
+
+class CanEventHub {
+public:
+    void set_scene_active(bool active) {
+        flight_scene_active = active;
+        if (!active) {
+            for (JoystickSlot& slot : joystick_mailbox) {
+                slot.pending = false;
+            }
+        }
+    }
+
+    bool scene_active() const {
+        return flight_scene_active;
+    }
+
+    bool publish_control(const ControlEvent& event) {
+        if (!flight_scene_active) {
+            return false;
+        }
+        return control_event_queue.try_push(event);
+    }
+
+    bool receive_control(ControlEvent& event) {
+        return control_event_queue.try_pop(event);
+    }
+
+    bool publish_joystick(const JoystickEvent& event) {
+        if (!flight_scene_active) {
+            return false;
+        }
+        const std::size_t index =
+            static_cast<std::size_t>(event.joystick);
+        if (index >= joystick_mailbox.size()) {
+            return false;
+        }
+        joystick_mailbox[index].event = event;
+        joystick_mailbox[index].pending = true;
+        return true;
+    }
+
+    bool receive_joystick(JoystickEvent& event) {
+        for (JoystickSlot& slot : joystick_mailbox) {
+            if (slot.pending) {
+                event = slot.event;
+                slot.pending = false;
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    struct JoystickSlot {
+        JoystickEvent event{};
+        bool pending = false;
+    };
+
+    template <std::size_t Capacity>
+    struct SmallQueue {
+        std::array<ControlEvent, Capacity> events{};
+        std::size_t head = 0;
+        std::size_t tail = 0;
+        std::size_t count = 0;
+
+        bool try_push(const ControlEvent& event) {
+            if (count == Capacity) {
+                return false;
+            }
+            events[tail] = event;
+            tail = (tail + 1) % Capacity;
+            ++count;
+            return true;
+        }
+
+        bool try_pop(ControlEvent& event) {
+            if (count == 0) {
+                return false;
+            }
+            event = events[head];
+            head = (head + 1) % Capacity;
+            --count;
+            return true;
+        }
+    };
+
+    bool flight_scene_active = false;
+    std::array<JoystickSlot, 2> joystick_mailbox{};
+    SmallQueue<32> control_event_queue;
+};
+
+}  // namespace kcan
