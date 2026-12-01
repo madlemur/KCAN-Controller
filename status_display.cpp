@@ -164,11 +164,11 @@ void render() {
     std::snprintf(line, sizeof(line), "WIFI: %s", wifi_status);
     draw_text(1, 2, line);
     std::snprintf(line, sizeof(line), "IP: %s", ip_address);
-    draw_text(1, 14, line);
+    draw_text(1, 16, line);
     std::snprintf(line, sizeof(line), "KRPC: %s", krpc_status);
-    draw_text(1, 26, line);
+    draw_text(1, 28, line);
     std::snprintf(line, sizeof(line), "CAN: %s", can_status);
-    draw_text(1, 38, line);
+    draw_text(1, 40, line);
 
     char network_rate[5];
     char can_rate[5];
@@ -176,7 +176,7 @@ void render() {
     format_rate(display_can_fps, can_rate, sizeof(can_rate));
     std::snprintf(line, sizeof(line), "NET %sB/S CAN %sF/S",
                   network_rate, can_rate);
-    draw_text(1, 50, line);
+    draw_text(1, 52, line);
 
     for (std::size_t page = 0; page < kDisplayPages; ++page) {
         const std::uint8_t commands[] = {
@@ -225,22 +225,32 @@ bool status_display_init() {
         0xD3, 0x00, // Display offset
         0x40,       // Start line 0
         0xAD, 0x8B, // SH1106 DC-DC converter on
+        0x8D, 0x14, // SSD1306-compatible charge pump
         0xA1,       // Segment remap
         0xC8,       // COM scan direction
         0xDA, 0x12, // COM pins
         0x81, 0x80, // Contrast
         0xD9, 0x1F, // Pre-charge period
-        0xDB, 0x40, // VCOMH deselect
+        0xDB, 0x40, 0x33, // VCOMH deselect and pump voltage
+        0x20, 0x02, // Page addressing mode on SSD1306-compatible panels
         0xA4,       // Display follows RAM
         0xA6,       // Normal display
-        0xAF,       // Display on
     };
     if (!write_commands(init_commands, sizeof(init_commands))) {
         return false;
     }
 
     display_ready = true;
+    sleep_ms(100);
     render();
+    if (!display_ready) {
+        return false;
+    }
+
+    constexpr std::uint8_t display_on = 0xAF;
+    if (!write_commands(&display_on, 1)) {
+        report_display_error();
+    }
     return display_ready;
 }
 
