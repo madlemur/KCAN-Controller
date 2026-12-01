@@ -10,6 +10,7 @@
 #include "session/vessel_session.h"
 #include "can/flight_state.h"
 #include "can/can_tx.h"
+#include "can/can_rx.h"
 
 #include <cassert>
 #include <cmath>
@@ -17,6 +18,50 @@
 #include <limits>
 
 int main() {
+    {
+        kcan::Frame frame = {};
+
+        assert(kcan::encode_scene_change(
+            {kcan::Scene::Flight}, frame));
+        kcan::RxDispatch scene =
+            kcan::dispatch_rx(frame);
+        assert(scene.kind == kcan::RxKind::SceneChange);
+        assert(kcan::is_flight_scene(
+            scene.payload.scene_change.scene));
+
+        assert(kcan::encode_button_event(
+            {42, kcan::ButtonState::Pressed, 65535}, frame));
+        kcan::RxDispatch button =
+            kcan::dispatch_rx(frame);
+        assert(button.kind == kcan::RxKind::Button);
+        assert(button.payload.button.button_id == 42);
+
+        assert(kcan::encode_action_group_event(
+            {250, kcan::ButtonState::Pressed, 0xBEEF}, frame));
+        kcan::RxDispatch action =
+            kcan::dispatch_rx(frame);
+        assert(action.kind == kcan::RxKind::ActionGroup);
+        assert(action.payload.action_group.group_id == 250);
+
+        assert(kcan::encode_joystick_event(
+            {kcan::Joystick::Translation, -1.0f, 0.5f, 0.0f, 0x1234},
+            frame));
+        kcan::RxDispatch joystick =
+            kcan::dispatch_rx(frame);
+        assert(joystick.kind == kcan::RxKind::Joystick);
+        assert(joystick.payload.joystick.x == -1.0f);
+
+        assert(kcan::encode_telemetry(
+            {123456, 789}, frame));
+        kcan::RxDispatch telemetry =
+            kcan::dispatch_rx(frame);
+        assert(telemetry.kind == kcan::RxKind::Telemetry);
+        assert(telemetry.payload.telemetry.altitude_cm == 123456);
+
+        frame.length = 0;
+        assert(kcan::dispatch_rx(frame).kind ==
+               kcan::RxKind::Unsupported);
+    }
     {
         kcan::Frame frame = {};
         kcan::QueuedTx scene =

@@ -11,6 +11,7 @@
 #include "kcan/protocol.h"
 #include "can/flight_state.h"
 #include "can/can_tx.h"
+#include "can/can_rx.h"
 #include "mcp2515/mcp2515.h"
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
@@ -271,22 +272,26 @@ void can_core_task() {
                 protocol_rx.data[i] = rx_frame.data[i];
             }
 
-            kcan::SceneChange scene_change = {};
-            if ((rx_frame.can_id & CAN_EFF_FLAG) &&
-                kcan::decode_scene_change(protocol_rx, scene_change)) {
-                set_flight_scene_active(
-                    kcan::is_flight_scene(scene_change.scene));
-                std::printf("Scene changed: %u, flight active: %s\n",
-                            static_cast<unsigned>(scene_change.scene),
-                            flight_scene_active ? "yes" : "no");
+            if (!(rx_frame.can_id & CAN_EFF_FLAG)) {
                 continue;
             }
 
-            CanControlEvent control_event{};
-            if ((rx_frame.can_id & CAN_EFF_FLAG) &&
-                kcan::decode_button_event(protocol_rx,
-                                          control_event.payload.button)) {
+            const kcan::RxDispatch dispatch =
+                kcan::dispatch_rx(protocol_rx);
+            if (dispatch.kind == kcan::RxKind::SceneChange) {
+                set_flight_scene_active(kcan::is_flight_scene(
+                    dispatch.payload.scene_change.scene));
+                std::printf("Scene changed: %u, flight active: %s\n",
+                            static_cast<unsigned>(
+                                dispatch.payload.scene_change.scene),
+                            flight_scene_active ? "yes" : "no");
+                continue;
+            }
+            if (dispatch.kind == kcan::RxKind::Button) {
+                CanControlEvent control_event{};
                 control_event.type = CanControlEventType::Button;
+                control_event.payload.button =
+                    dispatch.payload.button;
                 if (flight_scene_active) {
                     if (!queue_try_add(&control_event_queue,
                                        &control_event)) {
@@ -297,10 +302,11 @@ void can_core_task() {
                 }
                 continue;
             }
-            if ((rx_frame.can_id & CAN_EFF_FLAG) &&
-                kcan::decode_action_group_event(
-                    protocol_rx, control_event.payload.action_group)) {
+            if (dispatch.kind == kcan::RxKind::ActionGroup) {
+                CanControlEvent control_event{};
                 control_event.type = CanControlEventType::ActionGroup;
+                control_event.payload.action_group =
+                    dispatch.payload.action_group;
                 if (flight_scene_active) {
                     if (!queue_try_add(&control_event_queue,
                                        &control_event)) {
@@ -311,9 +317,9 @@ void can_core_task() {
                 }
                 continue;
             }
-            kcan::JoystickEvent joystick_event{};
-            if ((rx_frame.can_id & CAN_EFF_FLAG) &&
-                kcan::decode_joystick_event(protocol_rx, joystick_event)) {
+            if (dispatch.kind == kcan::RxKind::Joystick) {
+                const kcan::JoystickEvent& joystick_event =
+                    dispatch.payload.joystick;
                 if (flight_scene_active) {
                     const std::size_t index =
                         static_cast<std::size_t>(joystick_event.joystick);
@@ -332,10 +338,10 @@ void can_core_task() {
                 continue;
             }
 
-            kcan::Telemetry received_telemetry = {};
-            if (flight_scene_active &&
-                (rx_frame.can_id & CAN_EFF_FLAG) &&
-                kcan::decode_telemetry(protocol_rx, received_telemetry)) {
+            if (dispatch.kind == kcan::RxKind::Telemetry &&
+                flight_scene_active) {
+                const kcan::Telemetry& received_telemetry =
+                    dispatch.payload.telemetry;
                 std::printf("RX altitude: %lu cm, speed: %lu cm/s\n",
                             static_cast<unsigned long>(
                                 received_telemetry.altitude_cm),

@@ -68,6 +68,7 @@ add_executable(KCAN-Controller
         krpc_messages.cpp
         krpc_client.cpp
         can_tx.cpp
+        can_rx.cpp
         status_display.cpp
 )
 
