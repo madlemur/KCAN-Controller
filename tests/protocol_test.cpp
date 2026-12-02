@@ -27,8 +27,10 @@ public:
     bool add_stream(
         const char*, const char*,
         const std::vector<std::vector<std::uint8_t>>&,
-        std::uint64_t&) override {
-        return false;
+        std::uint64_t& stream_id) override {
+        if (!add_succeed) return false;
+        stream_id = next_stream_id++;
+        return true;
     }
 
     bool remove_stream(std::uint64_t stream_id) override {
@@ -37,11 +39,13 @@ public:
     }
 
     bool set_stream_rate(std::uint64_t, float) override {
-        return false;
+        return add_succeed;
     }
 
     std::vector<std::uint64_t> removed_streams;
     std::uint64_t failed_stream_id = 0;
+    bool add_succeed = false;
+    std::uint64_t next_stream_id = 0;
 };
 
 }  // namespace
@@ -242,6 +246,18 @@ int main() {
         session.control_bridge.control_object_id = 84;
 
         FakeStreamOperations operations;
+        operations.add_succeed = true;
+        operations.next_stream_id = 12;
+        assert(session.resource_streams.add(
+            {kcan::FeatureKind::ResourceAmount,
+             kcan::StreamScope::Vessel,
+             "SpaceCenter", "Resources_Amount", 1.0f, false},
+            {}, operations));
+        assert(session.resource_streams.add(
+            {kcan::FeatureKind::ResourceCapacity,
+             kcan::StreamScope::Vessel,
+             "SpaceCenter", "Resources_Max", 1.0f, false},
+            {}, operations));
         operations.failed_stream_id = 13;
         assert(!session.remove_vessel_streams(operations));
         assert((operations.removed_streams ==

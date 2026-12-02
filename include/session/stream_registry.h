@@ -20,6 +20,9 @@ struct StreamBinding {
 class StreamRegistry {
 public:
     void reset();
+    std::size_t checkpoint() const { return bindings_.size(); }
+    bool rollback(std::size_t checkpoint,
+                  StreamOperations& operations);
     bool add(const StreamSpec& spec,
              const std::vector<std::vector<std::uint8_t>>& arguments,
              StreamOperations& operations,

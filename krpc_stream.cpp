@@ -20,6 +20,7 @@
 #include "session/vessel_stream_manager.h"
 #include "features/navball_status.h"
 #include "features/resource_stream.h"
+#include "session/feature_host.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
 #include "app/wifi_link.h"
@@ -791,6 +792,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
         KrpcStreamOperations stream_operations;
         kcan::VesselStreamManager stream_manager;
         kcan::StreamRouter& stream_router = session.streams;
+        kcan::FeatureHost feature_host;
         if (!stream_operations.add_stream(
                 "KRPC", "get_GameScene", {},
                 stream_router.scene_stream)) {
@@ -956,7 +958,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     }
 
                     const kcan::FeatureKind navball_feature =
-                        session.navball_streams.route(stream_id);
+                        feature_host.route_navball(stream_id, session);
                     if (navball_feature != kcan::FeatureKind::Unknown) {
                         kcan::features::NavballStatusFeature navball_feature_handler;
                         const kcan::features::NavballStatusUpdate update =
@@ -979,7 +981,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         continue;
                     }
                     const kcan::FeatureKind resource_feature =
-                        session.resource_streams.route(stream_id);
+                        feature_host.route_resource(stream_id, session);
                     if (resource_feature == kcan::FeatureKind::ResourceAmount ||
                         resource_feature == kcan::FeatureKind::ResourceCapacity) {
                         if (!session.should_process_flight_streams()) continue;

@@ -109,6 +109,7 @@ add_library(kcan_krpc STATIC
     krpc_stream.cpp
     app/wifi_link.cpp
     session/stream_registry.cpp
+    session/feature_host.cpp
     features/navball_status.cpp
     features/resource_stream.cpp
     session/control_bridge.cpp

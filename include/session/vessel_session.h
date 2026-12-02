@@ -117,13 +117,7 @@ public:
             }
         };
 
-        if (resource_streams.size() == 0) {
-            for (const ResourceStream& stream : resource_catalog.streams) {
-                remove(stream.stream_id);
-            }
-        } else {
-            success = resource_streams.remove_all(operations) && success;
-        }
+        success = resource_streams.remove_all(operations) && success;
         success = navball_streams.remove_all(operations) && success;
         remove(streams.maneuver_delta_v_stream);
         for (const std::uint64_t stream_id : flight_stream_ids) {

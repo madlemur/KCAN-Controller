@@ -64,6 +64,23 @@ bool StreamRegistry::remove_all(StreamOperations& operations) {
     return success;
 }
 
+bool StreamRegistry::rollback(
+    std::size_t checkpoint,
+    StreamOperations& operations) {
+    bool success = true;
+    if (checkpoint > bindings_.size()) {
+        checkpoint = bindings_.size();
+    }
+    while (bindings_.size() > checkpoint) {
+        const StreamBinding binding = bindings_.back();
+        if (!operations.remove_stream(binding.stream_id)) {
+            success = false;
+        }
+        bindings_.pop_back();
+    }
+    return success;
+}
+
 FeatureKind StreamRegistry::route(std::uint64_t stream_id) const {
     for (const StreamBinding& binding : bindings_) {
         if (binding.stream_id == stream_id) {

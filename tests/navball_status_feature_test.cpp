@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "features/navball_status.h"
+#include "features/resource_stream.h"
+#include "session/feature_host.h"
 
 #include "krpc/wire.h"
 
@@ -80,9 +82,42 @@ void test_decoding() {
     assert(nulled.valid && !nulled.active);
 }
 
+void test_registry_rollback() {
+    kcan::StreamRegistry registry;
+    FakeStreamOperations operations;
+
+    const std::size_t checkpoint = registry.checkpoint();
+    assert(registry.add(
+        {kcan::FeatureKind::NavballSAS, kcan::StreamScope::Vessel,
+         "SpaceCenter", "Control_get_SAS", 0.0f, false},
+        {}, operations));
+    assert(registry.rollback(checkpoint, operations));
+    assert(registry.size() == 0);
+    assert(operations.removed == std::vector<std::uint64_t>{200});
+}
+
+void test_resource_feature() {
+    kcan::ResourceCatalog catalog;
+    kcan::StreamRegistry registry;
+    kcan::features::ResourceStreamFeature feature;
+    FakeStreamOperations operations;
+    catalog.resources_id = 7;
+    catalog.set_names({"Ore", "Water"});
+
+    assert(feature.configure(catalog, registry, operations));
+    assert(catalog.streams.size() == 4);
+    assert(registry.size() == 4);
+    assert(registry.route(200) == kcan::FeatureKind::ResourceAmount);
+    assert(registry.route(201) == kcan::FeatureKind::ResourceCapacity);
+    assert(registry.route(202) == kcan::FeatureKind::ResourceAmount);
+    assert(registry.route(203) == kcan::FeatureKind::ResourceCapacity);
+}
+
 }  // namespace
 
 int main() {
     test_configuration_and_routing();
     test_decoding();
+    test_registry_rollback();
+    test_resource_feature();
 }

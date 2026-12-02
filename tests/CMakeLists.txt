@@ -107,7 +107,9 @@ add_test(NAME kcan_vessel_stream_manager_test
 add_executable(kcan_navball_status_feature_test
     navball_status_feature_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
 target_include_directories(kcan_navball_status_feature_test PRIVATE
