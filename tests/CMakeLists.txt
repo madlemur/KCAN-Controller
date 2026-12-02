@@ -121,6 +121,8 @@ add_test(NAME kcan_navball_status_feature_test
 add_executable(kcan_krpc_session_test
     krpc_session_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/krpc_session.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_connection_handshake.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
 target_include_directories(kcan_krpc_session_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include

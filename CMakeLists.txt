@@ -134,6 +134,7 @@ add_library(kcan_krpc STATIC
     features/resource_stream.cpp
     session/control_bridge.cpp
     session/vessel_stream_manager.cpp
+    krpc_connection_handshake.cpp
     krpc_transport.cpp
     krpc_lwip_tcp_backend.cpp
     krpc_message_framer.cpp

@@ -7,6 +7,7 @@
 
 #include "can_controller.h"
 #include "kcan/protocol.h"
+#include "krpc/connection_handshake.h"
 #include "krpc/wire.h"
 #include "krpc/lwip_tcp_backend.h"
 #include "krpc/transport.h"
@@ -138,20 +139,6 @@ bool encode_procedure_call(const char* service, const char* procedure,
     return true;
 }
 
-std::vector<std::uint8_t> encode_connection_request(const char* name) {
-    std::vector<std::uint8_t> request;
-    krpc::append_string(request, 2, name);
-    krpc::append_u32_field(request, 4, kProtocolVersion);
-
-    std::vector<std::uint8_t> message;
-    krpc::append_bytes(message, 4, request);
-    return message;
-}
-
-bool send_framed(const std::vector<std::uint8_t>& message) {
-    return transport.send(message);
-}
-
 void abort_tcp() {
     transport.close();
 }
@@ -173,18 +160,6 @@ bool log_server_disconnect(
                 static_cast<unsigned>(disconnect.reason),
                 disconnect.message.c_str());
     return true;
-}
-
-bool receive_framed(std::vector<std::uint8_t>& message) {
-    const std::uint32_t deadline = to_ms_since_boot(get_absolute_time()) + 5000;
-    while (!transport.is_closed() &&
-           to_ms_since_boot(get_absolute_time()) < deadline) {
-        if (pop_framed_message(message)) {
-            return true;
-        }
-        sleep_ms(10);
-    }
-    return false;
 }
 
 bool receive_message_available(std::vector<std::uint8_t>& message) {
@@ -742,21 +717,34 @@ bool configure_vessel(kcan::VesselSession& session,
 }
 
 void log_handshake_failure(
-    const std::vector<std::uint8_t>& handshake, bool response_received) {
-    if (!response_received) {
-        std::printf("kRPC handshake response timed out or link closed\n");
+    const krpc::ConnectionHandshakeResult& result) {
+    switch (result.status) {
+    case krpc::ConnectionHandshakeStatus::Accepted:
         return;
-    }
-
-    krpc::ConnectionResponseInfo response;
-    if (krpc::parse_connection_response_info(handshake, response)) {
+    case krpc::ConnectionHandshakeStatus::SendFailed:
+        std::printf("kRPC handshake send failed\n");
+        return;
+    case krpc::ConnectionHandshakeStatus::TimedOut:
+        std::printf("kRPC handshake response timed out\n");
+        return;
+    case krpc::ConnectionHandshakeStatus::LinkClosed:
+        std::printf("kRPC handshake link closed before response\n");
+        return;
+    case krpc::ConnectionHandshakeStatus::Rejected:
         std::printf(
             "kRPC handshake rejected (status %u, protocol %u): %s\n",
-            static_cast<unsigned>(response.status),
-            static_cast<unsigned>(response.protocol_version),
-            response.message.c_str());
-    } else if (!log_server_disconnect(handshake)) {
+            static_cast<unsigned>(result.response.status),
+            static_cast<unsigned>(result.response.protocol_version),
+            result.response.message.c_str());
+        return;
+    case krpc::ConnectionHandshakeStatus::ServerDisconnected:
+        std::printf("kRPC server disconnect (reason %u): %s\n",
+                    static_cast<unsigned>(result.disconnect.reason),
+                    result.disconnect.message.c_str());
+        return;
+    case krpc::ConnectionHandshakeStatus::InvalidResponse:
         std::printf("kRPC handshake failed: invalid response\n");
+        return;
     }
 }
 
@@ -792,28 +780,24 @@ bool perform_handshake(
         status_display_set_krpc_status("OFFLINE");
         return false;
     }
-    if (!send_framed(encode_connection_request("KCAN Controller"))) {
-        std::printf("kRPC handshake send failed\n");
-    } else {
-        std::vector<std::uint8_t> handshake;
-        const bool response_received = receive_framed(handshake);
-        if (response_received &&
-            krpc::parse_connection_response(handshake, kProtocolVersion)) {
-            std::printf("kRPC connected\n");
-            status_display_set_krpc_status("CONNECTED");
-            if (advance_session(
-                    session_state, kcan::KrpcSessionEvent::HandshakeAccepted,
-                    to_ms_since_boot(get_absolute_time())) !=
-                kcan::KrpcSessionStepResult::Advanced) {
-                abort_tcp();
-                status_display_set_krpc_status("OFFLINE");
-                return false;
-            }
-            return true;
+    const krpc::ConnectionHandshakeResult result =
+        krpc::perform_connection_handshake(
+            transport, clock, "KCAN Controller", kProtocolVersion);
+    if (result.status == krpc::ConnectionHandshakeStatus::Accepted) {
+        std::printf("kRPC connected\n");
+        status_display_set_krpc_status("CONNECTED");
+        if (advance_session(
+                session_state, kcan::KrpcSessionEvent::HandshakeAccepted,
+                to_ms_since_boot(get_absolute_time())) !=
+            kcan::KrpcSessionStepResult::Advanced) {
+            abort_tcp();
+            status_display_set_krpc_status("OFFLINE");
+            return false;
         }
-        log_handshake_failure(handshake, response_received);
+        return true;
     }
 
+    log_handshake_failure(result);
     status_display_set_krpc_status("OFFLINE");
     abort_tcp();
     advance_session(
