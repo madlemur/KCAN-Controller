@@ -110,6 +110,8 @@ add_executable(kcan_navball_status_feature_test
     ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
 target_include_directories(kcan_navball_status_feature_test PRIVATE
@@ -117,6 +119,19 @@ target_include_directories(kcan_navball_status_feature_test PRIVATE
 )
 add_test(NAME kcan_navball_status_feature_test
     COMMAND kcan_navball_status_feature_test)
+
+add_executable(kcan_telemetry_feature_test
+    telemetry_feature_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
+target_include_directories(kcan_telemetry_feature_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_telemetry_feature_test
+    COMMAND kcan_telemetry_feature_test)
 
 add_executable(kcan_krpc_session_test
     krpc_session_test.cpp

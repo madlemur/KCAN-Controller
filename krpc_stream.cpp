@@ -22,6 +22,8 @@
 #include "session/vessel_stream_manager.h"
 #include "features/navball_status.h"
 #include "features/resource_stream.h"
+#include "features/flight_telemetry.h"
+#include "features/maneuver.h"
 #include "session/feature_host.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
@@ -258,12 +260,6 @@ std::uint32_t decode_enum(const std::vector<std::uint8_t>& value) {
     return static_cast<std::uint32_t>(decode_u64(value));
 }
 
-double decode_double(const std::vector<std::uint8_t>& value) {
-    double decoded = 0.0;
-    krpc::decode_double(value, decoded);
-    return decoded;
-}
-
 std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
     std::vector<std::uint8_t> argument;
     krpc::append_varint(argument, object_id);
@@ -291,11 +287,6 @@ bool decode_float(const std::vector<std::uint8_t>& value, float& decoded) {
 bool decode_first_object_id(const std::vector<std::uint8_t>& encoded,
                             std::uint64_t& object_id) {
     return krpc::decode_first_object_id(encoded, object_id);
-}
-
-bool decode_vector_magnitude(const std::vector<std::uint8_t>& encoded,
-                             double& magnitude) {
-    return krpc::decode_vector_magnitude(encoded, magnitude);
 }
 
 bool parse_resource_names(const std::vector<std::uint8_t>& encoded,
@@ -597,9 +588,6 @@ bool configure_vessel(kcan::VesselSession& session,
                       kcan::VesselStreamManager& stream_manager) {
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
-    std::uint64_t vertical_speed_stream = kcan::kInvalidStreamId;
-    std::uint64_t stage_stream = kcan::kInvalidStreamId;
-    std::uint64_t nodes_stream = kcan::kInvalidStreamId;
 
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     std::vector<std::uint8_t> flight_result;
@@ -612,38 +600,20 @@ bool configure_vessel(kcan::VesselSession& session,
     if (flight_object_id == 0) {
         return false;
     }
-    const kcan::StreamSetupResult flight_setup =
-        stream_manager.add_required_flight_streams(
-            session, vessel_id, flight_object_id, operations);
-    if (!flight_setup.ready) {
-        if (!flight_setup.rollback_succeeded) {
+    kcan::features::FlightTelemetryFeature flight_feature;
+    bool flight_rollback_succeeded = true;
+    if (!flight_feature.configure(
+            flight_object_id, vessel_id, session, operations,
+            &flight_rollback_succeeded)) {
+        if (!flight_rollback_succeeded) {
             std::printf("Failed to roll back required flight streams\n");
         }
         return false;
-    }
-    if (!stream_manager.add_optional_stream(
-            session, "Flight_get_VerticalSpeed", flight_object_id,
-            vertical_speed_stream, operations,
-            kcan::FeatureKind::FlightVerticalSpeed)) {
-        std::printf("Vertical speed stream unavailable\n");
     }
 #else
     session.active_vessel_id = vessel_id;
     session.flight_streams_added = true;
 #endif
-
-    auto add_optional_stream = [&](const char* procedure,
-                                   std::uint64_t object_id,
-                                   std::uint64_t& stream_id,
-                                   kcan::FeatureKind feature) {
-        if (!stream_manager.add_optional_stream(
-                session, procedure, object_id, stream_id, operations,
-                feature)) {
-            std::printf("%s stream unavailable\n", procedure);
-            return false;
-        }
-        return true;
-    };
 
     std::vector<std::uint8_t> control_result;
     if (invoke_rpc("SpaceCenter", "Vessel_Control",
@@ -667,14 +637,11 @@ bool configure_vessel(kcan::VesselSession& session,
     }
     if (control.control_object_id != 0) {
 #ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-        add_optional_stream("Control_get_CurrentStage",
-                            control.control_object_id,
-                            stage_stream,
-                            kcan::FeatureKind::ControlStage);
-        add_optional_stream("Control_get_Nodes",
-                            control.control_object_id,
-                            nodes_stream,
-                            kcan::FeatureKind::ControlNodes);
+        kcan::features::ManeuverFeature maneuver_feature;
+        if (!maneuver_feature.configure(
+                control.control_object_id, session, operations)) {
+            std::printf("One or more maneuver streams unavailable\n");
+        }
 #endif
     }
     kcan::features::NavballStatusFeature navball_status_feature;
@@ -910,24 +877,29 @@ void dispatch_stream_value(
     if (flight_feature == kcan::FeatureKind::FlightAltitude ||
         flight_feature == kcan::FeatureKind::FlightSpeed ||
         flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
-        if (stream_is_null || stream_value.empty()) return;
-        if (flight_feature == kcan::FeatureKind::FlightAltitude &&
+        kcan::features::FlightTelemetryFeature flight_handler;
+        const kcan::features::FlightTelemetryUpdate update =
+            flight_handler.decode(flight_feature, stream_value, stream_is_null);
+        if (!update.valid) return;
+        if (update.kind ==
+                kcan::features::FlightTelemetryUpdate::Kind::Altitude &&
             session.should_process_flight_streams()) {
-            const double altitude = decode_double(stream_value);
-            const double altitude_cm = altitude * 100.0;
+            const double altitude_cm = update.value * 100.0;
             if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
                 can_set_flight_altitude(
                     static_cast<std::uint32_t>(altitude_cm));
             }
-        } else if (flight_feature == kcan::FeatureKind::FlightSpeed &&
+        } else if (update.kind ==
+                       kcan::features::FlightTelemetryUpdate::Kind::Speed &&
                    session.should_process_flight_streams()) {
-            const double speed = decode_double(stream_value);
-            const double speed_cm = speed * 100.0;
+            const double speed_cm = update.value * 100.0;
             if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
                 can_set_flight_speed(static_cast<std::uint32_t>(speed_cm));
             }
-        } else if (flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
-            const double speed = decode_double(stream_value) * 100.0;
+        } else if (update.kind ==
+                   kcan::features::FlightTelemetryUpdate::Kind::
+                       VerticalSpeed) {
+            const double speed = update.value * 100.0;
             if (std::isfinite(speed) &&
                 speed >= std::numeric_limits<std::int32_t>::min() &&
                 speed <= std::numeric_limits<std::int32_t>::max()) {
@@ -940,10 +912,13 @@ void dispatch_stream_value(
 #endif
 #ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
     if (flight_feature == kcan::FeatureKind::ControlStage) {
-        if (stream_is_null || stream_value.empty()) return;
-        const std::uint64_t stage = decode_u64(stream_value);
-        if (stage <= UINT8_MAX) {
-            can_set_current_stage(static_cast<std::uint8_t>(stage));
+        kcan::features::ManeuverFeature maneuver_handler;
+        const kcan::features::ManeuverUpdate update =
+            maneuver_handler.decode(
+                kcan::FeatureKind::ControlStage,
+                stream_value, stream_is_null);
+        if (update.valid && update.stage <= UINT8_MAX) {
+            can_set_current_stage(static_cast<std::uint8_t>(update.stage));
         }
         return;
     }
@@ -980,12 +955,17 @@ void dispatch_stream_value(
     }
 
     if (flight_feature == kcan::FeatureKind::ManeuverDeltaV) {
-        if (stream_is_null || stream_value.empty()) return;
-        double delta_v = 0.0;
-        if (decode_vector_magnitude(stream_value, delta_v) &&
-            delta_v >= 0.0 && delta_v * 100.0 <= UINT32_MAX) {
+        kcan::features::ManeuverFeature maneuver_handler;
+        const kcan::features::ManeuverUpdate update =
+            maneuver_handler.decode(
+                kcan::FeatureKind::ManeuverDeltaV,
+                stream_value, stream_is_null);
+        if (update.valid &&
+            update.delta_v >= 0.0 &&
+            update.delta_v * 100.0 <= UINT32_MAX) {
             can_set_maneuver_delta_v_cm_per_s(
-                static_cast<std::uint32_t>(std::round(delta_v * 100.0)));
+                static_cast<std::uint32_t>(
+                    std::round(update.delta_v * 100.0)));
         } else {
             std::printf("Received invalid maneuver delta-v\n");
         }

@@ -1,0 +1,36 @@
+/*
+ * KCAN Controller maneuver telemetry kRPC feature.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#pragma once
+
+#include "session/stream_operations.h"
+#include "session/vessel_session.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace kcan {
+namespace features {
+
+struct ManeuverUpdate {
+    bool valid;
+    std::uint64_t node_id;
+    std::uint64_t stage;
+    double delta_v;
+};
+
+class ManeuverFeature {
+public:
+    bool configure(std::uint64_t control_object_id,
+                   VesselSession& session,
+                   StreamOperations& operations);
+
+    ManeuverUpdate decode(
+        FeatureKind feature,
+        const std::vector<std::uint8_t>& value,
+        bool stream_is_null) const;
+};
+
+}  // namespace features
+}  // namespace kcan
