@@ -7,6 +7,7 @@
 #include "krpc/wire.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <vector>
 
 namespace krpc {
@@ -62,6 +63,38 @@ ConnectionHandshakeResult perform_connection_handshake(
         ? ConnectionHandshakeStatus::LinkClosed
         : ConnectionHandshakeStatus::TimedOut;
     return result;
+}
+
+void log_connection_handshake_failure(
+    const ConnectionHandshakeResult& result) {
+    switch (result.status) {
+    case ConnectionHandshakeStatus::Accepted:
+        return;
+    case ConnectionHandshakeStatus::SendFailed:
+        std::printf("kRPC handshake send failed\n");
+        return;
+    case ConnectionHandshakeStatus::TimedOut:
+        std::printf("kRPC handshake response timed out\n");
+        return;
+    case ConnectionHandshakeStatus::LinkClosed:
+        std::printf("kRPC handshake link closed before response\n");
+        return;
+    case ConnectionHandshakeStatus::Rejected:
+        std::printf(
+            "kRPC handshake rejected (status %u, protocol %u): %s\n",
+            static_cast<unsigned>(result.response.status),
+            static_cast<unsigned>(result.response.protocol_version),
+            result.response.message.c_str());
+        return;
+    case ConnectionHandshakeStatus::ServerDisconnected:
+        std::printf("kRPC server disconnect (reason %u): %s\n",
+                    static_cast<unsigned>(result.disconnect.reason),
+                    result.disconnect.message.c_str());
+        return;
+    case ConnectionHandshakeStatus::InvalidResponse:
+        std::printf("kRPC handshake failed: invalid response\n");
+        return;
+    }
 }
 
 }  // namespace krpc

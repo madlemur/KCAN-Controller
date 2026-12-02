@@ -59,7 +59,9 @@ or unavailable kRPC server does not block subsequent button and joystick
 processing. Setup and stream-management RPCs continue to use response
 timeouts.
 
-Optional kRPC telemetry features are controlled at configure time:
+All kRPC telemetry features are enabled by default so CAN modules can listen
+for the frames they need without requiring a specialized controller build.
+The options remain available if extra traffic or processing becomes a concern:
 
 - `KCAN_FEATURE_FLIGHT_TELEMETRY=ON` (default): altitude, speed, and vertical
   speed streams.
@@ -67,7 +69,7 @@ Optional kRPC telemetry features are controlled at configure time:
 - `KCAN_FEATURE_RESOURCE_STREAMS=ON` (default): resource amount/capacity
   streams and the published resource catalog.
 
-Disable unused telemetry while configuring, for example:
+For example, disable resource and maneuver telemetry while configuring:
 
 ```sh
 cmake -S . -B build -G Ninja \

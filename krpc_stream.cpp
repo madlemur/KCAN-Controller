@@ -554,6 +554,24 @@ void clear_stale_joystick_axes(kcan::VesselSession& session) {
     }
 }
 
+void service_control_inputs(kcan::VesselSession& session) {
+    kcan::JoystickEvent joystick_event{};
+    while (can_receive_joystick_event(joystick_event)) {
+        apply_joystick_event(session, joystick_event);
+    }
+
+    CanControlEvent control_event{};
+    while (can_receive_control_event(control_event)) {
+        apply_control_event(session, control_event);
+    }
+    clear_stale_joystick_axes(session);
+}
+
+void service_control_inputs_during_rpc(void* context) {
+    service_control_inputs(
+        *static_cast<kcan::VesselSession*>(context));
+}
+
 void publish_empty_resource_catalog(kcan::ResourceCatalog& catalog) {
     ++catalog.generation;
     if (!send_resource_catalog({}, catalog.generation)) {
@@ -673,38 +691,6 @@ bool configure_vessel(kcan::VesselSession& session,
     return true;
 }
 
-void log_handshake_failure(
-    const krpc::ConnectionHandshakeResult& result) {
-    switch (result.status) {
-    case krpc::ConnectionHandshakeStatus::Accepted:
-        return;
-    case krpc::ConnectionHandshakeStatus::SendFailed:
-        std::printf("kRPC handshake send failed\n");
-        return;
-    case krpc::ConnectionHandshakeStatus::TimedOut:
-        std::printf("kRPC handshake response timed out\n");
-        return;
-    case krpc::ConnectionHandshakeStatus::LinkClosed:
-        std::printf("kRPC handshake link closed before response\n");
-        return;
-    case krpc::ConnectionHandshakeStatus::Rejected:
-        std::printf(
-            "kRPC handshake rejected (status %u, protocol %u): %s\n",
-            static_cast<unsigned>(result.response.status),
-            static_cast<unsigned>(result.response.protocol_version),
-            result.response.message.c_str());
-        return;
-    case krpc::ConnectionHandshakeStatus::ServerDisconnected:
-        std::printf("kRPC server disconnect (reason %u): %s\n",
-                    static_cast<unsigned>(result.disconnect.reason),
-                    result.disconnect.message.c_str());
-        return;
-    case krpc::ConnectionHandshakeStatus::InvalidResponse:
-        std::printf("kRPC handshake failed: invalid response\n");
-        return;
-    }
-}
-
 kcan::KrpcSessionStepResult advance_session(
     kcan::KrpcSession& session, kcan::KrpcSessionEvent event,
     std::uint32_t now_ms) {
@@ -754,7 +740,7 @@ bool perform_handshake(
         return true;
     }
 
-    log_handshake_failure(result);
+    krpc::log_connection_handshake_failure(result);
     status_display_set_krpc_status("OFFLINE");
     abort_tcp();
     advance_session(
@@ -985,6 +971,8 @@ void run_connected_session(
     std::uint32_t& last_traffic_update_ms) {
     StreamUpdateContext update_context{
         session, stream_operations, stream_manager, feature_host};
+    rpc_client.set_invoke_poll_callback(
+        service_control_inputs_during_rpc, &session);
     while (true) {
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
@@ -1007,16 +995,7 @@ void run_connected_session(
             break;
         }
 
-        kcan::JoystickEvent joystick_event{};
-        while (can_receive_joystick_event(joystick_event)) {
-            apply_joystick_event(session, joystick_event);
-        }
-
-        CanControlEvent control_event{};
-        while (can_receive_control_event(control_event)) {
-            apply_control_event(session, control_event);
-        }
-        clear_stale_joystick_axes(session);
+        service_control_inputs(session);
 
         std::vector<std::uint8_t> update;
         if (!receive_message_available(update)) {
@@ -1024,6 +1003,7 @@ void run_connected_session(
         }
         process_stream_update(update, update_context);
     }
+    rpc_client.set_invoke_poll_callback(nullptr);
 }
 
 }  // namespace

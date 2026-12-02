@@ -13,6 +13,10 @@
 
 namespace krpc {
 
+namespace {
+constexpr std::uint32_t kInvokePollIntervalMs = 1;
+}
+
 RpcClient::RpcClient(ByteStream& stream, Clock& clock)
     : stream_(stream), clock_(clock), next_request_id_(1) {}
 
@@ -119,6 +123,12 @@ RpcClient::InvokeStatus RpcClient::poll_invoke_calls(
     return InvokeStatus::Pending;
 }
 
+void RpcClient::set_invoke_poll_callback(
+    InvokePollCallback callback, void* context) {
+    invoke_poll_callback_ = callback;
+    invoke_poll_context_ = context;
+}
+
 bool RpcClient::invoke_calls(
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::vector<std::uint8_t>& response,
@@ -134,13 +144,19 @@ bool RpcClient::invoke_calls(
         if (status == InvokeStatus::Failed) {
             return false;
         }
+        if (invoke_poll_callback_ != nullptr) {
+            invoke_poll_callback_(invoke_poll_context_);
+        }
         const std::uint32_t elapsed_ms =
             clock_.now_ms() - pending_started_ms_;
         const std::uint32_t remaining_ms =
             elapsed_ms < pending_timeout_ms_
                 ? pending_timeout_ms_ - elapsed_ms
                 : 0;
-        clock_.sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
+        clock_.sleep_ms(
+            remaining_ms < kInvokePollIntervalMs
+                ? remaining_ms
+                : kInvokePollIntervalMs);
     }
 }
 

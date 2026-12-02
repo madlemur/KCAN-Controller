@@ -2,7 +2,9 @@
 
 This document defines the CAN frames exchanged by the KCAN Controller.
 
-Optional kRPC telemetry can be omitted at firmware build time. With
+All telemetry options are enabled by default so CAN modules can consume the
+frames they need from a common controller build. They can be disabled at
+firmware build time if extra traffic or processing becomes a concern. With
 `KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical-speed frames
 are emitted; `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` enables stage and maneuver
 delta-v frames; `KCAN_FEATURE_RESOURCE_STREAMS=ON` enables resource catalog

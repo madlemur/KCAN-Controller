@@ -32,5 +32,7 @@ struct ConnectionHandshakeResult {
 ConnectionHandshakeResult perform_connection_handshake(
     ByteStream& stream, Clock& clock, const char* client_name,
     unsigned int protocol_version, std::uint32_t timeout_ms = 5000);
+void log_connection_handshake_failure(
+    const ConnectionHandshakeResult& result);
 
 }  // namespace krpc

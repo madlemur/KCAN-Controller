@@ -17,6 +17,8 @@ namespace krpc {
 
 class RpcClient {
 public:
+    using InvokePollCallback = void (*)(void*);
+
     enum class InvokeStatus {
         Pending,
         Complete,
@@ -31,6 +33,8 @@ public:
         std::uint32_t timeout_ms = 5000);
     InvokeStatus poll_invoke_calls(
         std::vector<std::uint8_t>& response);
+    void set_invoke_poll_callback(
+        InvokePollCallback callback, void* context = nullptr);
     bool invoke_calls(const std::vector<std::vector<std::uint8_t>>& calls,
                       std::vector<std::uint8_t>& response,
                       std::uint32_t timeout_ms = 5000);
@@ -65,6 +69,8 @@ private:
     std::uint64_t pending_request_id_ = 0;
     std::uint32_t pending_started_ms_ = 0;
     std::uint32_t pending_timeout_ms_ = 0;
+    InvokePollCallback invoke_poll_callback_ = nullptr;
+    void* invoke_poll_context_ = nullptr;
 };
 
 }  // namespace krpc

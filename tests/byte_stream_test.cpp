@@ -60,11 +60,19 @@ public:
     void sleep_ms(std::uint32_t duration_ms) override {
         now += duration_ms;
         slept_ms += duration_ms;
+        if (duration_ms > longest_sleep_ms) {
+            longest_sleep_ms = duration_ms;
+        }
     }
 
     std::uint32_t now = 0;
     std::uint32_t slept_ms = 0;
+    std::uint32_t longest_sleep_ms = 0;
 };
+
+void count_poll(void* context) {
+    ++*static_cast<std::uint32_t*>(context);
+}
 
 std::vector<std::uint8_t> make_response(std::uint64_t request_id) {
     std::vector<std::uint8_t> response_envelope;
@@ -88,9 +96,14 @@ std::vector<std::uint8_t> make_disconnect(
 void test_timeout(FakeByteStream& stream, FakeClock& clock,
                   krpc::RpcClient& client) {
     std::vector<std::uint8_t> response;
+    std::uint32_t poll_count = 0;
+    client.set_invoke_poll_callback(count_poll, &poll_count);
     assert(!client.invoke_calls({{0x01}}, response, 25));
+    client.set_invoke_poll_callback(nullptr);
     assert(clock.now == 25);
     assert(clock.slept_ms == 25);
+    assert(clock.longest_sleep_ms == 1);
+    assert(poll_count == 25);
     assert(stream.sent_messages.size() == 1);
 }
 
