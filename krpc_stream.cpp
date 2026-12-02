@@ -19,6 +19,7 @@
 #include "session/vessel_session.h"
 #include "session/vessel_stream_manager.h"
 #include "features/navball_status.h"
+#include "features/resource_stream.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
 #include "app/wifi_link.h"
@@ -977,6 +978,44 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+                    const kcan::FeatureKind resource_feature =
+                        session.resource_streams.route(stream_id);
+                    if (resource_feature == kcan::FeatureKind::ResourceAmount ||
+                        resource_feature == kcan::FeatureKind::ResourceCapacity) {
+                        if (!session.should_process_flight_streams()) continue;
+                        for (const ResourceStream& resource_stream :
+                             resource_catalog.streams) {
+                            if (stream_id != resource_stream.stream_id ||
+                                resource_stream.resource_index >=
+                                    resource_catalog.readings.size()) {
+                                continue;
+                            }
+                            float resource_value = 0.0f;
+                            if (!decode_float(stream_value, resource_value)) {
+                                std::printf(
+                                    "Received invalid vessel resource value\n");
+                                break;
+                            }
+                            if (session.set_resource_value(
+                                    resource_stream.resource_index,
+                                    resource_stream.is_capacity,
+                                    resource_value)) {
+                                ResourceReading& reading =
+                                    resource_catalog.readings[
+                                        resource_stream.resource_index];
+                                const kcan::ResourceValue value = {
+                                    static_cast<std::uint16_t>(
+                                        resource_stream.resource_index + 1),
+                                    reading.amount,
+                                    reading.capacity,
+                                };
+                                enqueue_can_message(
+                                    can_publish_resource_value, value);
+                            }
+                            break;
+                        }
+                        continue;
+                    }
 
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:
@@ -1118,41 +1157,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     }
                     case kcan::StreamKind::Unknown:
                     default:
-                        if (!stream_router.is_resource(stream_id) ||
-                            !session.should_process_flight_streams()) break;
-                        for (const ResourceStream& resource_stream :
-                             resource_catalog.streams) {
-                            if (stream_id != resource_stream.stream_id ||
-                                resource_stream.resource_index >=
-                                    resource_catalog.readings.size()) {
-                                continue;
-                            }
-                            float resource_value = 0.0f;
-                            if (!decode_float(stream_value,
-                                              resource_value)) {
-                                std::printf(
-                                    "Received invalid vessel resource value\n");
-                                break;
-                            }
-
-                            if (session.set_resource_value(
-                                    resource_stream.resource_index,
-                                    resource_stream.is_capacity,
-                                    resource_value)) {
-                                ResourceReading& reading =
-                                    resource_catalog.readings[
-                                        resource_stream.resource_index];
-                                const kcan::ResourceValue value = {
-                                    static_cast<std::uint16_t>(
-                                        resource_stream.resource_index + 1),
-                                    reading.amount,
-                                    reading.capacity,
-                                };
-                                enqueue_can_message(
-                                    can_publish_resource_value, value);
-                            }
-                            break;
-                        }
+                        break;
                     }
                 } else if (!skip_field(stream_update,
                                        stream_update_length,

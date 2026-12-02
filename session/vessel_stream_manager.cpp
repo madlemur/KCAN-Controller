@@ -6,6 +6,7 @@
 
 #include "krpc/wire.h"
 #include "session/resource_catalog.h"
+#include "features/resource_stream.h"
 
 #include <string>
 #include <vector>
@@ -18,55 +19,6 @@ std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
     std::vector<std::uint8_t> argument;
     krpc::append_varint(argument, object_id);
     return argument;
-}
-
-bool add_resource_amount_or_capacity(
-    ResourceCatalog& catalog, std::size_t resource_index,
-    bool is_capacity, StreamOperations& operations,
-    bool& rollback_succeeded) {
-    std::uint64_t stream_id = kInvalidStreamId;
-    const std::string& name = catalog.names[resource_index];
-    std::vector<std::uint8_t> resource_name(name.begin(), name.end());
-    std::vector<std::uint8_t> encoded_name;
-    krpc::append_varint(encoded_name, resource_name.size());
-    encoded_name.insert(
-        encoded_name.end(), resource_name.begin(), resource_name.end());
-
-    const char* procedure =
-        is_capacity ? "Resources_Max" : "Resources_Amount";
-    if (!operations.add_stream(
-            "SpaceCenter", procedure,
-            {encode_object_argument(catalog.resources_id),
-             encoded_name},
-            stream_id)) {
-        return false;
-    }
-
-    if (!operations.set_stream_rate(stream_id, 1.0f)) {
-        if (!operations.remove_stream(stream_id)) {
-            rollback_succeeded = false;
-        }
-        return false;
-    }
-
-    catalog.streams.push_back(
-        {stream_id, resource_index, is_capacity});
-    return true;
-}
-
-bool rollback_resource_streams(
-    VesselSession& session, StreamOperations& operations) {
-    bool succeeded = true;
-    for (const ResourceStream& stream :
-         session.resource_catalog.streams) {
-        if (!operations.remove_stream(stream.stream_id)) {
-            succeeded = false;
-        }
-    }
-    session.resource_catalog.streams.clear();
-    session.resource_catalog.readings.clear();
-    session.streams.resource_streams.clear();
-    return succeeded;
 }
 
 }  // namespace
@@ -128,28 +80,12 @@ bool VesselStreamManager::add_optional_stream(
 
 StreamSetupResult VesselStreamManager::add_resource_streams(
     VesselSession& session, StreamOperations& operations) const {
-    bool rollback_succeeded = true;
-    for (std::size_t index = 0;
-         index < session.resource_catalog.names.size(); ++index) {
-        if (!add_resource_amount_or_capacity(
-                session.resource_catalog, index, false,
-                operations, rollback_succeeded) ||
-            !add_resource_amount_or_capacity(
-                session.resource_catalog, index, true,
-                operations, rollback_succeeded)) {
-            rollback_succeeded =
-                rollback_resource_streams(session, operations) &&
-                rollback_succeeded;
-            return {false, rollback_succeeded};
-        }
-    }
-
-    session.streams.resource_streams.clear();
-    for (const ResourceStream& stream :
-         session.resource_catalog.streams) {
-        session.streams.resource_streams.push_back(stream.stream_id);
-    }
-    return {true, true};
+    kcan::features::ResourceStreamFeature feature;
+    const bool ready =
+        feature.configure(session.resource_catalog,
+                          session.resource_streams,
+                          operations);
+    return {ready, ready};
 }
 
 }  // namespace kcan

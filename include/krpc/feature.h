@@ -19,6 +19,8 @@ enum class FeatureKind : std::uint8_t {
     NavballSAS,
     NavballRCS,
     NavballTarget,
+    ResourceAmount,
+    ResourceCapacity,
 };
 
 struct StreamSpec {

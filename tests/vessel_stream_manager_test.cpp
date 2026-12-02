@@ -107,7 +107,6 @@ void test_resource_stream_rollback() {
     FakeStreamOperations operations;
     session.resource_catalog.resources_id = 7;
     session.resource_catalog.set_names({"Ore"});
-    session.streams.resource_streams = {55};
     operations.failed_rate_id = 101;
     operations.failed_remove_id = 101;
 
@@ -120,7 +119,7 @@ void test_resource_stream_rollback() {
     assert(session.resource_catalog.streams.empty());
     assert(session.resource_catalog.readings.empty());
     assert(session.resource_catalog.names.size() == 1);
-    assert(session.streams.resource_streams.empty());
+    assert(session.resource_streams.size() == 0);
 }
 
 void test_resource_stream_setup() {
@@ -135,8 +134,7 @@ void test_resource_stream_setup() {
     assert(result.ready);
     assert(result.rollback_succeeded);
     assert(session.resource_catalog.streams.size() == 4);
-    assert((session.streams.resource_streams ==
-            std::vector<std::uint64_t>{100, 101, 102, 103}));
+    assert(session.resource_streams.size() == 4);
     assert((operations.rated_streams ==
             std::vector<std::uint64_t>{100, 101, 102, 103}));
     assert(operations.argument_counts.size() == 4);

@@ -335,12 +335,9 @@ int main() {
         kcan::StreamRouter router;
         router.scene_stream = 0;
         router.altitude_stream = 20;
-        router.resource_streams = {30};
         assert(router.route(0) == kcan::StreamKind::Scene);
         assert(router.route(20) == kcan::StreamKind::Altitude);
-        assert(router.is_resource(30));
         assert(router.route(30) == kcan::StreamKind::Unknown);
-        assert(!router.is_resource(20));
         router.reset();
         assert(router.route(0) == kcan::StreamKind::Unknown);
     }

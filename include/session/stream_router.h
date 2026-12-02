@@ -36,7 +36,6 @@ public:
         stage_stream = kInvalidStreamId;
         nodes_stream = kInvalidStreamId;
         maneuver_delta_v_stream = kInvalidStreamId;
-        resource_streams.clear();
     }
 
     StreamKind route(std::uint64_t stream_id) const {
@@ -52,13 +51,6 @@ public:
         return StreamKind::Unknown;
     }
 
-    bool is_resource(std::uint64_t stream_id) const {
-        for (std::uint64_t resource_stream : resource_streams) {
-            if (stream_id == resource_stream) return true;
-        }
-        return false;
-    }
-
     std::uint64_t scene_stream = kInvalidStreamId;
     std::uint64_t active_vessel_stream = kInvalidStreamId;
     std::uint64_t altitude_stream = kInvalidStreamId;
@@ -67,7 +59,6 @@ public:
     std::uint64_t stage_stream = kInvalidStreamId;
     std::uint64_t nodes_stream = kInvalidStreamId;
     std::uint64_t maneuver_delta_v_stream = kInvalidStreamId;
-    std::vector<std::uint64_t> resource_streams;
 };
 
 }  // namespace kcan

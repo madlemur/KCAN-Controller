@@ -22,7 +22,8 @@ public:
     void reset();
     bool add(const StreamSpec& spec,
              const std::vector<std::vector<std::uint8_t>>& arguments,
-             StreamOperations& operations);
+             StreamOperations& operations,
+             std::uint64_t* stream_id = nullptr);
     bool remove(std::uint64_t& stream_id,
                 StreamOperations& operations);
     bool remove_all(StreamOperations& operations);

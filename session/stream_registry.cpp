@@ -15,7 +15,8 @@ void StreamRegistry::reset() {
 bool StreamRegistry::add(
     const StreamSpec& spec,
     const std::vector<std::vector<std::uint8_t>>& arguments,
-    StreamOperations& operations) {
+    StreamOperations& operations,
+    std::uint64_t* stream_id_out) {
     std::uint64_t stream_id = kInvalidStreamId;
     if (!operations.add_stream(
             spec.service, spec.procedure, arguments, stream_id)) {
@@ -27,6 +28,9 @@ bool StreamRegistry::add(
         return false;
     }
     bindings_.push_back({spec, stream_id});
+    if (stream_id_out != nullptr) {
+        *stream_id_out = stream_id;
+    }
     return true;
 }
 

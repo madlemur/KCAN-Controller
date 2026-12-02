@@ -95,6 +95,7 @@ add_executable(kcan_vessel_stream_manager_test
     vessel_stream_manager_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
 )
 target_include_directories(kcan_vessel_stream_manager_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
