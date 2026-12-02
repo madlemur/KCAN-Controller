@@ -9,6 +9,7 @@
  */
 #include "can_controller.h"
 #include "krpc_stream.h"
+#include "app/wifi_link.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
 

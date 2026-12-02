@@ -107,6 +107,7 @@ target_link_libraries(kcan_can PUBLIC
 
 add_library(kcan_krpc STATIC
     krpc_stream.cpp
+    app/wifi_link.cpp
     session/control_bridge.cpp
     session/vessel_stream_manager.cpp
     krpc_transport.cpp

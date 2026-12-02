@@ -6,5 +6,3 @@
 #pragma once
 
 void krpc_stream_task(const char* host, unsigned short port);
-bool wifi_link_is_up();
-bool ensure_wifi_connected();

@@ -58,9 +58,6 @@ public:
         if (stream_id == maneuver_delta_v_stream) return StreamKind::ManeuverDeltaV;
         if (stream_id == altitude_stream) return StreamKind::Altitude;
         if (stream_id == speed_stream) return StreamKind::Speed;
-        for (std::uint64_t resource_stream : resource_streams) {
-            if (stream_id == resource_stream) return StreamKind::Unknown;
-        }
         return StreamKind::Unknown;
     }
 
