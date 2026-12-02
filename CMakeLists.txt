@@ -46,6 +46,12 @@ set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
 set(OLED_I2C_ADDRESS "0x3C" CACHE STRING "SH1106 I2C address")
 set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
     "Time without joystick samples before clearing its axes (milliseconds)")
+option(KCAN_FEATURE_FLIGHT_TELEMETRY
+    "Subscribe to altitude, speed, and vertical-speed kRPC streams" ON)
+option(KCAN_FEATURE_MANEUVER_TELEMETRY
+    "Subscribe to stage and maneuver-node kRPC streams" ON)
+option(KCAN_FEATURE_RESOURCE_STREAMS
+    "Subscribe to vessel resource amount and capacity kRPC streams" ON)
 
 if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
    JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
@@ -126,6 +132,15 @@ target_include_directories(kcan_krpc PUBLIC
 target_compile_definitions(kcan_krpc PRIVATE
     KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
 )
+if(KCAN_FEATURE_FLIGHT_TELEMETRY)
+    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_FLIGHT_TELEMETRY=1)
+endif()
+if(KCAN_FEATURE_MANEUVER_TELEMETRY)
+    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_MANEUVER_TELEMETRY=1)
+endif()
+if(KCAN_FEATURE_RESOURCE_STREAMS)
+    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
+endif()
 target_link_libraries(kcan_krpc PUBLIC
     pico_stdlib
     pico_cyw43_arch_lwip_threadsafe_background

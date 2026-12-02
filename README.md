@@ -59,6 +59,23 @@ or unavailable kRPC server does not block subsequent button and joystick
 processing. Setup and stream-management RPCs continue to use response
 timeouts.
 
+Optional kRPC telemetry features are controlled at configure time:
+
+- `KCAN_FEATURE_FLIGHT_TELEMETRY=ON` (default): altitude, speed, and vertical
+  speed streams.
+- `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` (default): stage and maneuver-node streams.
+- `KCAN_FEATURE_RESOURCE_STREAMS=ON` (default): resource amount/capacity
+  streams and the published resource catalog.
+
+Disable unused telemetry while configuring, for example:
+
+```sh
+cmake -S . -B build -G Ninja \
+  -DPICO_BOARD=pico_w \
+  -DKCAN_FEATURE_RESOURCE_STREAMS=OFF \
+  -DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF
+```
+
 ## OLED status display
 
 An SH1106-compatible 128x64 I2C OLED displays Wi-Fi state, IP address, kRPC

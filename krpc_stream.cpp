@@ -625,6 +625,7 @@ bool configure_vessel(kcan::VesselSession& session,
     std::uint64_t stage_stream = kcan::kInvalidStreamId;
     std::uint64_t nodes_stream = kcan::kInvalidStreamId;
 
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     std::vector<std::uint8_t> flight_result;
     if (!invoke_rpc("SpaceCenter", "Vessel_Flight",
                     {encode_object_argument(vessel_id)},
@@ -650,6 +651,10 @@ bool configure_vessel(kcan::VesselSession& session,
             kcan::FeatureKind::FlightVerticalSpeed)) {
         std::printf("Vertical speed stream unavailable\n");
     }
+#else
+    session.active_vessel_id = vessel_id;
+    session.flight_streams_added = true;
+#endif
 
     auto add_optional_stream = [&](const char* procedure,
                                    std::uint64_t object_id,
@@ -685,6 +690,7 @@ bool configure_vessel(kcan::VesselSession& session,
         std::printf("Failed to obtain vessel control interface\n");
     }
     if (control.control_object_id != 0) {
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
         add_optional_stream("Control_get_CurrentStage",
                             control.control_object_id,
                             stage_stream,
@@ -693,6 +699,7 @@ bool configure_vessel(kcan::VesselSession& session,
                             control.control_object_id,
                             nodes_stream,
                             kcan::FeatureKind::ControlNodes);
+#endif
     }
     kcan::features::NavballStatusFeature navball_status_feature;
     if (!navball_status_feature.configure(
@@ -701,6 +708,7 @@ bool configure_vessel(kcan::VesselSession& session,
         std::printf("One or more navball status streams unavailable\n");
     }
 
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
     std::vector<std::string> names;
     if (!load_resource_names(vessel_id,
                              catalog.resources_id, names)) {
@@ -726,6 +734,9 @@ bool configure_vessel(kcan::VesselSession& session,
         }
         publish_empty_resource_catalog(catalog);
     }
+#else
+    publish_empty_resource_catalog(catalog);
+#endif
     return true;
 }
 
