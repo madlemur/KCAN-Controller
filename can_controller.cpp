@@ -71,6 +71,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
     const kcan::FlightSnapshot snapshot = flight_state.load();
     kcan::Frame frame = {};
 
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     const kcan::Telemetry telemetry = {
         snapshot.altitude_cm,
         snapshot.speed_cm_per_s,
@@ -79,6 +80,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
         stop_on_can_error("Failed to encode CAN telemetry");
     }
     transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
+#endif
 
     const kcan::NavballStatus status = {
         (snapshot.navball_flags & 1U) != 0,
@@ -90,6 +92,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
     }
     transmit_protocol_frame(can, frame, "Failed to send navball status");
 
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     const kcan::NavballFlightReadout flight_readout = {
         snapshot.altitude_cm,
         snapshot.vertical_speed_cm_per_s,
@@ -99,7 +102,9 @@ void transmit_periodic_telemetry(MCP2515& can) {
     }
     transmit_protocol_frame(can, frame,
                             "Failed to send navball flight readout");
+#endif
 
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
     const kcan::NavballManeuverDeltaV delta_v = {
         static_cast<float>(snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
     };
@@ -114,6 +119,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
         stop_on_can_error("Failed to encode current stage");
     }
     transmit_protocol_frame(can, frame, "Failed to send current stage");
+#endif
 }
 
 }  // namespace

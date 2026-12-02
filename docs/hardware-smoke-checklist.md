@@ -21,18 +21,27 @@ date below before starting.
 
 ## Flight scene
 
+- [ ] Record the CMake feature flags enabled in the test build.
 - [ ] Scene change to `Flight` publishes the scene frame.
 - [ ] Scene change out of `Flight` clears stale flight controls and resource
       values.
-- [ ] Altitude and speed update on the CAN bus.
-- [ ] Vertical speed, stage, SAS, RCS, target, and maneuver node data are
-      stable when present.
+- [ ] When `KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical
+      speed update on the CAN bus.
+- [ ] When `KCAN_FEATURE_MANEUVER_TELEMETRY=ON`, stage and maneuver node data
+      are stable when present.
+- [ ] SAS, RCS, target, and navball status remain active regardless of optional
+      telemetry flags.
 
 ## Resources
 
-- [ ] The resource catalog names are complete and match the active vessel.
-- [ ] Amount and capacity frames use the correct resource IDs.
-- [ ] Switching vessels clears the old catalog and publishes a new catalog.
+- [ ] When `KCAN_FEATURE_RESOURCE_STREAMS=OFF`, no resource catalog or resource
+      value frames are expected.
+- [ ] When `KCAN_FEATURE_RESOURCE_STREAMS=ON`, the resource catalog names are
+      complete and match the active vessel.
+- [ ] When resources are enabled, amount and capacity frames use the correct
+      resource IDs.
+- [ ] When resources are enabled, switching vessels clears the old catalog and
+      publishes a new catalog.
 
 ## Controls
 
@@ -58,5 +67,6 @@ date below before starting.
 ## Pass criterion
 
 Mark the build passing only when every setup, flight, resource, control, and
-recovery item passes. Hardware anomalies should be recorded with serial output,
-an OLED photo, and a timestamp.
+recovery item enabled by the test build passes. Skipped items must be recorded
+with their CMake feature flag set to `OFF`. Hardware anomalies should be
+recorded with serial output, an OLED photo, and a timestamp.

@@ -102,6 +102,15 @@ add_library(kcan_can STATIC
     can_tx.cpp
     can_rx.cpp
 )
+if(KCAN_FEATURE_FLIGHT_TELEMETRY)
+    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_FLIGHT_TELEMETRY=1)
+endif()
+if(KCAN_FEATURE_MANEUVER_TELEMETRY)
+    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_MANEUVER_TELEMETRY=1)
+endif()
+if(KCAN_FEATURE_RESOURCE_STREAMS)
+    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
+endif()
 target_include_directories(kcan_can PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -120,6 +129,7 @@ add_library(kcan_krpc STATIC
     app/wifi_link.cpp
     session/stream_registry.cpp
     session/feature_host.cpp
+    session/krpc_session.cpp
     features/navball_status.cpp
     features/resource_stream.cpp
     session/control_bridge.cpp

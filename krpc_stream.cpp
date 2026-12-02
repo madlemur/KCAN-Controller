@@ -15,6 +15,7 @@
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
 #include "session/stream_router.h"
+#include "session/krpc_session.h"
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "session/vessel_stream_manager.h"
@@ -740,95 +741,112 @@ bool configure_vessel(kcan::VesselSession& session,
     return true;
 }
 
+bool perform_handshake(
+    const char* host, unsigned short port,
+    kcan::KrpcSession& session_state) {
+    status_display_set_krpc_status("CONNECTING");
+    std::printf("Connecting to kRPC at %s:%u...\n", host, port);
+    session_state.on_tcp_connect_attempt();
+    if (!connect_tcp(host, port)) {
+        std::printf("kRPC connection failed\n");
+        status_display_set_krpc_status("OFFLINE");
+        session_state.on_tcp_connect_failed(
+            to_ms_since_boot(get_absolute_time()));
+        return false;
+    }
+    session_state.on_tcp_connected();
+    if (!send_framed(encode_connection_request("KCAN Controller"))) {
+        std::printf("kRPC handshake send failed\n");
+        status_display_set_krpc_status("OFFLINE");
+        abort_tcp();
+        session_state.on_handshake_failed(
+            to_ms_since_boot(get_absolute_time()));
+        session_state.on_handshake_failed(
+            to_ms_since_boot(get_absolute_time()));
+        return false;
+    }
+
+    std::vector<std::uint8_t> handshake;
+    if (!receive_framed(handshake)) {
+        std::printf("kRPC handshake response timed out or link closed\n");
+    } else if (krpc::parse_connection_response(handshake, kProtocolVersion)) {
+        std::printf("kRPC connected\n");
+        status_display_set_krpc_status("CONNECTED");
+        session_state.on_handshake_accepted();
+        return true;
+    } else {
+        krpc::ConnectionResponseInfo response;
+        if (krpc::parse_connection_response_info(handshake, response)) {
+            std::printf(
+                "kRPC handshake rejected (status %u, protocol %u): %s\n",
+                static_cast<unsigned>(response.status),
+                static_cast<unsigned>(response.protocol_version),
+                response.message.c_str());
+        } else if (!log_server_disconnect(handshake)) {
+            std::printf("kRPC handshake failed: invalid response\n");
+        }
+    }
+    status_display_set_krpc_status("OFFLINE");
+    abort_tcp();
+    return false;
+}
+
+bool add_session_streams(
+    kcan::VesselSession& session,
+    KrpcStreamOperations& stream_operations) {
+    kcan::StreamRouter& streams = session.streams;
+    if (!stream_operations.add_stream(
+            "KRPC", "get_GameScene", {}, streams.scene_stream)) {
+        std::printf("Failed to add game-scene stream\n");
+        status_display_set_krpc_status("ERROR");
+        return false;
+    }
+    if (!stream_operations.add_stream(
+            "SpaceCenter", "get_ActiveVessel", {},
+            streams.active_vessel_stream)) {
+        std::printf("Failed to add active-vessel stream\n");
+        status_display_set_krpc_status("ERROR");
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
-void krpc_stream_task(const char* host, unsigned short port) {
+void run_krpc_session_loop(const char* host, unsigned short port) {
     std::uint32_t last_traffic_update_ms =
         to_ms_since_boot(get_absolute_time());
+    kcan::KrpcSession session_state;
     while (true) {
+        const std::uint32_t now_ms =
+            to_ms_since_boot(get_absolute_time());
+        if (session_state.state() == kcan::KrpcSessionState::Backoff) {
+            if (!session_state.backoff_elapsed(now_ms)) {
+                sleep_ms(10);
+                continue;
+            }
+            session_state.begin_connecting();
+        }
         ensure_wifi_connected();
         rpc_client.reset();
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
-        status_display_set_krpc_status("CONNECTING");
-        std::printf("Connecting to kRPC at %s:%u...\n", host, port);
-        if (!connect_tcp(host, port)) {
-            std::printf("kRPC connection failed\n");
-            status_display_set_krpc_status("OFFLINE");
-            sleep_ms(5000);
+        if (!perform_handshake(host, port, session_state)) {
             continue;
         }
-
-        if (!send_framed(
-                encode_connection_request("KCAN Controller"))) {
-            std::printf("kRPC handshake send failed\n");
-            status_display_set_krpc_status("OFFLINE");
-            abort_tcp();
-            sleep_ms(5000);
-            continue;
-        }
-
-        std::vector<std::uint8_t> handshake;
-        const bool handshake_received = receive_framed(handshake);
-        const bool handshake_accepted =
-            handshake_received &&
-            krpc::parse_connection_response(
-                handshake, kProtocolVersion);
-        if (!handshake_accepted) {
-            if (!handshake_received) {
-                std::printf("kRPC handshake response timed out or link closed\n");
-            } else {
-                krpc::ConnectionResponseInfo response;
-                if (krpc::parse_connection_response_info(
-                        handshake, response)) {
-                    if (response.has_protocol_version) {
-                        std::printf(
-                            "kRPC handshake rejected (status %u, protocol %u): %s\n",
-                            static_cast<unsigned>(response.status),
-                            static_cast<unsigned>(
-                                response.protocol_version),
-                            response.message.c_str());
-                    } else {
-                        std::printf(
-                            "kRPC handshake rejected (status %u): %s\n",
-                            static_cast<unsigned>(response.status),
-                            response.message.c_str());
-                    }
-                } else if (!log_server_disconnect(handshake)) {
-                    std::printf("kRPC handshake failed: invalid response\n");
-                }
-            }
-            status_display_set_krpc_status("OFFLINE");
-            abort_tcp();
-            sleep_ms(5000);
-            continue;
-        }
-        std::printf("kRPC connected\n");
-        status_display_set_krpc_status("CONNECTED");
 
         kcan::VesselSession session;
         KrpcStreamOperations stream_operations;
         kcan::VesselStreamManager stream_manager;
         kcan::StreamRouter& stream_router = session.streams;
         kcan::FeatureHost feature_host;
-        if (!stream_operations.add_stream(
-                "KRPC", "get_GameScene", {},
-                stream_router.scene_stream)) {
-            std::printf("Failed to add game-scene stream\n");
-            status_display_set_krpc_status("ERROR");
+        if (!add_session_streams(session, stream_operations)) {
             abort_tcp();
-            sleep_ms(5000);
+            session_state.on_subscribe_failed(
+                to_ms_since_boot(get_absolute_time()));
             continue;
         }
-        if (!stream_operations.add_stream(
-                "SpaceCenter", "get_ActiveVessel", {},
-                stream_router.active_vessel_stream)) {
-            std::printf("Failed to add active-vessel stream\n");
-            status_display_set_krpc_status("ERROR");
-            abort_tcp();
-            sleep_ms(5000);
-            continue;
-        }
+        session_state.on_subscribe_complete();
 
         kcan::ResourceCatalog& resource_catalog = session.resource_catalog;
         std::uint64_t& maneuver_node_id = session.maneuver_node_id;
@@ -844,11 +862,15 @@ void krpc_stream_task(const char* host, unsigned short port) {
                 abort_tcp();
                 std::printf("Wi-Fi link lost; reconnecting kRPC\n");
                 status_display_set_krpc_status("OFFLINE");
+                session_state.on_running_link_lost(
+                    to_ms_since_boot(get_absolute_time()));
                 break;
             }
             if (transport.is_closed()) {
                 std::printf("kRPC link closed; reconnecting\n");
                 status_display_set_krpc_status("OFFLINE");
+                session_state.on_running_link_lost(
+                    to_ms_since_boot(get_absolute_time()));
                 break;
             }
             kcan::JoystickEvent joystick_event{};
@@ -1192,4 +1214,9 @@ void krpc_stream_task(const char* host, unsigned short port) {
             }
         }
     }
+
+}
+
+void krpc_stream_task(const char* host, unsigned short port) {
+    run_krpc_session_loop(host, port);
 }

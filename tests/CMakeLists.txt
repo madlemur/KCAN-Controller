@@ -117,3 +117,13 @@ target_include_directories(kcan_navball_status_feature_test PRIVATE
 )
 add_test(NAME kcan_navball_status_feature_test
     COMMAND kcan_navball_status_feature_test)
+
+add_executable(kcan_krpc_session_test
+    krpc_session_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/krpc_session.cpp
+)
+target_include_directories(kcan_krpc_session_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_krpc_session_test
+    COMMAND kcan_krpc_session_test)

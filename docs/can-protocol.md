@@ -2,6 +2,12 @@
 
 This document defines the CAN frames exchanged by the KCAN Controller.
 
+Optional kRPC telemetry can be omitted at firmware build time. With
+`KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical-speed frames
+are emitted; `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` enables stage and maneuver
+delta-v frames; `KCAN_FEATURE_RESOURCE_STREAMS=ON` enables resource catalog
+and resource value frames. Navball status frames remain enabled.
+
 For example, the vessel telemetry frame uses identifier `08010001` and eight
 bytes of little-endian payload:
 
