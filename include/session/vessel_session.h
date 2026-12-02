@@ -98,14 +98,11 @@ public:
         resource_catalog.reset();
         control_bridge.reset();
 
-        streams.altitude_stream = kInvalidStreamId;
-        streams.speed_stream = kInvalidStreamId;
-        streams.vertical_speed_stream = kInvalidStreamId;
-        streams.stage_stream = kInvalidStreamId;
         streams.nodes_stream = kInvalidStreamId;
         streams.maneuver_delta_v_stream = kInvalidStreamId;
         navball_streams.reset();
         resource_streams.reset();
+        flight_streams.reset();
     }
 
     bool remove_vessel_streams(StreamOperations& operations) {
@@ -119,10 +116,8 @@ public:
 
         success = resource_streams.remove_all(operations) && success;
         success = navball_streams.remove_all(operations) && success;
+        success = flight_streams.remove_all(operations) && success;
         remove(streams.maneuver_delta_v_stream);
-        for (const std::uint64_t stream_id : flight_stream_ids) {
-            remove(stream_id);
-        }
         reset_vessel();
         return success;
     }
@@ -130,6 +125,7 @@ public:
     StreamRouter streams;
     StreamRegistry navball_streams;
     StreamRegistry resource_streams;
+    StreamRegistry flight_streams;
     ResourceCatalog resource_catalog;
     ControlBridge control_bridge;
     std::vector<std::uint64_t> flight_stream_ids;

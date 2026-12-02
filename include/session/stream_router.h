@@ -17,12 +17,8 @@ enum class StreamKind : std::uint8_t {
     Unknown,
     Scene,
     ActiveVessel,
-    VerticalSpeed,
-    Stage,
     Nodes,
     ManeuverDeltaV,
-    Altitude,
-    Speed,
 };
 
 class StreamRouter {
@@ -30,10 +26,6 @@ public:
     void reset() {
         scene_stream = kInvalidStreamId;
         active_vessel_stream = kInvalidStreamId;
-        altitude_stream = kInvalidStreamId;
-        speed_stream = kInvalidStreamId;
-        vertical_speed_stream = kInvalidStreamId;
-        stage_stream = kInvalidStreamId;
         nodes_stream = kInvalidStreamId;
         maneuver_delta_v_stream = kInvalidStreamId;
     }
@@ -42,21 +34,13 @@ public:
         if (stream_id == kInvalidStreamId) return StreamKind::Unknown;
         if (stream_id == scene_stream) return StreamKind::Scene;
         if (stream_id == active_vessel_stream) return StreamKind::ActiveVessel;
-        if (stream_id == vertical_speed_stream) return StreamKind::VerticalSpeed;
-        if (stream_id == stage_stream) return StreamKind::Stage;
         if (stream_id == nodes_stream) return StreamKind::Nodes;
         if (stream_id == maneuver_delta_v_stream) return StreamKind::ManeuverDeltaV;
-        if (stream_id == altitude_stream) return StreamKind::Altitude;
-        if (stream_id == speed_stream) return StreamKind::Speed;
         return StreamKind::Unknown;
     }
 
     std::uint64_t scene_stream = kInvalidStreamId;
     std::uint64_t active_vessel_stream = kInvalidStreamId;
-    std::uint64_t altitude_stream = kInvalidStreamId;
-    std::uint64_t speed_stream = kInvalidStreamId;
-    std::uint64_t vertical_speed_stream = kInvalidStreamId;
-    std::uint64_t stage_stream = kInvalidStreamId;
     std::uint64_t nodes_stream = kInvalidStreamId;
     std::uint64_t maneuver_delta_v_stream = kInvalidStreamId;
 };

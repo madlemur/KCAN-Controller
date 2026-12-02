@@ -63,8 +63,7 @@ void test_required_and_optional_flight_streams() {
     assert((operations.removed_streams ==
             std::vector<std::uint64_t>{100}));
     assert(session.flight_stream_ids.empty());
-    assert(session.streams.altitude_stream == kcan::kInvalidStreamId);
-    assert(session.streams.speed_stream == kcan::kInvalidStreamId);
+    assert(session.flight_streams.size() == 0);
     assert(!session.flight_streams_added);
 
     operations = FakeStreamOperations{};
@@ -75,8 +74,8 @@ void test_required_and_optional_flight_streams() {
     assert(ready.rollback_succeeded);
     assert(session.active_vessel_id == 42);
     assert(session.flight_streams_added);
-    assert(session.streams.altitude_stream == 100);
-    assert(session.streams.speed_stream == 101);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 100);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 101);
     assert((session.flight_stream_ids ==
             std::vector<std::uint64_t>{100, 101}));
     assert((operations.arguments_by_stream[0][0] ==
@@ -164,8 +163,8 @@ void test_zero_stream_id_lifecycle() {
         manager.add_required_flight_streams(
             session, 42, 99, operations);
     assert(setup.ready);
-    assert(session.streams.altitude_stream == 0);
-    assert(session.streams.speed_stream == 1);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 0);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 1);
 
     assert(session.remove_vessel_streams(operations));
     assert((operations.removed_streams ==

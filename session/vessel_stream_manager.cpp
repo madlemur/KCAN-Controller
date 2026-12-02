@@ -27,38 +27,32 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
     VesselSession& session, std::uint64_t vessel_id,
     std::uint64_t flight_object_id,
     StreamOperations& operations) const {
-    StreamRouter& streams = session.streams;
+    const std::size_t checkpoint = session.flight_streams.checkpoint();
     const std::size_t initial_stream_count =
         session.flight_stream_ids.size();
-    const std::uint64_t previous_altitude_stream =
-        streams.altitude_stream;
-    const std::uint64_t previous_speed_stream =
-        streams.speed_stream;
-    const std::uint64_t previous_vertical_speed_stream =
-        streams.vertical_speed_stream;
+    std::uint64_t altitude_stream = kInvalidStreamId;
+    std::uint64_t speed_stream = kInvalidStreamId;
 
-    if (!operations.add_stream(
-            "SpaceCenter", "Flight_get_Altitude",
+    if (!session.flight_streams.add(
+            {kcan::FeatureKind::FlightAltitude, kcan::StreamScope::Vessel,
+             "SpaceCenter", "Flight_get_Altitude", 0.0f, true},
             {encode_object_argument(flight_object_id)},
-            streams.altitude_stream)) {
+            operations, &altitude_stream)) {
         return {false, true};
     }
-    session.flight_stream_ids.push_back(streams.altitude_stream);
+    session.flight_stream_ids.push_back(altitude_stream);
 
-    if (!operations.add_stream(
-            "SpaceCenter", "Flight_get_Speed",
+    if (!session.flight_streams.add(
+            {kcan::FeatureKind::FlightSpeed, kcan::StreamScope::Vessel,
+             "SpaceCenter", "Flight_get_Speed", 0.0f, true},
             {encode_object_argument(flight_object_id)},
-            streams.speed_stream)) {
+            operations, &speed_stream)) {
         const bool rollback_succeeded =
-            streams.altitude_stream == kInvalidStreamId ||
-            operations.remove_stream(streams.altitude_stream);
+            session.flight_streams.rollback(checkpoint, operations);
         session.flight_stream_ids.resize(initial_stream_count);
-        streams.altitude_stream = previous_altitude_stream;
-        streams.speed_stream = previous_speed_stream;
-        streams.vertical_speed_stream = previous_vertical_speed_stream;
         return {false, rollback_succeeded};
     }
-    session.flight_stream_ids.push_back(streams.speed_stream);
+    session.flight_stream_ids.push_back(speed_stream);
 
     session.active_vessel_id = vessel_id;
     session.flight_streams_added = true;
@@ -68,10 +62,13 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
 bool VesselStreamManager::add_optional_stream(
     VesselSession& session, const char* procedure,
     std::uint64_t object_id, std::uint64_t& stream_id,
-    StreamOperations& operations) const {
-    if (!operations.add_stream(
-            "SpaceCenter", procedure,
-            {encode_object_argument(object_id)}, stream_id)) {
+    StreamOperations& operations,
+    FeatureKind feature) const {
+    if (!session.flight_streams.add(
+            {feature, kcan::StreamScope::Vessel,
+             "SpaceCenter", procedure, 0.0f, false},
+            {encode_object_argument(object_id)},
+            operations, &stream_id)) {
         return false;
     }
     session.flight_stream_ids.push_back(stream_id);

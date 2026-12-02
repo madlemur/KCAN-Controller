@@ -178,7 +178,6 @@ int main() {
         session.sas_active = true;
         session.resource_catalog.resources_id = 99;
         session.control_bridge.control_object_id = 123;
-        session.streams.altitude_stream = 10;
         session.reset_vessel();
         assert(session.active_vessel_id == 0);
         assert(session.maneuver_node_id == 0);
@@ -186,8 +185,6 @@ int main() {
         assert(!session.sas_active);
         assert(session.resource_catalog.resources_id == 0);
         assert(session.control_bridge.control_object_id == 0);
-        assert(session.streams.altitude_stream ==
-               kcan::kInvalidStreamId);
         const kcan::SceneTransition initial_flight =
             session.update_scene(static_cast<std::uint32_t>(
                 kcan::Scene::Flight));
@@ -261,7 +258,7 @@ int main() {
         operations.failed_stream_id = 13;
         assert(!session.remove_vessel_streams(operations));
         assert((operations.removed_streams ==
-                std::vector<std::uint64_t>{12, 13, 14, 10, 0, 11}));
+                std::vector<std::uint64_t>{12, 13, 14}));
         assert(session.flight_stream_ids.empty());
         assert(session.resource_catalog.streams.empty());
         assert(session.active_vessel_id == 0);
@@ -350,9 +347,7 @@ int main() {
     {
         kcan::StreamRouter router;
         router.scene_stream = 0;
-        router.altitude_stream = 20;
         assert(router.route(0) == kcan::StreamKind::Scene);
-        assert(router.route(20) == kcan::StreamKind::Altitude);
         assert(router.route(30) == kcan::StreamKind::Unknown);
         router.reset();
         assert(router.route(0) == kcan::StreamKind::Unknown);

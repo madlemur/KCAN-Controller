@@ -26,6 +26,7 @@ bool NavballStatusFeature::configure(
     std::uint64_t vessel_id,
     StreamRegistry& registry,
     StreamOperations& operations) {
+    const std::size_t checkpoint = registry.checkpoint();
     bool success = true;
     if (control_object_id != 0) {
         success = registry.add(
@@ -44,7 +45,11 @@ bool NavballStatusFeature::configure(
          "SpaceCenter", "Vessel_get_Target", 0.0f, false},
         {encode_object_argument(vessel_id)}, operations) &&
         success;
-    return success;
+    if (!success) {
+        registry.rollback(checkpoint, operations);
+        return false;
+    }
+    return true;
 }
 
 NavballStatusUpdate NavballStatusFeature::decode(

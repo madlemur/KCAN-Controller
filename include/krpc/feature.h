@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace kcan {
@@ -21,6 +22,11 @@ enum class FeatureKind : std::uint8_t {
     NavballTarget,
     ResourceAmount,
     ResourceCapacity,
+    FlightAltitude,
+    FlightSpeed,
+    FlightVerticalSpeed,
+    ControlStage,
+    ControlNodes,
 };
 
 struct StreamSpec {
@@ -38,6 +44,36 @@ inline bool decode_bool_stream(
         return false;
     }
     return value.back() != 0;
+}
+
+inline bool decode_float_stream(
+    const std::vector<std::uint8_t>& value,
+    float& decoded) {
+    if (value.size() != 4) {
+        return false;
+    }
+    unsigned char bytes[4] = {
+        value[0], value[1], value[2], value[3]};
+    float result;
+    std::memcpy(&result, bytes, sizeof(result));
+    decoded = result;
+    return true;
+}
+
+inline bool decode_double_stream(
+    const std::vector<std::uint8_t>& value,
+    double& decoded) {
+    if (value.size() != 8) {
+        return false;
+    }
+    unsigned char bytes[8];
+    for (std::size_t index = 0; index < 8; ++index) {
+        bytes[index] = value[index];
+    }
+    double result;
+    std::memcpy(&result, bytes, sizeof(result));
+    decoded = result;
+    return true;
 }
 
 }  // namespace kcan

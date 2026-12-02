@@ -36,6 +36,7 @@ bool ResourceStreamFeature::configure(
     ResourceCatalog& catalog,
     StreamRegistry& registry,
     StreamOperations& operations) {
+    const std::size_t checkpoint = registry.checkpoint();
     catalog.streams.clear();
     for (std::size_t index = 0;
          index < catalog.names.size(); ++index) {
@@ -52,7 +53,7 @@ bool ResourceStreamFeature::configure(
                     {encode_object_argument(catalog.resources_id),
                      encode_resource_name(catalog.names[index])},
                     operations, &stream_id)) {
-                registry.remove_all(operations);
+                registry.rollback(checkpoint, operations);
                 catalog.streams.clear();
                 catalog.readings.clear();
                 return false;

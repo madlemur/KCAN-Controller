@@ -6,6 +6,7 @@
 
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
+#include "krpc/feature.h"
 
 #include <cstdint>
 
@@ -25,7 +26,8 @@ public:
     bool add_optional_stream(
         VesselSession& session, const char* procedure,
         std::uint64_t object_id, std::uint64_t& stream_id,
-        StreamOperations& operations) const;
+        StreamOperations& operations,
+        FeatureKind feature = FeatureKind::Unknown) const;
 
     StreamSetupResult add_resource_streams(
         VesselSession& session, StreamOperations& operations) const;

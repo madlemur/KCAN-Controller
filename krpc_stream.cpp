@@ -622,6 +622,8 @@ bool configure_vessel(kcan::VesselSession& session,
     kcan::StreamRouter& streams = session.streams;
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
+    std::uint64_t vertical_speed_stream = kcan::kInvalidStreamId;
+    std::uint64_t stage_stream = kcan::kInvalidStreamId;
 
     std::vector<std::uint8_t> flight_result;
     if (!invoke_rpc("SpaceCenter", "Vessel_Flight",
@@ -644,15 +646,18 @@ bool configure_vessel(kcan::VesselSession& session,
     }
     if (!stream_manager.add_optional_stream(
             session, "Flight_get_VerticalSpeed", flight_object_id,
-            streams.vertical_speed_stream, operations)) {
+            vertical_speed_stream, operations,
+            kcan::FeatureKind::FlightVerticalSpeed)) {
         std::printf("Vertical speed stream unavailable\n");
     }
 
     auto add_optional_stream = [&](const char* procedure,
                                    std::uint64_t object_id,
-                                   std::uint64_t& stream_id) {
+                                   std::uint64_t& stream_id,
+                                   kcan::FeatureKind feature) {
         if (!stream_manager.add_optional_stream(
-                session, procedure, object_id, stream_id, operations)) {
+                session, procedure, object_id, stream_id, operations,
+                feature)) {
             std::printf("%s stream unavailable\n", procedure);
             return false;
         }
@@ -682,10 +687,12 @@ bool configure_vessel(kcan::VesselSession& session,
     if (control.control_object_id != 0) {
         add_optional_stream("Control_get_CurrentStage",
                             control.control_object_id,
-                            streams.stage_stream);
+                            stage_stream,
+                            kcan::FeatureKind::ControlStage);
         add_optional_stream("Control_get_Nodes",
                             control.control_object_id,
-                            streams.nodes_stream);
+                            streams.nodes_stream,
+                            kcan::FeatureKind::ControlNodes);
     }
     kcan::features::NavballStatusFeature navball_status_feature;
     if (!navball_status_feature.configure(
@@ -1018,6 +1025,52 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+                    const kcan::FeatureKind flight_feature =
+                        feature_host.route_flight(stream_id, session);
+                    if (flight_feature == kcan::FeatureKind::FlightAltitude ||
+                        flight_feature == kcan::FeatureKind::FlightSpeed ||
+                        flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
+                        if (stream_is_null || stream_value.empty()) continue;
+                        if (flight_feature == kcan::FeatureKind::FlightAltitude &&
+                            session.should_process_flight_streams()) {
+                            const double altitude = decode_double(stream_value);
+                            const double altitude_cm = altitude * 100.0;
+                            if (altitude_cm >= 0.0 &&
+                                altitude_cm <= 4294967295.0) {
+                                can_set_flight_altitude(
+                                    static_cast<std::uint32_t>(altitude_cm));
+                            }
+                        } else if (flight_feature == kcan::FeatureKind::FlightSpeed &&
+                                   session.should_process_flight_streams()) {
+                            const double speed = decode_double(stream_value);
+                            const double speed_cm = speed * 100.0;
+                            if (speed_cm >= 0.0 &&
+                                speed_cm <= 4294967295.0) {
+                                can_set_flight_speed(
+                                    static_cast<std::uint32_t>(speed_cm));
+                            }
+                        } else if (flight_feature ==
+                                   kcan::FeatureKind::FlightVerticalSpeed) {
+                            const double speed =
+                                decode_double(stream_value) * 100.0;
+                            if (std::isfinite(speed) &&
+                                speed >= std::numeric_limits<std::int32_t>::min() &&
+                                speed <= std::numeric_limits<std::int32_t>::max()) {
+                                can_set_flight_vertical_speed(
+                                    static_cast<std::int32_t>(std::round(speed)));
+                            }
+                        }
+                        continue;
+                    }
+                    if (flight_feature == kcan::FeatureKind::ControlStage) {
+                        if (stream_is_null || stream_value.empty()) continue;
+                        const std::uint64_t stage = decode_u64(stream_value);
+                        if (stage <= UINT8_MAX) {
+                            can_set_current_stage(
+                                static_cast<std::uint8_t>(stage));
+                        }
+                        continue;
+                    }
 
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:
@@ -1057,29 +1110,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::VerticalSpeed:
-                        if (stream_is_null || stream_value.empty()) break;
-                    {
-                        const double speed =
-                            decode_double(stream_value) * 100.0;
-                        if (std::isfinite(speed) &&
-                            speed >= std::numeric_limits<std::int32_t>::min() &&
-                            speed <= std::numeric_limits<std::int32_t>::max()) {
-                            can_set_flight_vertical_speed(
-                                static_cast<std::int32_t>(std::round(speed)));
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::Stage:
-                        if (stream_is_null || stream_value.empty()) break;
-                    {
-                        const std::uint64_t stage = decode_u64(stream_value);
-                        if (stage <= UINT8_MAX) {
-                            can_set_current_stage(
-                                static_cast<std::uint8_t>(stage));
                         }
                         break;
                     }
@@ -1129,31 +1159,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                     std::round(delta_v * 100.0)));
                         } else {
                             std::printf("Received invalid maneuver delta-v\n");
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::Altitude:
-                        if (!session.should_process_flight_streams()) break;
-                    {
-                        const double altitude = decode_double(stream_value);
-                        const double altitude_cm = altitude * 100.0;
-                        if (altitude_cm >= 0.0 &&
-                            altitude_cm <= 4294967295.0) {
-                            can_set_flight_altitude(
-                                static_cast<std::uint32_t>(altitude_cm));
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::Speed:
-                        if (!session.should_process_flight_streams()) break;
-                    {
-                        const double speed = decode_double(stream_value);
-                        const double speed_cm =
-                            speed * 100.0;
-                        if (speed_cm >= 0.0 &&
-                            speed_cm <= 4294967295.0) {
-                            can_set_flight_speed(
-                                static_cast<std::uint32_t>(speed_cm));
                         }
                         break;
                     }

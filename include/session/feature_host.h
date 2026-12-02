@@ -19,6 +19,8 @@ public:
                               const VesselSession& session) const;
     FeatureKind route_resource(std::uint64_t stream_id,
                                const VesselSession& session) const;
+    FeatureKind route_flight(std::uint64_t stream_id,
+                             const VesselSession& session) const;
 };
 
 }  // namespace kcan

@@ -20,4 +20,10 @@ FeatureKind FeatureHost::route_resource(
     return session.resource_streams.route(stream_id);
 }
 
+FeatureKind FeatureHost::route_flight(
+    std::uint64_t stream_id,
+    const VesselSession& session) const {
+    return session.flight_streams.route(stream_id);
+}
+
 }  // namespace kcan
