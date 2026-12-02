@@ -741,53 +741,84 @@ bool configure_vessel(kcan::VesselSession& session,
     return true;
 }
 
+void log_handshake_failure(
+    const std::vector<std::uint8_t>& handshake, bool response_received) {
+    if (!response_received) {
+        std::printf("kRPC handshake response timed out or link closed\n");
+        return;
+    }
+
+    krpc::ConnectionResponseInfo response;
+    if (krpc::parse_connection_response_info(handshake, response)) {
+        std::printf(
+            "kRPC handshake rejected (status %u, protocol %u): %s\n",
+            static_cast<unsigned>(response.status),
+            static_cast<unsigned>(response.protocol_version),
+            response.message.c_str());
+    } else if (!log_server_disconnect(handshake)) {
+        std::printf("kRPC handshake failed: invalid response\n");
+    }
+}
+
+kcan::KrpcSessionStepResult advance_session(
+    kcan::KrpcSession& session, kcan::KrpcSessionEvent event,
+    std::uint32_t now_ms) {
+    const kcan::KrpcSessionStepResult result = session.step(event, now_ms);
+    if (result == kcan::KrpcSessionStepResult::InvalidTransition) {
+        std::printf(
+            "Invalid kRPC session event %u; entering reconnect backoff\n",
+            static_cast<unsigned>(event));
+    }
+    return result;
+}
+
 bool perform_handshake(
     const char* host, unsigned short port,
     kcan::KrpcSession& session_state) {
     status_display_set_krpc_status("CONNECTING");
     std::printf("Connecting to kRPC at %s:%u...\n", host, port);
-    session_state.on_tcp_connect_attempt();
     if (!connect_tcp(host, port)) {
         std::printf("kRPC connection failed\n");
         status_display_set_krpc_status("OFFLINE");
-        session_state.on_tcp_connect_failed(
+        advance_session(
+            session_state, kcan::KrpcSessionEvent::TcpConnectFailed,
             to_ms_since_boot(get_absolute_time()));
         return false;
     }
-    session_state.on_tcp_connected();
+    if (advance_session(session_state, kcan::KrpcSessionEvent::TcpConnected,
+                        to_ms_since_boot(get_absolute_time())) !=
+        kcan::KrpcSessionStepResult::Advanced) {
+        abort_tcp();
+        status_display_set_krpc_status("OFFLINE");
+        return false;
+    }
     if (!send_framed(encode_connection_request("KCAN Controller"))) {
         std::printf("kRPC handshake send failed\n");
-        status_display_set_krpc_status("OFFLINE");
-        abort_tcp();
-        session_state.on_handshake_failed(
-            to_ms_since_boot(get_absolute_time()));
-        session_state.on_handshake_failed(
-            to_ms_since_boot(get_absolute_time()));
-        return false;
+    } else {
+        std::vector<std::uint8_t> handshake;
+        const bool response_received = receive_framed(handshake);
+        if (response_received &&
+            krpc::parse_connection_response(handshake, kProtocolVersion)) {
+            std::printf("kRPC connected\n");
+            status_display_set_krpc_status("CONNECTED");
+            if (advance_session(
+                    session_state, kcan::KrpcSessionEvent::HandshakeAccepted,
+                    to_ms_since_boot(get_absolute_time())) !=
+                kcan::KrpcSessionStepResult::Advanced) {
+                abort_tcp();
+                status_display_set_krpc_status("OFFLINE");
+                return false;
+            }
+            return true;
+        }
+        log_handshake_failure(handshake, response_received);
     }
 
-    std::vector<std::uint8_t> handshake;
-    if (!receive_framed(handshake)) {
-        std::printf("kRPC handshake response timed out or link closed\n");
-    } else if (krpc::parse_connection_response(handshake, kProtocolVersion)) {
-        std::printf("kRPC connected\n");
-        status_display_set_krpc_status("CONNECTED");
-        session_state.on_handshake_accepted();
-        return true;
-    } else {
-        krpc::ConnectionResponseInfo response;
-        if (krpc::parse_connection_response_info(handshake, response)) {
-            std::printf(
-                "kRPC handshake rejected (status %u, protocol %u): %s\n",
-                static_cast<unsigned>(response.status),
-                static_cast<unsigned>(response.protocol_version),
-                response.message.c_str());
-        } else if (!log_server_disconnect(handshake)) {
-            std::printf("kRPC handshake failed: invalid response\n");
-        }
-    }
     status_display_set_krpc_status("OFFLINE");
     abort_tcp();
+    advance_session(
+        session_state, kcan::KrpcSessionEvent::HandshakeFailed,
+        to_ms_since_boot(get_absolute_time()));
     return false;
 }
 
@@ -811,6 +842,385 @@ bool add_session_streams(
     return true;
 }
 
+struct StreamUpdateContext {
+    kcan::VesselSession& session;
+    KrpcStreamOperations& stream_operations;
+    kcan::VesselStreamManager& stream_manager;
+    kcan::FeatureHost& feature_host;
+};
+
+void dispatch_stream_value(
+    std::uint64_t stream_id,
+    const std::vector<std::uint8_t>& stream_value,
+    bool stream_is_null,
+    StreamUpdateContext& context) {
+    kcan::VesselSession& session = context.session;
+    KrpcStreamOperations& stream_operations = context.stream_operations;
+    kcan::VesselStreamManager& stream_manager = context.stream_manager;
+    kcan::FeatureHost& feature_host = context.feature_host;
+
+    const kcan::FeatureKind navball_feature =
+        feature_host.route_navball(stream_id, session);
+    if (navball_feature != kcan::FeatureKind::Unknown) {
+        kcan::features::NavballStatusFeature navball_feature_handler;
+        const kcan::features::NavballStatusUpdate update =
+            navball_feature_handler.decode(
+                navball_feature, stream_value, stream_is_null);
+        if (update.valid) {
+            if (navball_feature == kcan::FeatureKind::NavballSAS) {
+                session.sas_active = update.active;
+            } else if (navball_feature == kcan::FeatureKind::NavballRCS) {
+                session.rcs_active = update.active;
+            } else {
+                session.has_target = update.active;
+            }
+            session.set_navball_status(
+                session.sas_active, session.rcs_active, session.has_target);
+            can_set_navball_status(
+                {session.sas_active, session.rcs_active, session.has_target});
+        }
+        return;
+    }
+
+    const kcan::FeatureKind resource_feature =
+        feature_host.route_resource(stream_id, session);
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
+    if (resource_feature == kcan::FeatureKind::ResourceAmount ||
+        resource_feature == kcan::FeatureKind::ResourceCapacity) {
+        if (!session.should_process_flight_streams()) return;
+        for (const ResourceStream& resource_stream :
+             session.resource_catalog.streams) {
+            if (stream_id != resource_stream.stream_id ||
+                resource_stream.resource_index >=
+                    session.resource_catalog.readings.size()) {
+                continue;
+            }
+            float resource_value = 0.0f;
+            if (!decode_float(stream_value, resource_value)) {
+                std::printf("Received invalid vessel resource value\n");
+                break;
+            }
+            if (session.set_resource_value(
+                    resource_stream.resource_index,
+                    resource_stream.is_capacity, resource_value)) {
+                ResourceReading& reading =
+                    session.resource_catalog.readings[
+                        resource_stream.resource_index];
+                const kcan::ResourceValue value = {
+                    static_cast<std::uint16_t>(
+                        resource_stream.resource_index + 1),
+                    reading.amount,
+                    reading.capacity,
+                };
+                enqueue_can_message(can_publish_resource_value, value);
+            }
+            break;
+        }
+        return;
+    }
+#endif
+
+    const kcan::FeatureKind flight_feature =
+        feature_host.route_flight(stream_id, session);
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    if (flight_feature == kcan::FeatureKind::FlightAltitude ||
+        flight_feature == kcan::FeatureKind::FlightSpeed ||
+        flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
+        if (stream_is_null || stream_value.empty()) return;
+        if (flight_feature == kcan::FeatureKind::FlightAltitude &&
+            session.should_process_flight_streams()) {
+            const double altitude = decode_double(stream_value);
+            const double altitude_cm = altitude * 100.0;
+            if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
+                can_set_flight_altitude(
+                    static_cast<std::uint32_t>(altitude_cm));
+            }
+        } else if (flight_feature == kcan::FeatureKind::FlightSpeed &&
+                   session.should_process_flight_streams()) {
+            const double speed = decode_double(stream_value);
+            const double speed_cm = speed * 100.0;
+            if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
+                can_set_flight_speed(static_cast<std::uint32_t>(speed_cm));
+            }
+        } else if (flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
+            const double speed = decode_double(stream_value) * 100.0;
+            if (std::isfinite(speed) &&
+                speed >= std::numeric_limits<std::int32_t>::min() &&
+                speed <= std::numeric_limits<std::int32_t>::max()) {
+                can_set_flight_vertical_speed(
+                    static_cast<std::int32_t>(std::round(speed)));
+            }
+        }
+        return;
+    }
+#endif
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
+    if (flight_feature == kcan::FeatureKind::ControlStage) {
+        if (stream_is_null || stream_value.empty()) return;
+        const std::uint64_t stage = decode_u64(stream_value);
+        if (stage <= UINT8_MAX) {
+            can_set_current_stage(static_cast<std::uint8_t>(stage));
+        }
+        return;
+    }
+
+    if (flight_feature == kcan::FeatureKind::ControlNodes) {
+        std::uint64_t new_node_id = 0;
+        if (!stream_is_null && !stream_value.empty() &&
+            !decode_first_object_id(stream_value, new_node_id)) {
+            std::printf("Received invalid maneuver node list\n");
+            return;
+        }
+        if (session.set_maneuver_node(new_node_id)) {
+            if (!session.flight_streams.remove_feature(
+                    kcan::FeatureKind::ManeuverDeltaV, stream_operations)) {
+                std::printf("Failed to replace maneuver delta-v stream\n");
+            }
+            session.maneuver_node_id = new_node_id;
+            can_set_maneuver_delta_v_cm_per_s(0);
+            if (session.maneuver_node_id != 0) {
+                std::uint64_t delta_v_stream = kcan::kInvalidStreamId;
+                if (!session.flight_streams.add(
+                        {kcan::FeatureKind::ManeuverDeltaV,
+                         kcan::StreamScope::Vessel,
+                         "SpaceCenter",
+                         "ManeuverNode_get_DeltaV",
+                         0.0f, false},
+                        {encode_object_argument(session.maneuver_node_id)},
+                        stream_operations, &delta_v_stream)) {
+                    std::printf("Maneuver delta-v stream unavailable\n");
+                }
+            }
+        }
+        return;
+    }
+
+    if (flight_feature == kcan::FeatureKind::ManeuverDeltaV) {
+        if (stream_is_null || stream_value.empty()) return;
+        double delta_v = 0.0;
+        if (decode_vector_magnitude(stream_value, delta_v) &&
+            delta_v >= 0.0 && delta_v * 100.0 <= UINT32_MAX) {
+            can_set_maneuver_delta_v_cm_per_s(
+                static_cast<std::uint32_t>(std::round(delta_v * 100.0)));
+        } else {
+            std::printf("Received invalid maneuver delta-v\n");
+        }
+        return;
+    }
+#endif
+
+    switch (session.streams.route(stream_id)) {
+    case kcan::StreamKind::Scene:
+        if (stream_is_null || stream_value.empty()) return;
+        {
+            const std::uint32_t scene = decode_enum(stream_value);
+            const kcan::SceneTransition transition =
+                session.update_scene(scene);
+            if (transition.changed) {
+                send_scene_change(scene);
+            }
+            if (transition.clear_vessel_streams) {
+                clear_vessel_streams(session, stream_operations);
+                publish_empty_resource_catalog(session.resource_catalog);
+            }
+            return;
+        }
+    case kcan::StreamKind::ActiveVessel:
+        if (stream_is_null || stream_value.empty() ||
+            !session.is_flight_scene()) {
+            return;
+        }
+        {
+            const std::uint64_t new_vessel_id = decode_u64(stream_value);
+            if (session.update_active_vessel(new_vessel_id)) {
+                clear_vessel_streams(session, stream_operations);
+                publish_empty_resource_catalog(session.resource_catalog);
+                if (!configure_vessel(
+                        session, new_vessel_id, stream_operations,
+                        stream_manager)) {
+                    std::printf(
+                        "Failed to add streams for active vessel\n");
+                }
+            }
+            return;
+        }
+    case kcan::StreamKind::Unknown:
+    default:
+        return;
+    }
+}
+
+void process_stream_update(
+    const std::vector<std::uint8_t>& update,
+    StreamUpdateContext& context) {
+    const std::uint8_t* stream_update = nullptr;
+    std::size_t stream_update_length = 0;
+    if (!parse_nested_field(update.data(), update.size(),
+                            3, stream_update,
+                            stream_update_length)) {
+        return;
+    }
+
+    std::size_t position = 0;
+    while (position < stream_update_length) {
+        std::uint64_t key = 0;
+        if (!read_varint(stream_update, stream_update_length,
+                         position, key)) {
+            break;
+        }
+        const std::uint32_t field =
+            static_cast<std::uint32_t>(key >> 3);
+        const std::uint32_t wire_type =
+            static_cast<std::uint32_t>(key & 7);
+        if (field == 1 && wire_type == 2) {
+            const std::uint8_t* result = nullptr;
+            std::size_t result_length = 0;
+            if (!read_bytes_field(stream_update,
+                                  stream_update_length,
+                                  position, result,
+                                  result_length)) {
+                break;
+            }
+
+            std::size_t result_position = 0;
+            std::uint64_t stream_id = 0;
+            std::vector<std::uint8_t> stream_value;
+            bool stream_is_null = false;
+            while (result_position < result_length) {
+                std::uint64_t result_key = 0;
+                if (!read_varint(result, result_length,
+                                 result_position, result_key)) {
+                    break;
+                }
+                const std::uint32_t result_field =
+                    static_cast<std::uint32_t>(result_key >> 3);
+                const std::uint32_t result_wire =
+                    static_cast<std::uint32_t>(result_key & 7);
+                if (result_field == 1 && result_wire == 0) {
+                    read_varint(result, result_length,
+                                result_position, stream_id);
+                } else if (result_field == 2 && result_wire == 2) {
+                    const std::uint8_t* procedure_result = nullptr;
+                    std::size_t procedure_result_length = 0;
+                    if (!read_bytes_field(
+                            result, result_length, result_position,
+                            procedure_result,
+                            procedure_result_length)) {
+                        break;
+                    }
+                    std::size_t procedure_position = 0;
+                    while (procedure_position <
+                           procedure_result_length) {
+                        std::uint64_t procedure_key = 0;
+                        if (!read_varint(
+                                procedure_result,
+                                procedure_result_length,
+                                procedure_position,
+                                procedure_key)) {
+                            break;
+                        }
+                        const std::uint32_t procedure_field =
+                            static_cast<std::uint32_t>(
+                                procedure_key >> 3);
+                        const std::uint32_t procedure_wire =
+                            static_cast<std::uint32_t>(
+                                procedure_key & 7);
+                        if (procedure_field == 2 &&
+                            procedure_wire == 2) {
+                            const std::uint8_t* bytes = nullptr;
+                            std::size_t bytes_length = 0;
+                            if (!read_bytes_field(
+                                    procedure_result,
+                                    procedure_result_length,
+                                    procedure_position,
+                                    bytes, bytes_length)) {
+                                break;
+                            }
+                            stream_value.assign(
+                                bytes, bytes + bytes_length);
+                        } else if (procedure_field == 3 &&
+                                   procedure_wire == 0) {
+                            std::uint64_t null_value = 0;
+                            read_varint(
+                                procedure_result,
+                                procedure_result_length,
+                                procedure_position, null_value);
+                            stream_is_null = null_value != 0;
+                        } else if (!skip_field(
+                                       procedure_result,
+                                       procedure_result_length,
+                                       procedure_position,
+                                       procedure_wire)) {
+                            break;
+                        }
+                    }
+                } else if (!skip_field(
+                               result, result_length, result_position,
+                               result_wire)) {
+                    break;
+                }
+            }
+
+            dispatch_stream_value(
+                stream_id, stream_value, stream_is_null, context);
+        } else if (!skip_field(stream_update,
+                               stream_update_length,
+                               position, wire_type)) {
+            break;
+        }
+    }
+}
+
+void run_connected_session(
+    kcan::KrpcSession& session_state,
+    kcan::VesselSession& session,
+    KrpcStreamOperations& stream_operations,
+    kcan::VesselStreamManager& stream_manager,
+    kcan::FeatureHost& feature_host,
+    std::uint32_t& last_traffic_update_ms) {
+    StreamUpdateContext update_context{
+        session, stream_operations, stream_manager, feature_host};
+    while (true) {
+        update_traffic_display(to_ms_since_boot(get_absolute_time()),
+                               last_traffic_update_ms);
+        if (!wifi_link_is_up()) {
+            ensure_wifi_connected();
+            abort_tcp();
+            std::printf("Wi-Fi link lost; reconnecting kRPC\n");
+            status_display_set_krpc_status("OFFLINE");
+            advance_session(
+                session_state, kcan::KrpcSessionEvent::LinkLost,
+                to_ms_since_boot(get_absolute_time()));
+            break;
+        }
+        if (transport.is_closed()) {
+            std::printf("kRPC link closed; reconnecting\n");
+            status_display_set_krpc_status("OFFLINE");
+            advance_session(
+                session_state, kcan::KrpcSessionEvent::LinkLost,
+                to_ms_since_boot(get_absolute_time()));
+            break;
+        }
+
+        kcan::JoystickEvent joystick_event{};
+        while (can_receive_joystick_event(joystick_event)) {
+            apply_joystick_event(session, joystick_event);
+        }
+
+        CanControlEvent control_event{};
+        while (can_receive_control_event(control_event)) {
+            apply_control_event(session, control_event);
+        }
+        clear_stale_joystick_axes(session);
+
+        std::vector<std::uint8_t> update;
+        if (!receive_message_available(update)) {
+            continue;
+        }
+        process_stream_update(update, update_context);
+    }
+}
+
 }  // namespace
 
 void run_krpc_session_loop(const char* host, unsigned short port) {
@@ -821,13 +1231,15 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         const std::uint32_t now_ms =
             to_ms_since_boot(get_absolute_time());
         if (session_state.state() == kcan::KrpcSessionState::Backoff) {
-            const std::uint32_t remaining_ms =
-                session_state.backoff_remaining_ms(now_ms);
-            if (remaining_ms != 0) {
+            const kcan::KrpcSessionStepResult result = advance_session(
+                session_state, kcan::KrpcSessionEvent::BackoffElapsed,
+                now_ms);
+            if (result != kcan::KrpcSessionStepResult::Advanced) {
+                const std::uint32_t remaining_ms =
+                    session_state.backoff_remaining_ms(now_ms);
                 sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
                 continue;
             }
-            session_state.begin_connecting();
         }
         ensure_wifi_connected();
         rpc_client.reset();
@@ -840,381 +1252,26 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         kcan::VesselSession session;
         KrpcStreamOperations stream_operations;
         kcan::VesselStreamManager stream_manager;
-        kcan::StreamRouter& stream_router = session.streams;
         kcan::FeatureHost feature_host;
         if (!add_session_streams(session, stream_operations)) {
             abort_tcp();
-            session_state.on_subscribe_failed(
+            advance_session(
+                session_state,
+                kcan::KrpcSessionEvent::SubscribeFailed,
                 to_ms_since_boot(get_absolute_time()));
             continue;
         }
-        session_state.on_subscribe_complete();
-
-        kcan::ResourceCatalog& resource_catalog = session.resource_catalog;
-        std::uint64_t& maneuver_node_id = session.maneuver_node_id;
-        bool& sas_active = session.sas_active;
-        bool& rcs_active = session.rcs_active;
-        bool& has_target = session.has_target;
-
-        while (true) {
-            update_traffic_display(to_ms_since_boot(get_absolute_time()),
-                                   last_traffic_update_ms);
-            if (!wifi_link_is_up()) {
-                ensure_wifi_connected();
-                abort_tcp();
-                std::printf("Wi-Fi link lost; reconnecting kRPC\n");
-                status_display_set_krpc_status("OFFLINE");
-                session_state.on_running_link_lost(
-                    to_ms_since_boot(get_absolute_time()));
-                break;
-            }
-            if (transport.is_closed()) {
-                std::printf("kRPC link closed; reconnecting\n");
-                status_display_set_krpc_status("OFFLINE");
-                session_state.on_running_link_lost(
-                    to_ms_since_boot(get_absolute_time()));
-                break;
-            }
-            kcan::JoystickEvent joystick_event{};
-            while (can_receive_joystick_event(joystick_event)) {
-                apply_joystick_event(session, joystick_event);
-            }
-
-            CanControlEvent control_event{};
-            while (can_receive_control_event(control_event)) {
-                apply_control_event(session, control_event);
-            }
-            clear_stale_joystick_axes(session);
-
-            std::vector<std::uint8_t> update;
-            if (!receive_message_available(update)) {
-                continue;
-            }
-
-            const std::uint8_t* stream_update = nullptr;
-            std::size_t stream_update_length = 0;
-            if (!parse_nested_field(update.data(), update.size(),
-                                    3, stream_update,
-                                    stream_update_length)) {
-                continue;
-            }
-
-            std::size_t position = 0;
-            while (position < stream_update_length) {
-                std::uint64_t key = 0;
-                if (!read_varint(stream_update, stream_update_length,
-                                 position, key)) {
-                    break;
-                }
-                const std::uint32_t field =
-                    static_cast<std::uint32_t>(key >> 3);
-                const std::uint32_t wire_type =
-                    static_cast<std::uint32_t>(key & 7);
-                if (field == 1 && wire_type == 2) {
-                    const std::uint8_t* result = nullptr;
-                    std::size_t result_length = 0;
-                    if (!read_bytes_field(stream_update,
-                                          stream_update_length,
-                                          position, result,
-                                          result_length)) {
-                        break;
-                    }
-
-                    std::size_t result_position = 0;
-                    std::uint64_t stream_id = 0;
-                    std::vector<std::uint8_t> stream_value;
-                    bool stream_is_null = false;
-                    while (result_position < result_length) {
-                        std::uint64_t result_key = 0;
-                        if (!read_varint(result, result_length,
-                                         result_position, result_key)) {
-                            break;
-                        }
-                        const std::uint32_t result_field =
-                            static_cast<std::uint32_t>(result_key >> 3);
-                        const std::uint32_t result_wire =
-                            static_cast<std::uint32_t>(result_key & 7);
-                        if (result_field == 1 && result_wire == 0) {
-                            read_varint(result, result_length,
-                                        result_position, stream_id);
-                        } else if (result_field == 2 && result_wire == 2) {
-                            const std::uint8_t* procedure_result = nullptr;
-                            std::size_t procedure_result_length = 0;
-                            if (!read_bytes_field(
-                                    result, result_length, result_position,
-                                    procedure_result,
-                                    procedure_result_length)) {
-                                break;
-                            }
-                            std::size_t procedure_position = 0;
-                            while (procedure_position <
-                                   procedure_result_length) {
-                                std::uint64_t procedure_key = 0;
-                                if (!read_varint(
-                                        procedure_result,
-                                        procedure_result_length,
-                                        procedure_position,
-                                        procedure_key)) {
-                                    break;
-                                }
-                                const std::uint32_t procedure_field =
-                                    static_cast<std::uint32_t>(
-                                        procedure_key >> 3);
-                                const std::uint32_t procedure_wire =
-                                    static_cast<std::uint32_t>(
-                                        procedure_key & 7);
-                                if (procedure_field == 2 &&
-                                    procedure_wire == 2) {
-                                    const std::uint8_t* bytes = nullptr;
-                                    std::size_t bytes_length = 0;
-                                    if (!read_bytes_field(
-                                            procedure_result,
-                                            procedure_result_length,
-                                            procedure_position,
-                                            bytes, bytes_length)) {
-                                        break;
-                                    }
-                                    stream_value.assign(
-                                        bytes, bytes + bytes_length);
-                                } else if (procedure_field == 3 &&
-                                           procedure_wire == 0) {
-                                    std::uint64_t null_value = 0;
-                                    read_varint(
-                                        procedure_result,
-                                        procedure_result_length,
-                                        procedure_position, null_value);
-                                    stream_is_null = null_value != 0;
-                                } else if (!skip_field(
-                                               procedure_result,
-                                               procedure_result_length,
-                                               procedure_position,
-                                               procedure_wire)) {
-                                    break;
-                                }
-                            }
-                        } else if (!skip_field(
-                                       result, result_length, result_position,
-                                       result_wire)) {
-                            break;
-                        }
-                    }
-
-                    const kcan::FeatureKind navball_feature =
-                        feature_host.route_navball(stream_id, session);
-                    if (navball_feature != kcan::FeatureKind::Unknown) {
-                        kcan::features::NavballStatusFeature navball_feature_handler;
-                        const kcan::features::NavballStatusUpdate update =
-                            navball_feature_handler.decode(
-                                navball_feature, stream_value, stream_is_null);
-                        if (update.valid) {
-                            if (navball_feature == kcan::FeatureKind::NavballSAS) {
-                                sas_active = update.active;
-                            } else if (navball_feature ==
-                                       kcan::FeatureKind::NavballRCS) {
-                                rcs_active = update.active;
-                            } else {
-                                has_target = update.active;
-                            }
-                            session.set_navball_status(
-                                sas_active, rcs_active, has_target);
-                            can_set_navball_status(
-                                {sas_active, rcs_active, has_target});
-                        }
-                        continue;
-                    }
-                    const kcan::FeatureKind resource_feature =
-                        feature_host.route_resource(stream_id, session);
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
-                    if (resource_feature == kcan::FeatureKind::ResourceAmount ||
-                        resource_feature == kcan::FeatureKind::ResourceCapacity) {
-                        if (!session.should_process_flight_streams()) continue;
-                        for (const ResourceStream& resource_stream :
-                             resource_catalog.streams) {
-                            if (stream_id != resource_stream.stream_id ||
-                                resource_stream.resource_index >=
-                                    resource_catalog.readings.size()) {
-                                continue;
-                            }
-                            float resource_value = 0.0f;
-                            if (!decode_float(stream_value, resource_value)) {
-                                std::printf(
-                                    "Received invalid vessel resource value\n");
-                                break;
-                            }
-                            if (session.set_resource_value(
-                                    resource_stream.resource_index,
-                                    resource_stream.is_capacity,
-                                    resource_value)) {
-                                ResourceReading& reading =
-                                    resource_catalog.readings[
-                                        resource_stream.resource_index];
-                                const kcan::ResourceValue value = {
-                                    static_cast<std::uint16_t>(
-                                        resource_stream.resource_index + 1),
-                                    reading.amount,
-                                    reading.capacity,
-                                };
-                                enqueue_can_message(
-                                    can_publish_resource_value, value);
-                            }
-                            break;
-                        }
-                        continue;
-                    }
-#endif
-                    const kcan::FeatureKind flight_feature =
-                        feature_host.route_flight(stream_id, session);
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-                    if (flight_feature == kcan::FeatureKind::FlightAltitude ||
-                        flight_feature == kcan::FeatureKind::FlightSpeed ||
-                        flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
-                        if (stream_is_null || stream_value.empty()) continue;
-                        if (flight_feature == kcan::FeatureKind::FlightAltitude &&
-                            session.should_process_flight_streams()) {
-                            const double altitude = decode_double(stream_value);
-                            const double altitude_cm = altitude * 100.0;
-                            if (altitude_cm >= 0.0 &&
-                                altitude_cm <= 4294967295.0) {
-                                can_set_flight_altitude(
-                                    static_cast<std::uint32_t>(altitude_cm));
-                            }
-                        } else if (flight_feature == kcan::FeatureKind::FlightSpeed &&
-                                   session.should_process_flight_streams()) {
-                            const double speed = decode_double(stream_value);
-                            const double speed_cm = speed * 100.0;
-                            if (speed_cm >= 0.0 &&
-                                speed_cm <= 4294967295.0) {
-                                can_set_flight_speed(
-                                    static_cast<std::uint32_t>(speed_cm));
-                            }
-                        } else if (flight_feature ==
-                                   kcan::FeatureKind::FlightVerticalSpeed) {
-                            const double speed =
-                                decode_double(stream_value) * 100.0;
-                            if (std::isfinite(speed) &&
-                                speed >= std::numeric_limits<std::int32_t>::min() &&
-                                speed <= std::numeric_limits<std::int32_t>::max()) {
-                                can_set_flight_vertical_speed(
-                                    static_cast<std::int32_t>(std::round(speed)));
-                            }
-                        }
-                        continue;
-                    }
-#endif
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-                    if (flight_feature == kcan::FeatureKind::ControlStage) {
-                        if (stream_is_null || stream_value.empty()) continue;
-                        const std::uint64_t stage = decode_u64(stream_value);
-                        if (stage <= UINT8_MAX) {
-                            can_set_current_stage(
-                                static_cast<std::uint8_t>(stage));
-                        }
-                        continue;
-                    }
-#endif
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-                    if (flight_feature == kcan::FeatureKind::ControlNodes) {
-                        std::uint64_t new_node_id = 0;
-                        if (!stream_is_null && !stream_value.empty() &&
-                            !decode_first_object_id(stream_value, new_node_id)) {
-                            std::printf("Received invalid maneuver node list\n");
-                            continue;
-                        }
-                        if (session.set_maneuver_node(new_node_id)) {
-                            if (!session.flight_streams.remove_feature(
-                                    kcan::FeatureKind::ManeuverDeltaV,
-                                    stream_operations)) {
-                                std::printf(
-                                    "Failed to replace maneuver delta-v stream\n");
-                            }
-                            maneuver_node_id = new_node_id;
-                            can_set_maneuver_delta_v_cm_per_s(0);
-                            if (maneuver_node_id != 0) {
-                                std::uint64_t delta_v_stream =
-                                    kcan::kInvalidStreamId;
-                                if (!session.flight_streams.add(
-                                        {kcan::FeatureKind::ManeuverDeltaV,
-                                         kcan::StreamScope::Vessel,
-                                         "SpaceCenter",
-                                         "ManeuverNode_get_DeltaV",
-                                         0.0f, false},
-                                        {encode_object_argument(maneuver_node_id)},
-                                        stream_operations, &delta_v_stream)) {
-                                    std::printf(
-                                        "Maneuver delta-v stream unavailable\n");
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    if (flight_feature == kcan::FeatureKind::ManeuverDeltaV) {
-                        if (stream_is_null || stream_value.empty()) continue;
-                        double delta_v = 0.0;
-                        if (decode_vector_magnitude(stream_value, delta_v) &&
-                            delta_v >= 0.0 &&
-                            delta_v * 100.0 <= UINT32_MAX) {
-                            can_set_maneuver_delta_v_cm_per_s(
-                                static_cast<std::uint32_t>(
-                                    std::round(delta_v * 100.0)));
-                        } else {
-                            std::printf("Received invalid maneuver delta-v\n");
-                        }
-                        continue;
-                    }
-#endif
-
-                    switch (stream_router.route(stream_id)) {
-                    case kcan::StreamKind::Scene:
-                        if (stream_is_null || stream_value.empty()) break;
-                    {
-                        const std::uint32_t scene =
-                            decode_enum(stream_value);
-                        const kcan::SceneTransition transition =
-                            session.update_scene(scene);
-                        if (transition.changed) {
-                            send_scene_change(scene);
-                        }
-                        if (transition.clear_vessel_streams) {
-                            clear_vessel_streams(
-                                session, stream_operations);
-                            publish_empty_resource_catalog(
-                                resource_catalog);
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::ActiveVessel:
-                        if (stream_is_null || stream_value.empty() ||
-                            !session.is_flight_scene()) {
-                            break;
-                        }
-                    {
-                        const std::uint64_t new_vessel_id =
-                            decode_u64(stream_value);
-                        if (session.update_active_vessel(new_vessel_id)) {
-                            clear_vessel_streams(
-                                session, stream_operations);
-                            publish_empty_resource_catalog(
-                                resource_catalog);
-                            if (!configure_vessel(
-                                    session, new_vessel_id,
-                                    stream_operations, stream_manager)) {
-                                std::printf(
-                                   "Failed to add streams for active vessel\n");
-                            }
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::Unknown:
-                    default:
-                        break;
-                    }
-                } else if (!skip_field(stream_update,
-                                       stream_update_length,
-                                       position, wire_type)) {
-                    break;
-                }
-            }
+        if (advance_session(session_state,
+                            kcan::KrpcSessionEvent::SubscribeComplete,
+                            to_ms_since_boot(get_absolute_time())) !=
+            kcan::KrpcSessionStepResult::Advanced) {
+            abort_tcp();
+            continue;
         }
+
+        run_connected_session(
+            session_state, session, stream_operations, stream_manager,
+            feature_host, last_traffic_update_ms);
     }
 
 }
