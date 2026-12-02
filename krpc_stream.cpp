@@ -619,11 +619,11 @@ bool configure_vessel(kcan::VesselSession& session,
                       std::uint64_t vessel_id,
                       kcan::StreamOperations& operations,
                       kcan::VesselStreamManager& stream_manager) {
-    kcan::StreamRouter& streams = session.streams;
     kcan::ResourceCatalog& catalog = session.resource_catalog;
     kcan::ControlBridge& control = session.control_bridge;
     std::uint64_t vertical_speed_stream = kcan::kInvalidStreamId;
     std::uint64_t stage_stream = kcan::kInvalidStreamId;
+    std::uint64_t nodes_stream = kcan::kInvalidStreamId;
 
     std::vector<std::uint8_t> flight_result;
     if (!invoke_rpc("SpaceCenter", "Vessel_Flight",
@@ -691,7 +691,7 @@ bool configure_vessel(kcan::VesselSession& session,
                             kcan::FeatureKind::ControlStage);
         add_optional_stream("Control_get_Nodes",
                             control.control_object_id,
-                            streams.nodes_stream,
+                            nodes_stream,
                             kcan::FeatureKind::ControlNodes);
     }
     kcan::features::NavballStatusFeature navball_status_feature;
@@ -1071,6 +1071,54 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+                    if (flight_feature == kcan::FeatureKind::ControlNodes) {
+                        std::uint64_t new_node_id = 0;
+                        if (!stream_is_null && !stream_value.empty() &&
+                            !decode_first_object_id(stream_value, new_node_id)) {
+                            std::printf("Received invalid maneuver node list\n");
+                            continue;
+                        }
+                        if (session.set_maneuver_node(new_node_id)) {
+                            if (!session.flight_streams.remove_feature(
+                                    kcan::FeatureKind::ManeuverDeltaV,
+                                    stream_operations)) {
+                                std::printf(
+                                    "Failed to replace maneuver delta-v stream\n");
+                            }
+                            maneuver_node_id = new_node_id;
+                            can_set_maneuver_delta_v_cm_per_s(0);
+                            if (maneuver_node_id != 0) {
+                                std::uint64_t delta_v_stream =
+                                    kcan::kInvalidStreamId;
+                                if (!session.flight_streams.add(
+                                        {kcan::FeatureKind::ManeuverDeltaV,
+                                         kcan::StreamScope::Vessel,
+                                         "SpaceCenter",
+                                         "ManeuverNode_get_DeltaV",
+                                         0.0f, false},
+                                        {encode_object_argument(maneuver_node_id)},
+                                        stream_operations, &delta_v_stream)) {
+                                    std::printf(
+                                        "Maneuver delta-v stream unavailable\n");
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if (flight_feature == kcan::FeatureKind::ManeuverDeltaV) {
+                        if (stream_is_null || stream_value.empty()) continue;
+                        double delta_v = 0.0;
+                        if (decode_vector_magnitude(stream_value, delta_v) &&
+                            delta_v >= 0.0 &&
+                            delta_v * 100.0 <= UINT32_MAX) {
+                            can_set_maneuver_delta_v_cm_per_s(
+                                static_cast<std::uint32_t>(
+                                    std::round(delta_v * 100.0)));
+                        } else {
+                            std::printf("Received invalid maneuver delta-v\n");
+                        }
+                        continue;
+                    }
 
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:
@@ -1110,55 +1158,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
                                 std::printf(
                                    "Failed to add streams for active vessel\n");
                             }
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::Nodes: {
-                        std::uint64_t new_node_id = 0;
-                        if (!stream_is_null && !stream_value.empty() &&
-                            !decode_first_object_id(stream_value,
-                                                    new_node_id)) {
-                            std::printf("Received invalid maneuver node list\n");
-                            continue;
-                        }
-                        if (session.set_maneuver_node(new_node_id)) {
-                            if (stream_router.maneuver_delta_v_stream !=
-                                    kcan::kInvalidStreamId &&
-                                !stream_operations.remove_stream(
-                                    stream_router.maneuver_delta_v_stream)) {
-                                std::printf(
-                                    "Failed to replace maneuver delta-v stream\n");
-                            }
-                            stream_router.maneuver_delta_v_stream =
-                                kcan::kInvalidStreamId;
-                            maneuver_node_id = new_node_id;
-                            can_set_maneuver_delta_v_cm_per_s(0);
-                            if (maneuver_node_id != 0 &&
-                                !stream_operations.add_stream(
-                                    "SpaceCenter",
-                                    "ManeuverNode_get_DeltaV",
-                                    {encode_object_argument(maneuver_node_id)},
-                                    stream_router.maneuver_delta_v_stream)) {
-                                std::printf(
-                                    "Maneuver delta-v stream unavailable\n");
-                                stream_router.maneuver_delta_v_stream =
-                                    kcan::kInvalidStreamId;
-                            }
-                        }
-                        break;
-                    }
-                    case kcan::StreamKind::ManeuverDeltaV:
-                        if (stream_is_null || stream_value.empty()) break;
-                    {
-                        double delta_v = 0.0;
-                        if (decode_vector_magnitude(stream_value, delta_v) &&
-                            delta_v >= 0.0 &&
-                            delta_v * 100.0 <= UINT32_MAX) {
-                            can_set_maneuver_delta_v_cm_per_s(
-                                static_cast<std::uint32_t>(
-                                    std::round(delta_v * 100.0)));
-                        } else {
-                            std::printf("Received invalid maneuver delta-v\n");
                         }
                         break;
                     }

@@ -232,12 +232,10 @@ int main() {
     }
     {
         kcan::VesselSession session;
-        session.flight_stream_ids = {10, 0, 11};
         session.resource_catalog.streams = {
             {12, 0, false},
             {13, 0, true},
         };
-        session.streams.maneuver_delta_v_stream = 14;
         session.active_vessel_id = 42;
         session.flight_streams_added = true;
         session.control_bridge.control_object_id = 84;
@@ -258,14 +256,11 @@ int main() {
         operations.failed_stream_id = 13;
         assert(!session.remove_vessel_streams(operations));
         assert((operations.removed_streams ==
-                std::vector<std::uint64_t>{12, 13, 14}));
-        assert(session.flight_stream_ids.empty());
+                std::vector<std::uint64_t>{12, 13}));
         assert(session.resource_catalog.streams.empty());
         assert(session.active_vessel_id == 0);
         assert(!session.flight_streams_added);
         assert(session.control_bridge.control_object_id == 0);
-        assert(session.streams.maneuver_delta_v_stream ==
-               kcan::kInvalidStreamId);
     }
     {
         std::vector<std::uint8_t> procedure_result;

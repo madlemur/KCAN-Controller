@@ -16,7 +16,8 @@ bool StreamRegistry::add(
     const StreamSpec& spec,
     const std::vector<std::vector<std::uint8_t>>& arguments,
     StreamOperations& operations,
-    std::uint64_t* stream_id_out) {
+    std::uint64_t* stream_id_out,
+    bool* rollback_succeeded) {
     std::uint64_t stream_id = kInvalidStreamId;
     if (!operations.add_stream(
             spec.service, spec.procedure, arguments, stream_id)) {
@@ -24,7 +25,10 @@ bool StreamRegistry::add(
     }
     if (spec.rate > 0.0f &&
         !operations.set_stream_rate(stream_id, spec.rate)) {
-        operations.remove_stream(stream_id);
+        const bool removed = operations.remove_stream(stream_id);
+        if (rollback_succeeded != nullptr && !removed) {
+            *rollback_succeeded = false;
+        }
         return false;
     }
     bindings_.push_back({spec, stream_id});
@@ -97,6 +101,24 @@ std::uint64_t StreamRegistry::find(FeatureKind feature) const {
         }
     }
     return kInvalidStreamId;
+}
+
+bool StreamRegistry::remove_feature(
+    FeatureKind feature,
+    StreamOperations& operations) {
+    for (std::size_t index = 0; index < bindings_.size();) {
+        if (bindings_[index].spec.feature == feature) {
+            const std::uint64_t stream_id = bindings_[index].stream_id;
+            const bool removed = operations.remove_stream(stream_id);
+            bindings_.erase(bindings_.begin() + index);
+            if (!removed) {
+                return false;
+            }
+        } else {
+            ++index;
+        }
+    }
+    return true;
 }
 
 }  // namespace kcan

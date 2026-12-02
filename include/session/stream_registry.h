@@ -26,12 +26,15 @@ public:
     bool add(const StreamSpec& spec,
              const std::vector<std::vector<std::uint8_t>>& arguments,
              StreamOperations& operations,
-             std::uint64_t* stream_id = nullptr);
+             std::uint64_t* stream_id = nullptr,
+             bool* rollback_succeeded = nullptr);
     bool remove(std::uint64_t& stream_id,
                 StreamOperations& operations);
     bool remove_all(StreamOperations& operations);
     FeatureKind route(std::uint64_t stream_id) const;
     std::uint64_t find(FeatureKind feature) const;
+    bool remove_feature(FeatureKind feature,
+                        StreamOperations& operations);
     std::size_t size() const { return bindings_.size(); }
 
 private:

@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "krpc/messages.h"
+
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -27,6 +29,7 @@ enum class FeatureKind : std::uint8_t {
     FlightVerticalSpeed,
     ControlStage,
     ControlNodes,
+    ManeuverDeltaV,
 };
 
 struct StreamSpec {
@@ -74,6 +77,16 @@ inline bool decode_double_stream(
     std::memcpy(&result, bytes, sizeof(result));
     decoded = result;
     return true;
+}
+
+inline bool decode_object_id_stream(
+    const std::vector<std::uint8_t>& value,
+    std::uint64_t& decoded) {
+    if (value.empty()) {
+        decoded = 0;
+        return false;
+    }
+    return krpc::decode_u64(value, decoded);
 }
 
 }  // namespace kcan

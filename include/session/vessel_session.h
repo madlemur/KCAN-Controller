@@ -94,12 +94,9 @@ public:
         sas_active = false;
         rcs_active = false;
         has_target = false;
-        flight_stream_ids.clear();
         resource_catalog.reset();
         control_bridge.reset();
 
-        streams.nodes_stream = kInvalidStreamId;
-        streams.maneuver_delta_v_stream = kInvalidStreamId;
         navball_streams.reset();
         resource_streams.reset();
         flight_streams.reset();
@@ -107,17 +104,9 @@ public:
 
     bool remove_vessel_streams(StreamOperations& operations) {
         bool success = true;
-        const auto remove = [&operations, &success](std::uint64_t stream_id) {
-            if (stream_id != kInvalidStreamId &&
-                !operations.remove_stream(stream_id)) {
-                success = false;
-            }
-        };
-
         success = resource_streams.remove_all(operations) && success;
         success = navball_streams.remove_all(operations) && success;
         success = flight_streams.remove_all(operations) && success;
-        remove(streams.maneuver_delta_v_stream);
         reset_vessel();
         return success;
     }
@@ -128,7 +117,6 @@ public:
     StreamRegistry flight_streams;
     ResourceCatalog resource_catalog;
     ControlBridge control_bridge;
-    std::vector<std::uint64_t> flight_stream_ids;
     std::uint64_t maneuver_node_id = 0;
     std::uint64_t active_vessel_id = 0;
     std::uint32_t last_scene =

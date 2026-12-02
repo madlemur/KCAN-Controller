@@ -15,7 +15,8 @@ class ResourceStreamFeature {
 public:
     bool configure(ResourceCatalog& catalog,
                    StreamRegistry& registry,
-                   StreamOperations& operations);
+                   StreamOperations& operations,
+                   bool* rollback_succeeded = nullptr);
 };
 
 }  // namespace features

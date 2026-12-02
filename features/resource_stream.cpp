@@ -35,7 +35,8 @@ std::vector<std::uint8_t> encode_resource_name(
 bool ResourceStreamFeature::configure(
     ResourceCatalog& catalog,
     StreamRegistry& registry,
-    StreamOperations& operations) {
+    StreamOperations& operations,
+    bool* rollback_succeeded) {
     const std::size_t checkpoint = registry.checkpoint();
     catalog.streams.clear();
     for (std::size_t index = 0;
@@ -52,10 +53,18 @@ bool ResourceStreamFeature::configure(
                      "SpaceCenter", procedure, 1.0f, false},
                     {encode_object_argument(catalog.resources_id),
                      encode_resource_name(catalog.names[index])},
-                    operations, &stream_id)) {
-                registry.rollback(checkpoint, operations);
+                    operations, &stream_id, rollback_succeeded)) {
                 catalog.streams.clear();
                 catalog.readings.clear();
+                if (rollback_succeeded != nullptr) {
+                    const bool previous_succeeded = *rollback_succeeded;
+                    const bool registry_succeeded =
+                        registry.rollback(checkpoint, operations);
+                    *rollback_succeeded =
+                        previous_succeeded && registry_succeeded;
+                } else {
+                    registry.rollback(checkpoint, operations);
+                }
                 return false;
             }
             catalog.streams.push_back(

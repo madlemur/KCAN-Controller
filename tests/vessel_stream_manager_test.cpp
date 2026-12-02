@@ -62,7 +62,6 @@ void test_required_and_optional_flight_streams() {
     assert(failed.rollback_succeeded);
     assert((operations.removed_streams ==
             std::vector<std::uint64_t>{100}));
-    assert(session.flight_stream_ids.empty());
     assert(session.flight_streams.size() == 0);
     assert(!session.flight_streams_added);
 
@@ -76,8 +75,6 @@ void test_required_and_optional_flight_streams() {
     assert(session.flight_streams_added);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 100);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 101);
-    assert((session.flight_stream_ids ==
-            std::vector<std::uint64_t>{100, 101}));
     assert((operations.arguments_by_stream[0][0] ==
             std::vector<std::uint8_t>{99}));
 
@@ -87,8 +84,6 @@ void test_required_and_optional_flight_streams() {
         session, "Flight_get_VerticalSpeed", 99,
         vertical_speed_stream, operations));
     assert(vertical_speed_stream == kcan::kInvalidStreamId);
-    assert((session.flight_stream_ids ==
-            std::vector<std::uint64_t>{100, 101}));
 
     operations.failed_add_procedure.clear();
     std::uint64_t sas_stream = kcan::kInvalidStreamId;
@@ -96,8 +91,6 @@ void test_required_and_optional_flight_streams() {
         session, "Control_get_SAS", 88,
         sas_stream, operations));
     assert(sas_stream == 102);
-    assert((session.flight_stream_ids ==
-            std::vector<std::uint64_t>{100, 101, 102}));
 }
 
 void test_resource_stream_rollback() {

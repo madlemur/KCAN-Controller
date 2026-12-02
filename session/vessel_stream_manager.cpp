@@ -28,8 +28,6 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
     std::uint64_t flight_object_id,
     StreamOperations& operations) const {
     const std::size_t checkpoint = session.flight_streams.checkpoint();
-    const std::size_t initial_stream_count =
-        session.flight_stream_ids.size();
     std::uint64_t altitude_stream = kInvalidStreamId;
     std::uint64_t speed_stream = kInvalidStreamId;
 
@@ -40,7 +38,6 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
             operations, &altitude_stream)) {
         return {false, true};
     }
-    session.flight_stream_ids.push_back(altitude_stream);
 
     if (!session.flight_streams.add(
             {kcan::FeatureKind::FlightSpeed, kcan::StreamScope::Vessel,
@@ -49,10 +46,8 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
             operations, &speed_stream)) {
         const bool rollback_succeeded =
             session.flight_streams.rollback(checkpoint, operations);
-        session.flight_stream_ids.resize(initial_stream_count);
         return {false, rollback_succeeded};
     }
-    session.flight_stream_ids.push_back(speed_stream);
 
     session.active_vessel_id = vessel_id;
     session.flight_streams_added = true;
@@ -71,18 +66,18 @@ bool VesselStreamManager::add_optional_stream(
             operations, &stream_id)) {
         return false;
     }
-    session.flight_stream_ids.push_back(stream_id);
     return true;
 }
 
 StreamSetupResult VesselStreamManager::add_resource_streams(
     VesselSession& session, StreamOperations& operations) const {
     kcan::features::ResourceStreamFeature feature;
+    bool rollback_succeeded = true;
     const bool ready =
         feature.configure(session.resource_catalog,
                           session.resource_streams,
-                          operations);
-    return {ready, ready};
+                          operations, &rollback_succeeded);
+    return {ready, rollback_succeeded};
 }
 
 }  // namespace kcan

@@ -17,8 +17,6 @@ enum class StreamKind : std::uint8_t {
     Unknown,
     Scene,
     ActiveVessel,
-    Nodes,
-    ManeuverDeltaV,
 };
 
 class StreamRouter {
@@ -26,23 +24,17 @@ public:
     void reset() {
         scene_stream = kInvalidStreamId;
         active_vessel_stream = kInvalidStreamId;
-        nodes_stream = kInvalidStreamId;
-        maneuver_delta_v_stream = kInvalidStreamId;
     }
 
     StreamKind route(std::uint64_t stream_id) const {
         if (stream_id == kInvalidStreamId) return StreamKind::Unknown;
         if (stream_id == scene_stream) return StreamKind::Scene;
         if (stream_id == active_vessel_stream) return StreamKind::ActiveVessel;
-        if (stream_id == nodes_stream) return StreamKind::Nodes;
-        if (stream_id == maneuver_delta_v_stream) return StreamKind::ManeuverDeltaV;
         return StreamKind::Unknown;
     }
 
     std::uint64_t scene_stream = kInvalidStreamId;
     std::uint64_t active_vessel_stream = kInvalidStreamId;
-    std::uint64_t nodes_stream = kInvalidStreamId;
-    std::uint64_t maneuver_delta_v_stream = kInvalidStreamId;
 };
 
 }  // namespace kcan
