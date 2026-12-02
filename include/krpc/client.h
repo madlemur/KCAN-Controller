@@ -17,9 +17,20 @@ namespace krpc {
 
 class RpcClient {
 public:
+    enum class InvokeStatus {
+        Pending,
+        Complete,
+        Failed,
+    };
+
     RpcClient(ByteStream& stream, Clock& clock);
 
     void reset();
+    bool begin_invoke_calls(
+        const std::vector<std::vector<std::uint8_t>>& calls,
+        std::uint32_t timeout_ms = 5000);
+    InvokeStatus poll_invoke_calls(
+        std::vector<std::uint8_t>& response);
     bool invoke_calls(const std::vector<std::vector<std::uint8_t>>& calls,
                       std::vector<std::uint8_t>& response,
                       std::uint32_t timeout_ms = 5000);
@@ -50,6 +61,10 @@ private:
     std::deque<std::vector<std::uint8_t>> stream_updates_;
     DisconnectInfo disconnect_info_;
     bool has_disconnect_ = false;
+    bool invoke_pending_ = false;
+    std::uint64_t pending_request_id_ = 0;
+    std::uint32_t pending_started_ms_ = 0;
+    std::uint32_t pending_timeout_ms_ = 0;
 };
 
 }  // namespace krpc

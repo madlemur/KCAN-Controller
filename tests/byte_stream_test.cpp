@@ -133,6 +133,30 @@ void test_server_disconnect(FakeByteStream& stream,
     assert(!client.take_disconnect(disconnect));
 }
 
+void test_pending_invoke(FakeByteStream& stream, FakeClock& clock,
+                         krpc::RpcClient& client) {
+    stream.reconnect();
+    const std::uint32_t start_ms = clock.now;
+    assert(client.begin_invoke_calls({{0x05}}, 100));
+
+    std::vector<std::uint8_t> response;
+    assert(client.poll_invoke_calls(response) ==
+           krpc::RpcClient::InvokeStatus::Pending);
+    assert(client.poll_invoke_calls(response) ==
+           krpc::RpcClient::InvokeStatus::Pending);
+
+    stream.incoming.push_back(make_response(4));
+    assert(client.poll_invoke_calls(response) ==
+           krpc::RpcClient::InvokeStatus::Pending);
+
+    stream.incoming.push_back(make_response(5));
+    assert(client.poll_invoke_calls(response) ==
+           krpc::RpcClient::InvokeStatus::Complete);
+    assert(response == make_response(5));
+    assert(stream.sent_messages.size() == 4);
+    assert(clock.now == start_ms);
+}
+
 }  // namespace
 
 int main() {
@@ -144,4 +168,5 @@ int main() {
     test_closed_link(stream, clock, client);
     test_reconnect(stream, client);
     test_server_disconnect(stream, clock, client);
+    test_pending_invoke(stream, clock, client);
 }

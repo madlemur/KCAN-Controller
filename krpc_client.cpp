@@ -21,6 +21,7 @@ void RpcClient::reset() {
     stream_updates_.clear();
     disconnect_info_ = {};
     has_disconnect_ = false;
+    invoke_pending_ = false;
 }
 
 std::vector<std::uint8_t> RpcClient::encode_request(
@@ -54,35 +55,40 @@ std::vector<std::uint8_t> RpcClient::encode_procedure_call(
     return call;
 }
 
-bool RpcClient::invoke_calls(
+bool RpcClient::begin_invoke_calls(
     const std::vector<std::vector<std::uint8_t>>& calls,
-    std::vector<std::uint8_t>& response,
     std::uint32_t timeout_ms) {
-    if (calls.empty()) {
+    if (calls.empty() || invoke_pending_) {
         return false;
     }
     if (!send_calls(calls)) {
         return false;
     }
-    const std::uint64_t request_id = next_request_id_ - 1;
+    invoke_pending_ = true;
+    pending_request_id_ = next_request_id_ - 1;
+    pending_started_ms_ = clock_.now_ms();
+    pending_timeout_ms_ = timeout_ms;
+    return true;
+}
 
-    const std::uint32_t start_ms = clock_.now_ms();
-    while (!stream_.is_closed() &&
-           clock_.now_ms() - start_ms < timeout_ms) {
-        std::vector<std::uint8_t> received;
-        if (!stream_.receive(received)) {
-            const std::uint32_t elapsed_ms =
-                clock_.now_ms() - start_ms;
-            const std::uint32_t remaining_ms = timeout_ms - elapsed_ms;
-            clock_.sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
-            continue;
-        }
+RpcClient::InvokeStatus RpcClient::poll_invoke_calls(
+    std::vector<std::uint8_t>& response) {
+    if (!invoke_pending_) {
+        return InvokeStatus::Failed;
+    }
+    if (stream_.is_closed()) {
+        invoke_pending_ = false;
+        return InvokeStatus::Failed;
+    }
 
+    std::vector<std::uint8_t> received;
+    if (stream_.receive(received)) {
         DisconnectInfo disconnect;
         if (parse_disconnect(received, disconnect)) {
             disconnect_info_ = std::move(disconnect);
             has_disconnect_ = true;
-            return false;
+            invoke_pending_ = false;
+            return InvokeStatus::Failed;
         }
 
         const std::uint8_t* nested = nullptr;
@@ -93,18 +99,49 @@ bool RpcClient::invoke_calls(
                     std::vector<std::uint8_t>(nested,
                                                nested + nested_length),
                     response_id) ||
-                response_id != request_id) {
-                continue;
+                response_id != pending_request_id_) {
+                return InvokeStatus::Pending;
             }
             response = std::move(received);
-            return true;
+            invoke_pending_ = false;
+            return InvokeStatus::Complete;
         }
 
         if (find_nested_field(received, 3, nested, nested_length)) {
             stream_updates_.push_back(std::move(received));
         }
     }
-    return false;
+
+    if (clock_.now_ms() - pending_started_ms_ >= pending_timeout_ms_) {
+        invoke_pending_ = false;
+        return InvokeStatus::Failed;
+    }
+    return InvokeStatus::Pending;
+}
+
+bool RpcClient::invoke_calls(
+    const std::vector<std::vector<std::uint8_t>>& calls,
+    std::vector<std::uint8_t>& response,
+    std::uint32_t timeout_ms) {
+    if (!begin_invoke_calls(calls, timeout_ms)) {
+        return false;
+    }
+    while (true) {
+        const InvokeStatus status = poll_invoke_calls(response);
+        if (status == InvokeStatus::Complete) {
+            return true;
+        }
+        if (status == InvokeStatus::Failed) {
+            return false;
+        }
+        const std::uint32_t elapsed_ms =
+            clock_.now_ms() - pending_started_ms_;
+        const std::uint32_t remaining_ms =
+            elapsed_ms < pending_timeout_ms_
+                ? pending_timeout_ms_ - elapsed_ms
+                : 0;
+        clock_.sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
+    }
 }
 
 bool RpcClient::send_calls(
