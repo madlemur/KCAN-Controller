@@ -1000,6 +1000,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                     }
                     const kcan::FeatureKind resource_feature =
                         feature_host.route_resource(stream_id, session);
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
                     if (resource_feature == kcan::FeatureKind::ResourceAmount ||
                         resource_feature == kcan::FeatureKind::ResourceCapacity) {
                         if (!session.should_process_flight_streams()) continue;
@@ -1036,8 +1037,10 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+#endif
                     const kcan::FeatureKind flight_feature =
                         feature_host.route_flight(stream_id, session);
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
                     if (flight_feature == kcan::FeatureKind::FlightAltitude ||
                         flight_feature == kcan::FeatureKind::FlightSpeed ||
                         flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
@@ -1073,6 +1076,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+#endif
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
                     if (flight_feature == kcan::FeatureKind::ControlStage) {
                         if (stream_is_null || stream_value.empty()) continue;
                         const std::uint64_t stage = decode_u64(stream_value);
@@ -1082,6 +1087,8 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+#endif
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
                     if (flight_feature == kcan::FeatureKind::ControlNodes) {
                         std::uint64_t new_node_id = 0;
                         if (!stream_is_null && !stream_value.empty() &&
@@ -1130,6 +1137,7 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         continue;
                     }
+#endif
 
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:

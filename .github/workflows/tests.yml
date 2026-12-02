@@ -18,3 +18,5 @@ jobs:
         run: python3 scripts/validate_krpc_fixtures.py
       - name: Check source compile metadata
         run: python3 scripts/check_compile_metadata.py
+      - name: Check optional feature configuration
+        run: python3 scripts/check_feature_options.py
