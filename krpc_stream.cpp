@@ -821,8 +821,10 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         const std::uint32_t now_ms =
             to_ms_since_boot(get_absolute_time());
         if (session_state.state() == kcan::KrpcSessionState::Backoff) {
-            if (!session_state.backoff_elapsed(now_ms)) {
-                sleep_ms(10);
+            const std::uint32_t remaining_ms =
+                session_state.backoff_remaining_ms(now_ms);
+            if (remaining_ms != 0) {
+                sleep_ms(remaining_ms < 10 ? remaining_ms : 10);
                 continue;
             }
             session_state.begin_connecting();

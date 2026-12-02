@@ -33,4 +33,12 @@ int main() {
 
     session.on_tcp_connect_attempt();
     assert(session.state() == kcan::KrpcSessionState::Connecting);
+
+    session.on_tcp_connected();
+    session.on_handshake_failed(100);
+    assert(session.state() == kcan::KrpcSessionState::Backoff);
+    assert(session.backoff_remaining_ms(5100) == 0);
+
+    session.on_running_link_lost(4294967295U - 100U);
+    assert(session.backoff_remaining_ms(4799) == 100);
 }

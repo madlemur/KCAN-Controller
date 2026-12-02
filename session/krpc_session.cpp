@@ -20,7 +20,6 @@ void KrpcSession::on_tcp_connected() {
 
 void KrpcSession::on_tcp_connect_failed(std::uint32_t now_ms) {
     backoff_started_ms_ = now_ms;
-    backoff_until_ms_ = now_ms + kBackoffMs;
     state_ = KrpcSessionState::Backoff;
 }
 
@@ -30,13 +29,11 @@ void KrpcSession::on_handshake_accepted() {
 
 void KrpcSession::on_handshake_failed(std::uint32_t now_ms) {
     backoff_started_ms_ = now_ms;
-    backoff_until_ms_ = now_ms + kBackoffMs;
     state_ = KrpcSessionState::Backoff;
 }
 
 void KrpcSession::on_subscribe_failed(std::uint32_t now_ms) {
     backoff_started_ms_ = now_ms;
-    backoff_until_ms_ = now_ms + kBackoffMs;
     state_ = KrpcSessionState::Backoff;
 }
 
@@ -46,19 +43,28 @@ void KrpcSession::on_subscribe_complete() {
 
 void KrpcSession::on_running_link_lost(std::uint32_t now_ms) {
     backoff_started_ms_ = now_ms;
-    backoff_until_ms_ = now_ms + kBackoffMs;
     state_ = KrpcSessionState::Backoff;
 }
 
-bool KrpcSession::backoff_elapsed(std::uint32_t now_ms) const {
+std::uint32_t KrpcSession::backoff_remaining_ms(
+    std::uint32_t now_ms) const {
     if (state_ != KrpcSessionState::Backoff) {
-        return false;
+        return 0;
     }
-    return now_ms - backoff_started_ms_ >= kBackoffMs;
+    const std::uint32_t elapsed_ms =
+        now_ms - backoff_started_ms_;
+    if (elapsed_ms >= kBackoffMs) {
+        return 0;
+    }
+    return kBackoffMs - elapsed_ms;
+}
+
+bool KrpcSession::backoff_elapsed(std::uint32_t now_ms) const {
+    return backoff_remaining_ms(now_ms) == 0 &&
+           state_ == KrpcSessionState::Backoff;
 }
 
 void KrpcSession::begin_connecting() {
-    backoff_until_ms_ = 0;
     backoff_started_ms_ = 0;
     state_ = KrpcSessionState::Connecting;
 }

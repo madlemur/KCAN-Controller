@@ -29,13 +29,11 @@ public:
     void on_subscribe_complete();
     void on_running_link_lost(std::uint32_t now_ms);
     bool backoff_elapsed(std::uint32_t now_ms) const;
+    std::uint32_t backoff_remaining_ms(std::uint32_t now_ms) const;
     void begin_connecting();
-
-    std::uint32_t backoff_until_ms() const { return backoff_until_ms_; }
 
 private:
     KrpcSessionState state_ = KrpcSessionState::Connecting;
-    std::uint32_t backoff_until_ms_ = 0;
     std::uint32_t backoff_started_ms_ = 0;
 };
 
