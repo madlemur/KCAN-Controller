@@ -83,19 +83,20 @@ void test_required_and_optional_flight_streams() {
             std::vector<std::uint8_t>{99}));
 
     operations.failed_add_procedure = "Flight_get_VerticalSpeed";
+    std::uint64_t vertical_speed_stream = kcan::kInvalidStreamId;
     assert(!manager.add_optional_stream(
         session, "Flight_get_VerticalSpeed", 99,
-        session.streams.vertical_speed_stream, operations));
-    assert(session.streams.vertical_speed_stream ==
-           kcan::kInvalidStreamId);
+        vertical_speed_stream, operations));
+    assert(vertical_speed_stream == kcan::kInvalidStreamId);
     assert((session.flight_stream_ids ==
             std::vector<std::uint64_t>{100, 101}));
 
     operations.failed_add_procedure.clear();
+    std::uint64_t sas_stream = kcan::kInvalidStreamId;
     assert(manager.add_optional_stream(
         session, "Control_get_SAS", 88,
-        session.streams.sas_stream, operations));
-    assert(session.streams.sas_stream == 102);
+        sas_stream, operations));
+    assert(sas_stream == 102);
     assert((session.flight_stream_ids ==
             std::vector<std::uint64_t>{100, 101, 102}));
 }

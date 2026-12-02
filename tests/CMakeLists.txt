@@ -12,6 +12,7 @@ add_executable(kcan_protocol_test
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../can_tx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../can_rx.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
 )
 target_include_directories(kcan_protocol_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
@@ -93,9 +94,23 @@ add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)
 add_executable(kcan_vessel_stream_manager_test
     vessel_stream_manager_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
 )
 target_include_directories(kcan_vessel_stream_manager_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_vessel_stream_manager_test
     COMMAND kcan_vessel_stream_manager_test)
+
+add_executable(kcan_navball_status_feature_test
+    navball_status_feature_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
+target_include_directories(kcan_navball_status_feature_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_navball_status_feature_test
+    COMMAND kcan_navball_status_feature_test)

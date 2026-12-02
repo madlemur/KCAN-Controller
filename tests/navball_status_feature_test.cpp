@@ -1,0 +1,88 @@
+/*
+ * Host tests for the navball-status kRPC feature.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "features/navball_status.h"
+
+#include "krpc/wire.h"
+
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+class FakeStreamOperations final : public kcan::StreamOperations {
+public:
+    bool add_stream(
+        const char* service, const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
+        std::uint64_t& stream_id) override {
+        added.emplace_back(service, procedure);
+        argument_counts.push_back(arguments.size());
+        stream_id = next_stream_id++;
+        return true;
+    }
+
+    bool remove_stream(std::uint64_t stream_id) override {
+        removed.push_back(stream_id);
+        return true;
+    }
+
+    bool set_stream_rate(std::uint64_t, float) override {
+        return true;
+    }
+
+    std::uint64_t next_stream_id = 200;
+    std::vector<std::pair<std::string, std::string>> added;
+    std::vector<std::size_t> argument_counts;
+    std::vector<std::uint64_t> removed;
+};
+
+void test_configuration_and_routing() {
+    kcan::StreamRegistry registry;
+    FakeStreamOperations operations;
+    kcan::features::NavballStatusFeature feature;
+
+    assert(feature.configure(88, 42, registry, operations));
+    assert(registry.size() == 3);
+    assert(registry.route(200) == kcan::FeatureKind::NavballSAS);
+    assert(registry.route(201) == kcan::FeatureKind::NavballRCS);
+    assert(registry.route(202) == kcan::FeatureKind::NavballTarget);
+    assert(registry.route(999) == kcan::FeatureKind::Unknown);
+    const std::vector<std::size_t> expected_counts{1, 1, 1};
+    assert(operations.argument_counts == expected_counts);
+    assert(operations.added[0].second == "Control_get_SAS");
+    assert(operations.added[1].second == "Control_get_RCS");
+    assert(operations.added[2].second == "Vessel_get_Target");
+
+    assert(registry.remove_all(operations));
+    const std::vector<std::uint64_t> expected_removed{200, 201, 202};
+    assert(operations.removed == expected_removed);
+    assert(registry.size() == 0);
+}
+
+void test_decoding() {
+    kcan::features::NavballStatusFeature feature;
+
+    const kcan::features::NavballStatusUpdate enabled =
+        feature.decode(kcan::FeatureKind::NavballSAS, {1}, false);
+    assert(enabled.valid && enabled.active);
+
+    const kcan::features::NavballStatusUpdate disabled =
+        feature.decode(kcan::FeatureKind::NavballRCS, {0}, false);
+    assert(disabled.valid && !disabled.active);
+
+    const kcan::features::NavballStatusUpdate nulled =
+        feature.decode(kcan::FeatureKind::NavballTarget, {}, true);
+    assert(nulled.valid && !nulled.active);
+}
+
+}  // namespace
+
+int main() {
+    test_configuration_and_routing();
+    test_decoding();
+}

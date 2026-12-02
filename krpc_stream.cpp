@@ -18,6 +18,7 @@
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "session/vessel_stream_manager.h"
+#include "features/navball_status.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
 #include "app/wifi_link.h"
@@ -677,12 +678,6 @@ bool configure_vessel(kcan::VesselSession& session,
         std::printf("Failed to obtain vessel control interface\n");
     }
     if (control.control_object_id != 0) {
-        add_optional_stream("Control_get_SAS",
-                            control.control_object_id,
-                            streams.sas_stream);
-        add_optional_stream("Control_get_RCS",
-                            control.control_object_id,
-                            streams.rcs_stream);
         add_optional_stream("Control_get_CurrentStage",
                             control.control_object_id,
                             streams.stage_stream);
@@ -690,8 +685,12 @@ bool configure_vessel(kcan::VesselSession& session,
                             control.control_object_id,
                             streams.nodes_stream);
     }
-    add_optional_stream("Vessel_get_Target", vessel_id,
-                        streams.target_stream);
+    kcan::features::NavballStatusFeature navball_status_feature;
+    if (!navball_status_feature.configure(
+            control.control_object_id, vessel_id,
+            session.navball_streams, operations)) {
+        std::printf("One or more navball status streams unavailable\n");
+    }
 
     std::vector<std::string> names;
     if (!load_resource_names(vessel_id,
@@ -955,6 +954,30 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                     }
 
+                    const kcan::FeatureKind navball_feature =
+                        session.navball_streams.route(stream_id);
+                    if (navball_feature != kcan::FeatureKind::Unknown) {
+                        kcan::features::NavballStatusFeature navball_feature_handler;
+                        const kcan::features::NavballStatusUpdate update =
+                            navball_feature_handler.decode(
+                                navball_feature, stream_value, stream_is_null);
+                        if (update.valid) {
+                            if (navball_feature == kcan::FeatureKind::NavballSAS) {
+                                sas_active = update.active;
+                            } else if (navball_feature ==
+                                       kcan::FeatureKind::NavballRCS) {
+                                rcs_active = update.active;
+                            } else {
+                                has_target = update.active;
+                            }
+                            session.set_navball_status(
+                                sas_active, rcs_active, has_target);
+                            can_set_navball_status(
+                                {sas_active, rcs_active, has_target});
+                        }
+                        continue;
+                    }
+
                     switch (stream_router.route(stream_id)) {
                     case kcan::StreamKind::Scene:
                         if (stream_is_null || stream_value.empty()) break;
@@ -996,31 +1019,6 @@ void krpc_stream_task(const char* host, unsigned short port) {
                         }
                         break;
                     }
-                    case kcan::StreamKind::SAS:
-                        if (stream_is_null || stream_value.empty()) break;
-                        sas_active = decode_u64(stream_value) != 0;
-                        session.set_navball_status(
-                            sas_active, rcs_active, has_target);
-                        can_set_navball_status(
-                            {sas_active, rcs_active, has_target});
-                        break;
-                    case kcan::StreamKind::RCS:
-                        if (stream_is_null || stream_value.empty()) break;
-                        rcs_active = decode_u64(stream_value) != 0;
-                        session.set_navball_status(
-                            sas_active, rcs_active, has_target);
-                        can_set_navball_status(
-                            {sas_active, rcs_active, has_target});
-                        break;
-                    case kcan::StreamKind::Target:
-                        has_target = !stream_is_null &&
-                                     !stream_value.empty() &&
-                                     decode_u64(stream_value) != 0;
-                        session.set_navball_status(
-                            sas_active, rcs_active, has_target);
-                        can_set_navball_status(
-                            {sas_active, rcs_active, has_target});
-                        break;
                     case kcan::StreamKind::VerticalSpeed:
                         if (stream_is_null || stream_value.empty()) break;
                     {

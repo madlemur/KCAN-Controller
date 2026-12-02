@@ -8,6 +8,7 @@
 #include "resource_catalog.h"
 #include "stream_operations.h"
 #include "stream_router.h"
+#include "stream_registry.h"
 
 #include <cstdint>
 #include <limits>
@@ -100,13 +101,11 @@ public:
         streams.altitude_stream = kInvalidStreamId;
         streams.speed_stream = kInvalidStreamId;
         streams.vertical_speed_stream = kInvalidStreamId;
-        streams.sas_stream = kInvalidStreamId;
-        streams.rcs_stream = kInvalidStreamId;
-        streams.target_stream = kInvalidStreamId;
         streams.stage_stream = kInvalidStreamId;
         streams.nodes_stream = kInvalidStreamId;
         streams.maneuver_delta_v_stream = kInvalidStreamId;
         streams.resource_streams.clear();
+        navball_streams.reset();
     }
 
     bool remove_vessel_streams(StreamOperations& operations) {
@@ -121,6 +120,7 @@ public:
         for (const ResourceStream& stream : resource_catalog.streams) {
             remove(stream.stream_id);
         }
+        success = navball_streams.remove_all(operations) && success;
         remove(streams.maneuver_delta_v_stream);
         for (const std::uint64_t stream_id : flight_stream_ids) {
             remove(stream_id);
@@ -130,6 +130,7 @@ public:
     }
 
     StreamRouter streams;
+    StreamRegistry navball_streams;
     ResourceCatalog resource_catalog;
     ControlBridge control_bridge;
     std::vector<std::uint64_t> flight_stream_ids;
