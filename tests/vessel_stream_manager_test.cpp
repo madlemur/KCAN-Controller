@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "session/vessel_stream_manager.h"
+#include "can_controller.h"
 
 #include <cassert>
 #include <cstdint>
@@ -165,6 +166,8 @@ void test_zero_stream_id_lifecycle() {
 }
 
 }  // namespace
+
+bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
 
 int main() {
     test_required_and_optional_flight_streams();

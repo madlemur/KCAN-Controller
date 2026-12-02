@@ -6,7 +6,6 @@
 #include "kcan/protocol.h"
 #include "krpc/wire.h"
 #include "krpc/messages.h"
-#include "session/stream_router.h"
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "can/flight_state.h"
@@ -338,14 +337,6 @@ int main() {
         krpc::append_u32(inf_bytes, inf_bits);
         float decoded_inf = 0.0f;
         assert(!krpc::decode_float(inf_bytes, decoded_inf));
-    }
-    {
-        kcan::StreamRouter router;
-        router.scene_stream = 0;
-        assert(router.route(0) == kcan::StreamKind::Scene);
-        assert(router.route(30) == kcan::StreamKind::Unknown);
-        router.reset();
-        assert(router.route(0) == kcan::StreamKind::Unknown);
     }
     {
         std::vector<std::uint8_t> envelope;

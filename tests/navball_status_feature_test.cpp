@@ -7,6 +7,7 @@
 #include "session/feature_host.h"
 
 #include "krpc/wire.h"
+#include "can_controller.h"
 
 #include <cassert>
 #include <cstdint>
@@ -47,6 +48,8 @@ void test_configuration_and_routing() {
     kcan::StreamRegistry registry;
     FakeStreamOperations operations;
     kcan::features::NavballStatusFeature feature;
+    kcan::VesselSession session;
+    kcan::FeatureHost host;
 
     assert(feature.configure(88, 42, registry, operations));
     assert(registry.size() == 3);
@@ -64,6 +67,19 @@ void test_configuration_and_routing() {
     const std::vector<std::uint64_t> expected_removed{200, 201, 202};
     assert(operations.removed == expected_removed);
     assert(registry.size() == 0);
+
+    operations.next_stream_id = 300;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
+         "KRPC", "get_GameScene", 0.0f, false},
+        {}, operations));
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::ActiveVessel, kcan::StreamScope::Scene,
+         "SpaceCenter", "get_ActiveVessel", 0.0f, false},
+        {}, operations));
+    assert(host.route(300, session) == kcan::FeatureKind::Scene);
+    assert(host.route(301, session) ==
+           kcan::FeatureKind::ActiveVessel);
 }
 
 void test_decoding() {
@@ -114,6 +130,14 @@ void test_resource_feature() {
 }
 
 }  // namespace
+
+void can_set_navball_status(const kcan::NavballStatus&) {}
+bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
+void can_set_flight_altitude(std::uint32_t) {}
+void can_set_flight_speed(std::uint32_t) {}
+void can_set_flight_vertical_speed(std::int32_t) {}
+void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
+void can_set_current_stage(std::uint8_t) {}
 
 int main() {
     test_configuration_and_routing();

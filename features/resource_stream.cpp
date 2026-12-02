@@ -5,7 +5,7 @@
 #include "features/resource_stream.h"
 
 #include "krpc/wire.h"
-#include "session/stream_router.h"
+#include "can_controller.h"
 
 #include <string>
 #include <vector>
@@ -72,6 +72,47 @@ bool ResourceStreamFeature::configure(
         }
     }
     return true;
+}
+
+bool ResourceStreamFeature::handle(
+    FeatureKind feature,
+    std::uint64_t stream_id,
+    const std::vector<std::uint8_t>& value,
+    VesselSession& session) const {
+    if (feature != FeatureKind::ResourceAmount &&
+        feature != FeatureKind::ResourceCapacity) {
+        return false;
+    }
+    if (!session.should_process_flight_streams()) return true;
+    float resource_value = 0.0f;
+    if (!krpc::decode_float(value, resource_value)) {
+        std::printf("Received invalid vessel resource value\n");
+        return false;
+    }
+    for (const ResourceStream& resource_stream :
+         session.resource_catalog.streams) {
+        if (stream_id != resource_stream.stream_id ||
+            resource_stream.resource_index >=
+                session.resource_catalog.readings.size()) {
+            continue;
+        }
+        if (session.set_resource_value(
+                resource_stream.resource_index,
+                resource_stream.is_capacity, resource_value)) {
+            ResourceReading& reading =
+                session.resource_catalog.readings[
+                    resource_stream.resource_index];
+            const kcan::ResourceValue published = {
+                static_cast<std::uint16_t>(
+                    resource_stream.resource_index + 1),
+                reading.amount,
+                reading.capacity,
+            };
+            can_publish_resource_value(published);
+        }
+        return true;
+    }
+    return false;
 }
 
 }  // namespace features

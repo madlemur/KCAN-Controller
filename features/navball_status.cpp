@@ -6,6 +6,7 @@
 
 #include "krpc/messages.h"
 #include "krpc/wire.h"
+#include "can_controller.h"
 
 namespace kcan {
 namespace features {
@@ -67,6 +68,28 @@ NavballStatusUpdate NavballStatusFeature::decode(
         return {false, false};
     }
     return {true, decoded != 0};
+}
+
+bool NavballStatusFeature::handle(
+    FeatureKind feature,
+    const std::vector<std::uint8_t>& value,
+    bool stream_is_null,
+    VesselSession& session) const {
+    const NavballStatusUpdate update =
+        decode(feature, value, stream_is_null);
+    if (!update.valid) return false;
+    if (feature == FeatureKind::NavballSAS) {
+        session.sas_active = update.active;
+    } else if (feature == FeatureKind::NavballRCS) {
+        session.rcs_active = update.active;
+    } else {
+        session.has_target = update.active;
+    }
+    session.set_navball_status(
+        session.sas_active, session.rcs_active, session.has_target);
+    can_set_navball_status(
+        {session.sas_active, session.rcs_active, session.has_target});
+    return true;
 }
 
 }  // namespace features

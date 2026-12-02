@@ -96,6 +96,7 @@ add_executable(kcan_vessel_stream_manager_test
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
 target_include_directories(kcan_vessel_stream_manager_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
@@ -116,6 +117,7 @@ add_executable(kcan_navball_status_feature_test
 )
 target_include_directories(kcan_navball_status_feature_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_navball_status_feature_test
     COMMAND kcan_navball_status_feature_test)
@@ -129,6 +131,7 @@ add_executable(kcan_telemetry_feature_test
 )
 target_include_directories(kcan_telemetry_feature_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_telemetry_feature_test
     COMMAND kcan_telemetry_feature_test)

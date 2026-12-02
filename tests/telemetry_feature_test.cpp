@@ -5,6 +5,7 @@
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
 #include "krpc/wire.h"
+#include "can_controller.h"
 
 #include <cassert>
 #include <cstdint>
@@ -38,6 +39,12 @@ std::vector<std::uint8_t> encode_double(double value) {
 }
 
 }  // namespace
+
+void can_set_flight_altitude(std::uint32_t) {}
+void can_set_flight_speed(std::uint32_t) {}
+void can_set_flight_vertical_speed(std::int32_t) {}
+void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
+void can_set_current_stage(std::uint8_t) {}
 
 int main() {
     kcan::VesselSession vessel;

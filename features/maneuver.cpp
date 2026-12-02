@@ -6,6 +6,9 @@
 
 #include "krpc/wire.h"
 #include "krpc/messages.h"
+#include "can_controller.h"
+
+#include <cmath>
 
 namespace kcan {
 namespace features {
@@ -52,17 +55,13 @@ ManeuverUpdate ManeuverFeature::decode(
             update.valid = true;
             update.stage = stage;
         }
-        return update;
-    }
-    if (feature == FeatureKind::ControlNodes) {
+    } else if (feature == FeatureKind::ControlNodes) {
         std::uint64_t node = 0;
         if (value.empty() || krpc::decode_u64(value, node)) {
             update.valid = true;
             update.node_id = node;
         }
-        return update;
-    }
-    if (feature == FeatureKind::ManeuverDeltaV) {
+    } else if (feature == FeatureKind::ManeuverDeltaV) {
         double magnitude = 0.0;
         if (krpc::decode_vector_magnitude(value, magnitude)) {
             update.valid = true;
@@ -70,6 +69,67 @@ ManeuverUpdate ManeuverFeature::decode(
         }
     }
     return update;
+}
+
+bool ManeuverFeature::handle(
+    FeatureKind feature,
+    const std::vector<std::uint8_t>& value,
+    bool stream_is_null,
+    VesselSession& session,
+    StreamOperations& operations) const {
+    if (feature == FeatureKind::ControlStage) {
+        const ManeuverUpdate update =
+            decode(feature, value, stream_is_null);
+        if (update.valid && update.stage <= UINT8_MAX) {
+            can_set_current_stage(static_cast<std::uint8_t>(update.stage));
+        }
+        return update.valid;
+    }
+    if (feature == FeatureKind::ControlNodes) {
+        std::uint64_t new_node_id = 0;
+        if (!stream_is_null && !value.empty() &&
+            !krpc::decode_first_object_id(value, new_node_id)) {
+            std::printf("Received invalid maneuver node list\n");
+            return false;
+        }
+        if (session.set_maneuver_node(new_node_id)) {
+            if (!session.flight_streams.remove_feature(
+                    FeatureKind::ManeuverDeltaV, operations)) {
+                std::printf("Failed to replace maneuver delta-v stream\n");
+            }
+            session.maneuver_node_id = new_node_id;
+            can_set_maneuver_delta_v_cm_per_s(0);
+            if (session.maneuver_node_id != 0) {
+                std::uint64_t delta_v_stream = kInvalidStreamId;
+                std::vector<std::uint8_t> argument =
+                    encode_object_argument(session.maneuver_node_id);
+                if (!session.flight_streams.add(
+                        {FeatureKind::ManeuverDeltaV,
+                         StreamScope::Vessel,
+                         "SpaceCenter",
+                         "ManeuverNode_get_DeltaV",
+                         0.0f, false},
+                        {argument}, operations, &delta_v_stream)) {
+                    std::printf("Maneuver delta-v stream unavailable\n");
+                }
+            }
+        }
+        return true;
+    }
+    if (feature == FeatureKind::ManeuverDeltaV) {
+        const ManeuverUpdate update =
+            decode(feature, value, stream_is_null);
+        if (update.valid &&
+            update.delta_v >= 0.0 &&
+            update.delta_v * 100.0 <= UINT32_MAX) {
+            can_set_maneuver_delta_v_cm_per_s(
+                static_cast<std::uint32_t>(
+                    std::round(update.delta_v * 100.0)));
+            return true;
+        }
+        std::printf("Received invalid maneuver delta-v\n");
+    }
+    return false;
 }
 
 }  // namespace features

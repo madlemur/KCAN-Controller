@@ -4,8 +4,6 @@
  */
 #include "session/stream_registry.h"
 
-#include "session/stream_router.h"
-
 namespace kcan {
 
 void StreamRegistry::reset() {

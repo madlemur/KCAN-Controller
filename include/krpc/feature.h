@@ -8,9 +8,13 @@
 
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace kcan {
+
+constexpr std::uint64_t kInvalidStreamId =
+    std::numeric_limits<std::uint64_t>::max();
 
 enum class StreamScope : std::uint8_t {
     Scene,
@@ -19,6 +23,8 @@ enum class StreamScope : std::uint8_t {
 
 enum class FeatureKind : std::uint8_t {
     Unknown,
+    Scene,
+    ActiveVessel,
     NavballSAS,
     NavballRCS,
     NavballTarget,

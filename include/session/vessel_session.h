@@ -7,7 +7,6 @@
 #include "control_bridge.h"
 #include "resource_catalog.h"
 #include "stream_operations.h"
-#include "stream_router.h"
 #include "stream_registry.h"
 
 #include <cstdint>
@@ -111,7 +110,7 @@ public:
         return success;
     }
 
-    StreamRouter streams;
+    StreamRegistry session_streams;
     StreamRegistry navball_streams;
     StreamRegistry resource_streams;
     StreamRegistry flight_streams;

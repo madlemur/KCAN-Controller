@@ -30,6 +30,11 @@ public:
         FeatureKind feature,
         const std::vector<std::uint8_t>& value,
         bool stream_is_null) const;
+    bool handle(FeatureKind feature,
+                const std::vector<std::uint8_t>& value,
+                bool stream_is_null,
+                VesselSession& session,
+                StreamOperations& operations) const;
 };
 
 }  // namespace features

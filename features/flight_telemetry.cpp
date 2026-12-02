@@ -6,6 +6,10 @@
 
 #include "krpc/wire.h"
 #include "krpc/messages.h"
+#include "can_controller.h"
+
+#include <cmath>
+#include <limits>
 
 #include <limits>
 
@@ -82,6 +86,40 @@ FlightTelemetryUpdate FlightTelemetryFeature::decode(
         return {true, FlightTelemetryUpdate::Kind::Speed, decoded};
     }
     return {true, FlightTelemetryUpdate::Kind::VerticalSpeed, decoded};
+}
+
+bool FlightTelemetryFeature::handle(
+    FeatureKind feature,
+    const std::vector<std::uint8_t>& value,
+    bool stream_is_null,
+    VesselSession& session) const {
+    const FlightTelemetryUpdate update =
+        decode(feature, value, stream_is_null);
+    if (!update.valid) return false;
+    if (update.kind == FlightTelemetryUpdate::Kind::Altitude &&
+        session.should_process_flight_streams()) {
+        const double altitude_cm = update.value * 100.0;
+        if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
+            can_set_flight_altitude(
+                static_cast<std::uint32_t>(altitude_cm));
+        }
+    } else if (update.kind == FlightTelemetryUpdate::Kind::Speed &&
+               session.should_process_flight_streams()) {
+        const double speed_cm = update.value * 100.0;
+        if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
+            can_set_flight_speed(static_cast<std::uint32_t>(speed_cm));
+        }
+    } else if (update.kind ==
+               FlightTelemetryUpdate::Kind::VerticalSpeed) {
+        const double speed = update.value * 100.0;
+        if (std::isfinite(speed) &&
+            speed >= std::numeric_limits<std::int32_t>::min() &&
+            speed <= std::numeric_limits<std::int32_t>::max()) {
+            can_set_flight_vertical_speed(
+                static_cast<std::int32_t>(std::round(speed)));
+        }
+    }
+    return true;
 }
 
 }  // namespace features

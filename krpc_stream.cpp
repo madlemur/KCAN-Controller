@@ -15,7 +15,6 @@
 #include "krpc/client.h"
 #include "session/control_bridge.h"
 #include "session/resource_catalog.h"
-#include "session/stream_router.h"
 #include "session/krpc_session.h"
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
@@ -278,15 +277,6 @@ std::vector<std::uint8_t> encode_float_argument(float value) {
     std::memcpy(&bits, &value, sizeof(bits));
     krpc::append_u32(argument, bits);
     return argument;
-}
-
-bool decode_float(const std::vector<std::uint8_t>& value, float& decoded) {
-    return krpc::decode_float(value, decoded);
-}
-
-bool decode_first_object_id(const std::vector<std::uint8_t>& encoded,
-                            std::uint64_t& object_id) {
-    return krpc::decode_first_object_id(encoded, object_id);
 }
 
 bool parse_resource_names(const std::vector<std::uint8_t>& encoded,
@@ -776,16 +766,19 @@ bool perform_handshake(
 bool add_session_streams(
     kcan::VesselSession& session,
     KrpcStreamOperations& stream_operations) {
-    kcan::StreamRouter& streams = session.streams;
-    if (!stream_operations.add_stream(
-            "KRPC", "get_GameScene", {}, streams.scene_stream)) {
+    if (!session.session_streams.add(
+            {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
+             "KRPC", "get_GameScene", 0.0f, false},
+            {}, stream_operations)) {
         std::printf("Failed to add game-scene stream\n");
         status_display_set_krpc_status("ERROR");
         return false;
     }
-    if (!stream_operations.add_stream(
-            "SpaceCenter", "get_ActiveVessel", {},
-            streams.active_vessel_stream)) {
+    if (!session.session_streams.add(
+            {kcan::FeatureKind::ActiveVessel,
+             kcan::StreamScope::Scene,
+             "SpaceCenter", "get_ActiveVessel", 0.0f, false},
+            {}, stream_operations)) {
         std::printf("Failed to add active-vessel stream\n");
         status_display_set_krpc_status("ERROR");
         return false;
@@ -810,171 +803,19 @@ void dispatch_stream_value(
     kcan::VesselStreamManager& stream_manager = context.stream_manager;
     kcan::FeatureHost& feature_host = context.feature_host;
 
-    const kcan::FeatureKind navball_feature =
-        feature_host.route_navball(stream_id, session);
-    if (navball_feature != kcan::FeatureKind::Unknown) {
-        kcan::features::NavballStatusFeature navball_feature_handler;
-        const kcan::features::NavballStatusUpdate update =
-            navball_feature_handler.decode(
-                navball_feature, stream_value, stream_is_null);
-        if (update.valid) {
-            if (navball_feature == kcan::FeatureKind::NavballSAS) {
-                session.sas_active = update.active;
-            } else if (navball_feature == kcan::FeatureKind::NavballRCS) {
-                session.rcs_active = update.active;
-            } else {
-                session.has_target = update.active;
-            }
-            session.set_navball_status(
-                session.sas_active, session.rcs_active, session.has_target);
-            can_set_navball_status(
-                {session.sas_active, session.rcs_active, session.has_target});
-        }
+    const kcan::FeatureKind feature =
+        feature_host.route(stream_id, session);
+    if (feature != kcan::FeatureKind::Unknown &&
+        feature != kcan::FeatureKind::Scene &&
+        feature != kcan::FeatureKind::ActiveVessel) {
+        feature_host.handle(
+            stream_id, stream_value, stream_is_null,
+            session, stream_operations);
         return;
     }
 
-    const kcan::FeatureKind resource_feature =
-        feature_host.route_resource(stream_id, session);
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
-    if (resource_feature == kcan::FeatureKind::ResourceAmount ||
-        resource_feature == kcan::FeatureKind::ResourceCapacity) {
-        if (!session.should_process_flight_streams()) return;
-        for (const ResourceStream& resource_stream :
-             session.resource_catalog.streams) {
-            if (stream_id != resource_stream.stream_id ||
-                resource_stream.resource_index >=
-                    session.resource_catalog.readings.size()) {
-                continue;
-            }
-            float resource_value = 0.0f;
-            if (!decode_float(stream_value, resource_value)) {
-                std::printf("Received invalid vessel resource value\n");
-                break;
-            }
-            if (session.set_resource_value(
-                    resource_stream.resource_index,
-                    resource_stream.is_capacity, resource_value)) {
-                ResourceReading& reading =
-                    session.resource_catalog.readings[
-                        resource_stream.resource_index];
-                const kcan::ResourceValue value = {
-                    static_cast<std::uint16_t>(
-                        resource_stream.resource_index + 1),
-                    reading.amount,
-                    reading.capacity,
-                };
-                enqueue_can_message(can_publish_resource_value, value);
-            }
-            break;
-        }
-        return;
-    }
-#endif
-
-    const kcan::FeatureKind flight_feature =
-        feature_host.route_flight(stream_id, session);
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    if (flight_feature == kcan::FeatureKind::FlightAltitude ||
-        flight_feature == kcan::FeatureKind::FlightSpeed ||
-        flight_feature == kcan::FeatureKind::FlightVerticalSpeed) {
-        kcan::features::FlightTelemetryFeature flight_handler;
-        const kcan::features::FlightTelemetryUpdate update =
-            flight_handler.decode(flight_feature, stream_value, stream_is_null);
-        if (!update.valid) return;
-        if (update.kind ==
-                kcan::features::FlightTelemetryUpdate::Kind::Altitude &&
-            session.should_process_flight_streams()) {
-            const double altitude_cm = update.value * 100.0;
-            if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
-                can_set_flight_altitude(
-                    static_cast<std::uint32_t>(altitude_cm));
-            }
-        } else if (update.kind ==
-                       kcan::features::FlightTelemetryUpdate::Kind::Speed &&
-                   session.should_process_flight_streams()) {
-            const double speed_cm = update.value * 100.0;
-            if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
-                can_set_flight_speed(static_cast<std::uint32_t>(speed_cm));
-            }
-        } else if (update.kind ==
-                   kcan::features::FlightTelemetryUpdate::Kind::
-                       VerticalSpeed) {
-            const double speed = update.value * 100.0;
-            if (std::isfinite(speed) &&
-                speed >= std::numeric_limits<std::int32_t>::min() &&
-                speed <= std::numeric_limits<std::int32_t>::max()) {
-                can_set_flight_vertical_speed(
-                    static_cast<std::int32_t>(std::round(speed)));
-            }
-        }
-        return;
-    }
-#endif
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-    if (flight_feature == kcan::FeatureKind::ControlStage) {
-        kcan::features::ManeuverFeature maneuver_handler;
-        const kcan::features::ManeuverUpdate update =
-            maneuver_handler.decode(
-                kcan::FeatureKind::ControlStage,
-                stream_value, stream_is_null);
-        if (update.valid && update.stage <= UINT8_MAX) {
-            can_set_current_stage(static_cast<std::uint8_t>(update.stage));
-        }
-        return;
-    }
-
-    if (flight_feature == kcan::FeatureKind::ControlNodes) {
-        std::uint64_t new_node_id = 0;
-        if (!stream_is_null && !stream_value.empty() &&
-            !decode_first_object_id(stream_value, new_node_id)) {
-            std::printf("Received invalid maneuver node list\n");
-            return;
-        }
-        if (session.set_maneuver_node(new_node_id)) {
-            if (!session.flight_streams.remove_feature(
-                    kcan::FeatureKind::ManeuverDeltaV, stream_operations)) {
-                std::printf("Failed to replace maneuver delta-v stream\n");
-            }
-            session.maneuver_node_id = new_node_id;
-            can_set_maneuver_delta_v_cm_per_s(0);
-            if (session.maneuver_node_id != 0) {
-                std::uint64_t delta_v_stream = kcan::kInvalidStreamId;
-                if (!session.flight_streams.add(
-                        {kcan::FeatureKind::ManeuverDeltaV,
-                         kcan::StreamScope::Vessel,
-                         "SpaceCenter",
-                         "ManeuverNode_get_DeltaV",
-                         0.0f, false},
-                        {encode_object_argument(session.maneuver_node_id)},
-                        stream_operations, &delta_v_stream)) {
-                    std::printf("Maneuver delta-v stream unavailable\n");
-                }
-            }
-        }
-        return;
-    }
-
-    if (flight_feature == kcan::FeatureKind::ManeuverDeltaV) {
-        kcan::features::ManeuverFeature maneuver_handler;
-        const kcan::features::ManeuverUpdate update =
-            maneuver_handler.decode(
-                kcan::FeatureKind::ManeuverDeltaV,
-                stream_value, stream_is_null);
-        if (update.valid &&
-            update.delta_v >= 0.0 &&
-            update.delta_v * 100.0 <= UINT32_MAX) {
-            can_set_maneuver_delta_v_cm_per_s(
-                static_cast<std::uint32_t>(
-                    std::round(update.delta_v * 100.0)));
-        } else {
-            std::printf("Received invalid maneuver delta-v\n");
-        }
-        return;
-    }
-#endif
-
-    switch (session.streams.route(stream_id)) {
-    case kcan::StreamKind::Scene:
+    switch (feature) {
+    case kcan::FeatureKind::Scene:
         if (stream_is_null || stream_value.empty()) return;
         {
             const std::uint32_t scene = decode_enum(stream_value);
@@ -989,7 +830,7 @@ void dispatch_stream_value(
             }
             return;
         }
-    case kcan::StreamKind::ActiveVessel:
+    case kcan::FeatureKind::ActiveVessel:
         if (stream_is_null || stream_value.empty() ||
             !session.is_flight_scene()) {
             return;
@@ -1008,7 +849,7 @@ void dispatch_stream_value(
             }
             return;
         }
-    case kcan::StreamKind::Unknown:
+    case kcan::FeatureKind::Unknown:
     default:
         return;
     }

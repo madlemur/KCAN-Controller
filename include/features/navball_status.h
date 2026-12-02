@@ -6,6 +6,7 @@
 
 #include "session/stream_operations.h"
 #include "session/stream_registry.h"
+#include "session/vessel_session.h"
 
 #include <cstdint>
 #include <vector>
@@ -29,6 +30,10 @@ public:
         FeatureKind feature,
         const std::vector<std::uint8_t>& value,
         bool stream_is_null) const;
+    bool handle(FeatureKind feature,
+                const std::vector<std::uint8_t>& value,
+                bool stream_is_null,
+                VesselSession& session) const;
 };
 
 }  // namespace features
