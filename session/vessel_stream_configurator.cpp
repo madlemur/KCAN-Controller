@@ -1,0 +1,176 @@
+/*
+ * KCAN Controller vessel stream configuration implementation.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "session/vessel_stream_configurator.h"
+
+#include "features/flight_telemetry.h"
+#include "features/maneuver.h"
+#include "features/navball_status.h"
+#include "krpc/messages.h"
+#include "krpc/wire.h"
+
+#include <cstdio>
+
+namespace kcan {
+
+namespace {
+
+std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, object_id);
+    return argument;
+}
+
+std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
+    std::vector<std::uint8_t> argument;
+    krpc::append_varint(argument, value);
+    return argument;
+}
+
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
+bool load_resource_names(
+    std::uint64_t vessel_id,
+    std::uint64_t& resources_id,
+    std::vector<std::string>& names,
+    VesselConfigurationOperations& operations) {
+    std::vector<std::uint8_t> resources_result;
+    if (!operations.invoke(
+            "SpaceCenter", "Vessel_Resources",
+            {encode_object_argument(vessel_id)}, resources_result) ||
+        !krpc::decode_u64(resources_result, resources_id) ||
+        resources_id == 0) {
+        return false;
+    }
+
+    std::vector<std::uint8_t> names_result;
+    return operations.invoke(
+               "SpaceCenter", "Resources_get_Names",
+               {encode_object_argument(resources_id)}, names_result) &&
+           krpc::parse_resource_names(names_result, names);
+}
+#endif
+
+}  // namespace
+
+void publish_empty_resource_catalog(
+    ResourceCatalog& catalog,
+    VesselConfigurationOperations& configuration_operations) {
+    ++catalog.generation;
+    if (!configuration_operations.publish_resource_catalog(
+            {}, catalog.generation)) {
+        std::printf("Failed to publish empty resource catalog\n");
+    }
+}
+
+bool configure_vessel(
+    VesselSession& session,
+    std::uint64_t vessel_id,
+    StreamOperations& stream_operations,
+    VesselStreamManager& stream_manager,
+    VesselConfigurationOperations& configuration_operations) {
+#ifndef KCAN_FEATURE_RESOURCE_STREAMS
+    (void)stream_manager;
+#endif
+    ResourceCatalog& catalog = session.resource_catalog;
+    ControlBridge& control = session.control_bridge;
+
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    std::vector<std::uint8_t> flight_result;
+    std::uint64_t flight_object_id = 0;
+    if (!configuration_operations.invoke(
+            "SpaceCenter", "Vessel_Flight",
+            {encode_object_argument(vessel_id)}, flight_result) ||
+        !krpc::decode_u64(flight_result, flight_object_id) ||
+        flight_object_id == 0) {
+        return false;
+    }
+    features::FlightTelemetryFeature flight_feature;
+    bool flight_rollback_succeeded = true;
+    if (!flight_feature.configure(
+            flight_object_id, vessel_id, session, stream_operations,
+            &flight_rollback_succeeded)) {
+        if (!flight_rollback_succeeded) {
+            std::printf("Failed to roll back required flight streams\n");
+        }
+        return false;
+    }
+#else
+    session.active_vessel_id = vessel_id;
+    session.flight_streams_added = true;
+#endif
+
+    std::vector<std::uint8_t> control_result;
+    std::uint64_t control_object_id = 0;
+    if (configuration_operations.invoke(
+            "SpaceCenter", "Vessel_Control",
+            {encode_object_argument(vessel_id)}, control_result)) {
+        krpc::decode_u64(control_result, control_object_id);
+    }
+    control.control_object_id = control_object_id;
+    if (control.control_object_id != 0) {
+        std::vector<std::uint8_t> action_group_probe;
+        control.extended_action_groups_available =
+            configuration_operations.invoke(
+                "SpaceCenter", "Control_GetActionGroup",
+                {encode_object_argument(control.control_object_id),
+                 encode_u64_argument(10)},
+                action_group_probe);
+        if (!control.extended_action_groups_available) {
+            std::printf(
+                "Extended Action Groups unavailable; using groups 0-9\n");
+        }
+    } else {
+        std::printf("Failed to obtain vessel control interface\n");
+    }
+    if (control.control_object_id != 0) {
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
+        features::ManeuverFeature maneuver_feature;
+        if (!maneuver_feature.configure(
+                control.control_object_id, session, stream_operations)) {
+            std::printf("One or more maneuver streams unavailable\n");
+        }
+#endif
+    }
+    features::NavballStatusFeature navball_status_feature;
+    if (!navball_status_feature.configure(
+            control.control_object_id, vessel_id,
+            session.navball_streams, stream_operations)) {
+        std::printf("One or more navball status streams unavailable\n");
+    }
+
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
+    std::vector<std::string> names;
+    if (!load_resource_names(
+            vessel_id, catalog.resources_id, names,
+            configuration_operations)) {
+        std::printf("Failed to retrieve vessel resource names\n");
+        publish_empty_resource_catalog(catalog, configuration_operations);
+        return true;
+    }
+
+    catalog.set_names(names);
+    ++catalog.generation;
+    if (!configuration_operations.publish_resource_catalog(
+            names, catalog.generation)) {
+        std::printf("Invalid or unpublishable vessel resource catalog\n");
+        publish_empty_resource_catalog(catalog, configuration_operations);
+        return true;
+    }
+
+    const StreamSetupResult resource_setup =
+        stream_manager.add_resource_streams(session, stream_operations);
+    if (!resource_setup.ready) {
+        std::printf("Failed to add vessel resource stream\n");
+        if (!resource_setup.rollback_succeeded) {
+            std::printf("Failed to roll back one or more resource streams\n");
+        }
+        publish_empty_resource_catalog(catalog, configuration_operations);
+    }
+#else
+    publish_empty_resource_catalog(catalog, configuration_operations);
+#endif
+    return true;
+}
+
+}  // namespace kcan

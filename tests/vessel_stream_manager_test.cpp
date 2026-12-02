@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "session/vessel_stream_manager.h"
+#include "session/vessel_stream_configurator.h"
 #include "can_controller.h"
+#include "krpc/wire.h"
 
 #include <cassert>
 #include <cstdint>
@@ -48,6 +50,36 @@ public:
     std::vector<std::vector<std::vector<std::uint8_t>>> arguments_by_stream;
     std::vector<std::uint64_t> removed_streams;
     std::vector<std::uint64_t> rated_streams;
+};
+
+class FakeVesselConfigurationOperations final
+    : public kcan::VesselConfigurationOperations {
+public:
+    bool invoke(
+        const char*, const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>&,
+        std::vector<std::uint8_t>& result) override {
+        invoked_procedures.emplace_back(procedure);
+        if (std::string(procedure) == "Vessel_Control") {
+            krpc::append_varint(result, 77);
+            return true;
+        }
+        return std::string(procedure) == "Control_GetActionGroup";
+    }
+
+    bool publish_resource_catalog(
+        const std::vector<std::string>& names,
+        std::uint16_t generation) override {
+        published_names = names;
+        published_generation = generation;
+        ++publish_count;
+        return true;
+    }
+
+    std::vector<std::string> invoked_procedures;
+    std::vector<std::string> published_names;
+    std::uint16_t published_generation = 0;
+    std::size_t publish_count = 0;
 };
 
 void test_required_and_optional_flight_streams() {
@@ -165,13 +197,36 @@ void test_zero_stream_id_lifecycle() {
             std::vector<std::uint64_t>{0, 1}));
 }
 
+void test_vessel_stream_configuration() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    FakeStreamOperations stream_operations;
+    FakeVesselConfigurationOperations configuration_operations;
+
+    assert(kcan::configure_vessel(
+        session, 42, stream_operations, manager,
+        configuration_operations));
+    assert(session.active_vessel_id == 42);
+    assert(session.flight_streams_added);
+    assert(session.control_bridge.control_object_id == 77);
+    assert(session.navball_streams.size() == 3);
+    assert((configuration_operations.invoked_procedures ==
+            std::vector<std::string>{
+                "Vessel_Control", "Control_GetActionGroup"}));
+    assert(configuration_operations.publish_count == 1);
+    assert(configuration_operations.published_names.empty());
+    assert(configuration_operations.published_generation == 1);
+}
+
 }  // namespace
 
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
+void can_set_navball_status(const kcan::NavballStatus&) {}
 
 int main() {
     test_required_and_optional_flight_streams();
     test_resource_stream_rollback();
     test_zero_stream_id_lifecycle();
     test_resource_stream_setup();
+    test_vessel_stream_configuration();
 }

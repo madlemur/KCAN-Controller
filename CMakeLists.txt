@@ -135,6 +135,9 @@ add_library(kcan_krpc STATIC
     features/flight_telemetry.cpp
     features/maneuver.cpp
     session/control_bridge.cpp
+    session/control_handler.cpp
+    session/vessel_stream_configurator.cpp
+    session/stream_update_processor.cpp
     session/vessel_stream_manager.cpp
     krpc_connection_handshake.cpp
     krpc_transport.cpp

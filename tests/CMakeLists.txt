@@ -82,6 +82,7 @@ add_test(NAME kcan_transport_backend_test COMMAND kcan_transport_backend_test)
 add_executable(kcan_control_bridge_test
     control_bridge_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/control_bridge.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/control_handler.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
@@ -94,7 +95,9 @@ add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)
 add_executable(kcan_vessel_stream_manager_test
     vessel_stream_manager_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_configurator.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
@@ -109,6 +112,7 @@ add_executable(kcan_navball_status_feature_test
     navball_status_feature_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_update_processor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp

@@ -14,15 +14,14 @@
 #include "krpc/messages.h"
 #include "krpc/client.h"
 #include "session/control_bridge.h"
+#include "session/control_handler.h"
 #include "session/resource_catalog.h"
 #include "session/krpc_session.h"
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
 #include "session/vessel_stream_manager.h"
-#include "features/navball_status.h"
-#include "features/resource_stream.h"
-#include "features/flight_telemetry.h"
-#include "features/maneuver.h"
+#include "session/vessel_stream_configurator.h"
+#include "session/stream_update_processor.h"
 #include "session/feature_host.h"
 #include "status_display.h"
 #include "config/runtime_config.h"
@@ -45,9 +44,6 @@
 #include <vector>
 
 namespace {
-
-using kcan::ResourceReading;
-using kcan::ResourceStream;
 
 class PicoClock final : public krpc::Clock {
 public:
@@ -119,10 +115,6 @@ void update_traffic_display(std::uint32_t now_ms,
         rate_per_second(can_frames, elapsed_ms));
 }
 
-using krpc::read_varint;
-using krpc::read_bytes_field;
-using krpc::skip_field;
-
 bool encode_procedure_call(const char* service, const char* procedure,
                            const std::vector<std::vector<std::uint8_t>>&
                                arguments,
@@ -178,14 +170,6 @@ bool receive_message_available(std::vector<std::uint8_t>& message) {
     }
     sleep_ms(10);
     return false;
-}
-
-bool parse_nested_field(const std::uint8_t* data, std::size_t length,
-                        std::uint32_t field_number,
-                        const std::uint8_t*& nested,
-                        std::size_t& nested_length) {
-    return krpc::find_nested_field(data, length, field_number,
-                                   nested, nested_length);
 }
 
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,
@@ -244,25 +228,9 @@ bool invoke_rpc(const char* service,
     return parse_rpc_result(response, result, is_null) && !is_null;
 }
 
-std::uint64_t decode_u64(const std::vector<std::uint8_t>& value) {
-    std::uint64_t decoded = 0;
-    krpc::decode_u64(value, decoded);
-    return decoded;
-}
-
 bool decode_stream_id(const std::vector<std::uint8_t>& value,
                       std::uint64_t& stream_id) {
     return krpc::decode_stream_id(value, stream_id);
-}
-
-std::uint32_t decode_enum(const std::vector<std::uint8_t>& value) {
-    return static_cast<std::uint32_t>(decode_u64(value));
-}
-
-std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
 }
 
 std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
@@ -277,32 +245,6 @@ std::vector<std::uint8_t> encode_float_argument(float value) {
     std::memcpy(&bits, &value, sizeof(bits));
     krpc::append_u32(argument, bits);
     return argument;
-}
-
-bool parse_resource_names(const std::vector<std::uint8_t>& encoded,
-                          std::vector<std::string>& names) {
-    return krpc::parse_resource_names(encoded, names);
-}
-
-bool load_resource_names(std::uint64_t vessel_id,
-                         std::uint64_t& resources_id,
-                         std::vector<std::string>& names) {
-    std::vector<std::uint8_t> resources_result;
-    if (!invoke_rpc("SpaceCenter", "Vessel_Resources",
-                    {encode_object_argument(vessel_id)}, resources_result)) {
-        return false;
-    }
-    resources_id = decode_u64(resources_result);
-    if (resources_id == 0) {
-        return false;
-    }
-
-    std::vector<std::uint8_t> names_result;
-    if (!invoke_rpc("SpaceCenter", "Resources_get_Names",
-                    {encode_object_argument(resources_id)}, names_result)) {
-        return false;
-    }
-    return parse_resource_names(names_result, names);
 }
 
 template <typename Publisher, typename Message>
@@ -360,6 +302,25 @@ bool send_resource_catalog(const std::vector<std::string>& names,
     }
     return true;
 }
+
+class PicoVesselConfigurationOperations final
+    : public kcan::VesselConfigurationOperations {
+public:
+    bool invoke(
+        const char* service, const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
+        std::vector<std::uint8_t>& result) override {
+        return invoke_rpc(service, procedure, arguments, result);
+    }
+
+    bool publish_resource_catalog(
+        const std::vector<std::string>& names,
+        std::uint16_t generation) override {
+        return send_resource_catalog(names, generation);
+    }
+};
+
+PicoVesselConfigurationOperations vessel_configuration_operations;
 
 bool connect_tcp(const char* host, unsigned short port) {
     return transport.connect(host, port);
@@ -430,153 +391,27 @@ public:
     }
 };
 
-void apply_control_event(kcan::VesselSession& session,
-                         const CanControlEvent& event) {
-    kcan::ControlBridge& control = session.control_bridge;
-    if (!session.is_flight_scene() ||
-        control.control_object_id == 0) {
-        std::printf("Ignoring CAN control without an active Flight control\n");
-        return;
-    }
-
-    if (event.type == CanControlEventType::Button) {
-        const kcan::ButtonEvent& button = event.payload.button;
-        if (button.button_id >= control.button_sequences.size()) {
-            std::printf("Unsupported vessel control ID %u\n",
-                        static_cast<unsigned>(button.button_id));
-            return;
-        }
-        if (!control.accept_button(button.button_id, button.sequence)) {
-            return;
-        }
-        if (button.button_id ==
-                static_cast<std::uint8_t>(
-                    kcan::VesselControl::Parachutes) &&
-            button.state == kcan::ButtonState::Released) {
-            return;
-        }
-
-        std::vector<std::uint8_t> call;
-        if (!control.make_button_call(button, call) ||
-            !send_rpc_calls({call})) {
-            std::printf("Failed to apply vessel control ID %u\n",
-                        static_cast<unsigned>(button.button_id));
-        }
-        return;
-    }
-
-    if (event.type == CanControlEventType::ActionGroup) {
-        const kcan::ActionGroupEvent& action_group =
-            event.payload.action_group;
-        if (action_group.group_id >=
-            control.action_group_sequences.size()) {
-            std::printf("Invalid action group ID %u\n",
-                        static_cast<unsigned>(action_group.group_id));
-            return;
-        }
-        if (!control.accept_action_group(
-                action_group.group_id, action_group.sequence)) {
-            return;
-        }
-        if (action_group.state != kcan::ButtonState::Pressed) {
-            return;
-        }
-        if (action_group.group_id > 9 &&
-            !control.extended_action_groups_available) {
-            std::printf(
-                "Action group %u requires Extended Action Groups\n",
-                static_cast<unsigned>(action_group.group_id));
-            return;
-        }
-
-        std::vector<std::uint8_t> call;
-        if (!control.make_action_group_call(action_group, call) ||
-            !send_rpc_calls({call})) {
-            std::printf("Failed to toggle action group %u\n",
-                        static_cast<unsigned>(action_group.group_id));
-        }
-    }
-}
-
-void apply_joystick_event(kcan::VesselSession& session,
-                          const kcan::JoystickEvent& event) {
-    kcan::ControlBridge& control = session.control_bridge;
-    if (!session.is_flight_scene() ||
-        control.control_object_id == 0) {
-        return;
-    }
-    if (!control.accept_joystick(event.joystick, event.sequence)) {
-        return;
-    }
-    std::vector<std::vector<std::uint8_t>> calls;
-    if (!control.make_joystick_calls(
-            event.joystick, event.x, event.y, event.z, calls) ||
-        !send_rpc_calls(calls)) {
-        std::printf("Failed to apply %s joystick axes\n",
-                    event.joystick == kcan::Joystick::Rotation
-                        ? "rotation"
-                        : "translation");
-        return;
-    }
-    control.record_joystick(
-        event.joystick,
-        to_ms_since_boot(get_absolute_time()),
-        event.x, event.y, event.z);
-}
-
-void clear_stale_joystick_axes(kcan::VesselSession& session) {
-    kcan::ControlBridge& control = session.control_bridge;
-    if (!session.is_flight_scene() ||
-        control.control_object_id == 0) {
-        return;
-    }
-
-    const std::uint32_t now_ms =
-        to_ms_since_boot(get_absolute_time());
-    for (std::size_t index = 0;
-         index < control.joystick_input_active.size();
-         ++index) {
-        if (!control.joystick_is_stale(
-                index, now_ms, kJoystickTimeoutMs)) {
-            continue;
-        }
-        const kcan::Joystick joystick =
-            static_cast<kcan::Joystick>(index);
-        std::vector<std::vector<std::uint8_t>> calls;
-        if (control.make_joystick_calls(
-                joystick, 0.0f, 0.0f, 0.0f, calls) &&
-            send_rpc_calls(calls)) {
-            control.mark_joystick_cleared(index);
-        } else {
-            control.mark_joystick_update_failed(index, now_ms);
-            std::printf("Failed to clear stale joystick axes\n");
-        }
-    }
-}
-
 void service_control_inputs(kcan::VesselSession& session) {
     kcan::JoystickEvent joystick_event{};
     while (can_receive_joystick_event(joystick_event)) {
-        apply_joystick_event(session, joystick_event);
+        kcan::apply_joystick_event(
+            session, joystick_event,
+            to_ms_since_boot(get_absolute_time()), send_rpc_calls);
     }
 
     CanControlEvent control_event{};
     while (can_receive_control_event(control_event)) {
-        apply_control_event(session, control_event);
+        kcan::apply_control_event(
+            session, control_event, send_rpc_calls);
     }
-    clear_stale_joystick_axes(session);
+    kcan::clear_stale_joystick_axes(
+        session, to_ms_since_boot(get_absolute_time()),
+        kJoystickTimeoutMs, send_rpc_calls);
 }
 
 void service_control_inputs_during_rpc(void* context) {
     service_control_inputs(
         *static_cast<kcan::VesselSession*>(context));
-}
-
-void publish_empty_resource_catalog(kcan::ResourceCatalog& catalog) {
-    ++catalog.generation;
-    if (!send_resource_catalog({}, catalog.generation)) {
-        std::printf("Failed to publish empty resource catalog\n");
-    }
 }
 
 void clear_vessel_streams(kcan::VesselSession& session,
@@ -590,106 +425,30 @@ void clear_vessel_streams(kcan::VesselSession& session,
     can_set_current_stage(0);
 }
 
-bool configure_vessel(kcan::VesselSession& session,
-                      std::uint64_t vessel_id,
-                      kcan::StreamOperations& operations,
-                      kcan::VesselStreamManager& stream_manager) {
-    kcan::ResourceCatalog& catalog = session.resource_catalog;
-    kcan::ControlBridge& control = session.control_bridge;
-
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    std::vector<std::uint8_t> flight_result;
-    if (!invoke_rpc("SpaceCenter", "Vessel_Flight",
-                    {encode_object_argument(vessel_id)},
-                    flight_result)) {
-        return false;
-    }
-    const std::uint64_t flight_object_id = decode_u64(flight_result);
-    if (flight_object_id == 0) {
-        return false;
-    }
-    kcan::features::FlightTelemetryFeature flight_feature;
-    bool flight_rollback_succeeded = true;
-    if (!flight_feature.configure(
-            flight_object_id, vessel_id, session, operations,
-            &flight_rollback_succeeded)) {
-        if (!flight_rollback_succeeded) {
-            std::printf("Failed to roll back required flight streams\n");
-        }
-        return false;
-    }
-#else
-    session.active_vessel_id = vessel_id;
-    session.flight_streams_added = true;
-#endif
-
-    std::vector<std::uint8_t> control_result;
-    if (invoke_rpc("SpaceCenter", "Vessel_Control",
-                   {encode_object_argument(vessel_id)},
-                   control_result)) {
-        control.control_object_id = decode_u64(control_result);
-    }
-    if (control.control_object_id != 0) {
-        std::vector<std::uint8_t> action_group_probe;
-        control.extended_action_groups_available = invoke_rpc(
-            "SpaceCenter", "Control_GetActionGroup",
-            {encode_object_argument(control.control_object_id),
-             encode_u64_argument(10)},
-            action_group_probe);
-        if (!control.extended_action_groups_available) {
-            std::printf(
-                "Extended Action Groups unavailable; using groups 0-9\n");
-        }
-    } else {
-        std::printf("Failed to obtain vessel control interface\n");
-    }
-    if (control.control_object_id != 0) {
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-        kcan::features::ManeuverFeature maneuver_feature;
-        if (!maneuver_feature.configure(
-                control.control_object_id, session, operations)) {
-            std::printf("One or more maneuver streams unavailable\n");
-        }
-#endif
-    }
-    kcan::features::NavballStatusFeature navball_status_feature;
-    if (!navball_status_feature.configure(
-            control.control_object_id, vessel_id,
-            session.navball_streams, operations)) {
-        std::printf("One or more navball status streams unavailable\n");
+class PicoStreamUpdateHooks final : public kcan::StreamUpdateHooks {
+public:
+    bool publish_scene_change(std::uint32_t scene) override {
+        return send_scene_change(scene);
     }
 
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
-    std::vector<std::string> names;
-    if (!load_resource_names(vessel_id,
-                             catalog.resources_id, names)) {
-        std::printf("Failed to retrieve vessel resource names\n");
-        publish_empty_resource_catalog(catalog);
-        return true;
+    void clear_vessel_streams(
+        kcan::VesselSession& session,
+        kcan::StreamOperations& operations) override {
+        ::clear_vessel_streams(session, operations);
+        kcan::publish_empty_resource_catalog(
+            session.resource_catalog, vessel_configuration_operations);
     }
 
-    catalog.set_names(names);
-    ++catalog.generation;
-    if (!send_resource_catalog(names, catalog.generation)) {
-        std::printf("Invalid or unpublishable vessel resource catalog\n");
-        publish_empty_resource_catalog(catalog);
-        return true;
+    bool configure_vessel(
+        kcan::VesselSession& session,
+        std::uint64_t vessel_id,
+        kcan::StreamOperations& operations,
+        kcan::VesselStreamManager& stream_manager) override {
+        return kcan::configure_vessel(
+            session, vessel_id, operations, stream_manager,
+            vessel_configuration_operations);
     }
-
-    const kcan::StreamSetupResult resource_setup =
-        stream_manager.add_resource_streams(session, operations);
-    if (!resource_setup.ready) {
-        std::printf("Failed to add vessel resource stream\n");
-        if (!resource_setup.rollback_succeeded) {
-            std::printf("Failed to roll back one or more resource streams\n");
-        }
-        publish_empty_resource_catalog(catalog);
-    }
-#else
-    publish_empty_resource_catalog(catalog);
-#endif
-    return true;
-}
+};
 
 kcan::KrpcSessionStepResult advance_session(
     kcan::KrpcSession& session, kcan::KrpcSessionEvent event,
@@ -772,196 +531,6 @@ bool add_session_streams(
     return true;
 }
 
-struct StreamUpdateContext {
-    kcan::VesselSession& session;
-    KrpcStreamOperations& stream_operations;
-    kcan::VesselStreamManager& stream_manager;
-    kcan::FeatureHost& feature_host;
-};
-
-void dispatch_stream_value(
-    std::uint64_t stream_id,
-    const std::vector<std::uint8_t>& stream_value,
-    bool stream_is_null,
-    StreamUpdateContext& context) {
-    kcan::VesselSession& session = context.session;
-    KrpcStreamOperations& stream_operations = context.stream_operations;
-    kcan::VesselStreamManager& stream_manager = context.stream_manager;
-    kcan::FeatureHost& feature_host = context.feature_host;
-
-    const kcan::FeatureKind feature =
-        feature_host.route(stream_id, session);
-    if (feature != kcan::FeatureKind::Unknown &&
-        feature != kcan::FeatureKind::Scene &&
-        feature != kcan::FeatureKind::ActiveVessel) {
-        feature_host.handle(
-            stream_id, stream_value, stream_is_null,
-            session, stream_operations);
-        return;
-    }
-
-    switch (feature) {
-    case kcan::FeatureKind::Scene:
-        if (stream_is_null || stream_value.empty()) return;
-        {
-            const std::uint32_t scene = decode_enum(stream_value);
-            const kcan::SceneTransition transition =
-                session.update_scene(scene);
-            if (transition.changed) {
-                send_scene_change(scene);
-            }
-            if (transition.clear_vessel_streams) {
-                clear_vessel_streams(session, stream_operations);
-                publish_empty_resource_catalog(session.resource_catalog);
-            }
-            return;
-        }
-    case kcan::FeatureKind::ActiveVessel:
-        if (stream_is_null || stream_value.empty() ||
-            !session.is_flight_scene()) {
-            return;
-        }
-        {
-            const std::uint64_t new_vessel_id = decode_u64(stream_value);
-            if (session.update_active_vessel(new_vessel_id)) {
-                clear_vessel_streams(session, stream_operations);
-                publish_empty_resource_catalog(session.resource_catalog);
-                if (!configure_vessel(
-                        session, new_vessel_id, stream_operations,
-                        stream_manager)) {
-                    std::printf(
-                        "Failed to add streams for active vessel\n");
-                }
-            }
-            return;
-        }
-    case kcan::FeatureKind::Unknown:
-    default:
-        return;
-    }
-}
-
-void process_stream_update(
-    const std::vector<std::uint8_t>& update,
-    StreamUpdateContext& context) {
-    const std::uint8_t* stream_update = nullptr;
-    std::size_t stream_update_length = 0;
-    if (!parse_nested_field(update.data(), update.size(),
-                            3, stream_update,
-                            stream_update_length)) {
-        return;
-    }
-
-    std::size_t position = 0;
-    while (position < stream_update_length) {
-        std::uint64_t key = 0;
-        if (!read_varint(stream_update, stream_update_length,
-                         position, key)) {
-            break;
-        }
-        const std::uint32_t field =
-            static_cast<std::uint32_t>(key >> 3);
-        const std::uint32_t wire_type =
-            static_cast<std::uint32_t>(key & 7);
-        if (field == 1 && wire_type == 2) {
-            const std::uint8_t* result = nullptr;
-            std::size_t result_length = 0;
-            if (!read_bytes_field(stream_update,
-                                  stream_update_length,
-                                  position, result,
-                                  result_length)) {
-                break;
-            }
-
-            std::size_t result_position = 0;
-            std::uint64_t stream_id = 0;
-            std::vector<std::uint8_t> stream_value;
-            bool stream_is_null = false;
-            while (result_position < result_length) {
-                std::uint64_t result_key = 0;
-                if (!read_varint(result, result_length,
-                                 result_position, result_key)) {
-                    break;
-                }
-                const std::uint32_t result_field =
-                    static_cast<std::uint32_t>(result_key >> 3);
-                const std::uint32_t result_wire =
-                    static_cast<std::uint32_t>(result_key & 7);
-                if (result_field == 1 && result_wire == 0) {
-                    read_varint(result, result_length,
-                                result_position, stream_id);
-                } else if (result_field == 2 && result_wire == 2) {
-                    const std::uint8_t* procedure_result = nullptr;
-                    std::size_t procedure_result_length = 0;
-                    if (!read_bytes_field(
-                            result, result_length, result_position,
-                            procedure_result,
-                            procedure_result_length)) {
-                        break;
-                    }
-                    std::size_t procedure_position = 0;
-                    while (procedure_position <
-                           procedure_result_length) {
-                        std::uint64_t procedure_key = 0;
-                        if (!read_varint(
-                                procedure_result,
-                                procedure_result_length,
-                                procedure_position,
-                                procedure_key)) {
-                            break;
-                        }
-                        const std::uint32_t procedure_field =
-                            static_cast<std::uint32_t>(
-                                procedure_key >> 3);
-                        const std::uint32_t procedure_wire =
-                            static_cast<std::uint32_t>(
-                                procedure_key & 7);
-                        if (procedure_field == 2 &&
-                            procedure_wire == 2) {
-                            const std::uint8_t* bytes = nullptr;
-                            std::size_t bytes_length = 0;
-                            if (!read_bytes_field(
-                                    procedure_result,
-                                    procedure_result_length,
-                                    procedure_position,
-                                    bytes, bytes_length)) {
-                                break;
-                            }
-                            stream_value.assign(
-                                bytes, bytes + bytes_length);
-                        } else if (procedure_field == 3 &&
-                                   procedure_wire == 0) {
-                            std::uint64_t null_value = 0;
-                            read_varint(
-                                procedure_result,
-                                procedure_result_length,
-                                procedure_position, null_value);
-                            stream_is_null = null_value != 0;
-                        } else if (!skip_field(
-                                       procedure_result,
-                                       procedure_result_length,
-                                       procedure_position,
-                                       procedure_wire)) {
-                            break;
-                        }
-                    }
-                } else if (!skip_field(
-                               result, result_length, result_position,
-                               result_wire)) {
-                    break;
-                }
-            }
-
-            dispatch_stream_value(
-                stream_id, stream_value, stream_is_null, context);
-        } else if (!skip_field(stream_update,
-                               stream_update_length,
-                               position, wire_type)) {
-            break;
-        }
-    }
-}
-
 void run_connected_session(
     kcan::KrpcSession& session_state,
     kcan::VesselSession& session,
@@ -969,8 +538,7 @@ void run_connected_session(
     kcan::VesselStreamManager& stream_manager,
     kcan::FeatureHost& feature_host,
     std::uint32_t& last_traffic_update_ms) {
-    StreamUpdateContext update_context{
-        session, stream_operations, stream_manager, feature_host};
+    PicoStreamUpdateHooks update_hooks;
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
@@ -1001,7 +569,9 @@ void run_connected_session(
         if (!receive_message_available(update)) {
             continue;
         }
-        process_stream_update(update, update_context);
+        kcan::process_stream_update(
+            update, session, stream_operations, stream_manager,
+            feature_host, update_hooks);
     }
     rpc_client.set_invoke_poll_callback(nullptr);
 }

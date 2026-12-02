@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "session/control_bridge.h"
+#include "session/control_handler.h"
+#include "session/vessel_session.h"
+#include "can_controller.h"
 
 #include "krpc/client.h"
 #include "krpc/wire.h"
@@ -10,9 +13,19 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
+
+std::vector<std::vector<std::vector<std::uint8_t>>> sent_batches;
+
+bool record_calls(
+    const std::vector<std::vector<std::uint8_t>>& calls) {
+    sent_batches.push_back(calls);
+    return true;
+}
 
 std::vector<std::uint8_t> u64_argument(std::uint64_t value) {
     std::vector<std::uint8_t> argument;
@@ -96,9 +109,64 @@ void test_joystick_axis_calls() {
     assert(calls.empty());
 }
 
+void test_control_event_handling_and_stale_axes() {
+    kcan::VesselSession session;
+    session.update_scene(static_cast<std::uint32_t>(kcan::Scene::Flight));
+    session.control_bridge.control_object_id = 42;
+    sent_batches.clear();
+
+    CanControlEvent button{};
+    button.type = CanControlEventType::Button;
+    button.payload.button = {
+        static_cast<std::uint8_t>(kcan::VesselControl::SAS),
+        kcan::ButtonState::Pressed,
+        1,
+    };
+    kcan::apply_control_event(session, button, record_calls);
+    kcan::apply_control_event(session, button, record_calls);
+    assert(sent_batches.size() == 1);
+    assert(sent_batches.back().size() == 1);
+
+    CanControlEvent parachute_release{};
+    parachute_release.type = CanControlEventType::Button;
+    parachute_release.payload.button = {
+        static_cast<std::uint8_t>(kcan::VesselControl::Parachutes),
+        kcan::ButtonState::Released,
+        1,
+    };
+    kcan::apply_control_event(session, parachute_release, record_calls);
+    assert(sent_batches.size() == 1);
+
+    CanControlEvent extended_group{};
+    extended_group.type = CanControlEventType::ActionGroup;
+    extended_group.payload.action_group = {
+        10, kcan::ButtonState::Pressed, 1,
+    };
+    kcan::apply_control_event(session, extended_group, record_calls);
+    assert(sent_batches.size() == 1);
+    session.control_bridge.extended_action_groups_available = true;
+    extended_group.payload.action_group.sequence = 2;
+    kcan::apply_control_event(session, extended_group, record_calls);
+    assert(sent_batches.size() == 2);
+
+    const kcan::JoystickEvent joystick = {
+        kcan::Joystick::Rotation, 0.5f, 0.0f, -0.5f, 1,
+    };
+    kcan::apply_joystick_event(session, joystick, 100, record_calls);
+    assert(sent_batches.size() == 3);
+    assert(sent_batches.back().size() == 3);
+    kcan::clear_stale_joystick_axes(session, 149, 50, record_calls);
+    assert(sent_batches.size() == 3);
+    kcan::clear_stale_joystick_axes(session, 150, 50, record_calls);
+    assert(sent_batches.size() == 4);
+    assert(sent_batches.back().size() == 3);
+    assert(!session.control_bridge.joystick_input_active[0]);
+}
+
 }  // namespace
 
 int main() {
     test_button_and_action_group_calls();
     test_joystick_axis_calls();
+    test_control_event_handling_and_stale_axes();
 }
