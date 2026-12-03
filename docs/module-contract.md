@@ -69,7 +69,7 @@ These are the protocol's typical message directions:
 | ActionGroupEvent | Modules to controller | Send an action-group press or release |
 | JoystickEvent | Modules to controller | Send rotation or translation axes |
 | SnapshotRequest | Modules to controller | Ask for a group of frames to be sent again now |
-| ControllerStatus (a Telemetry signal) | Controller to modules | Show the controller is alive and whether Wi-Fi and kRPC are up |
+| ControllerStatus (a Telemetry signal) | Controller to modules | Optional: whether Wi-Fi and kRPC are up. Modules need not use it |
 
 This table describes the wire protocol, not a promise that every message is
 currently handled by the controller firmware. The current controller publishes
@@ -102,11 +102,14 @@ The controller's joystick timeout is documented in
 
 ## Staleness and recovery
 
-Each module decides how old a signal may be before it raises its own warning or
-alarm; the controller only publishes nominal transmission rates. Judge three
-things separately: whether any frame, decoded or not, has been seen on the bus;
-whether controller frames, such as ControllerStatus, have been seen; and
-whether each signal the module uses is fresh. A module that starts, or whose
+Each module is self-contained: it reports only its own status and connection
+problems. It decides how old a signal may be before it raises its own warning or
+alarm; the controller only publishes nominal transmission rates. Judge two
+things separately: whether any frame, decoded or not, has been seen on the bus
+(a bus fault), and whether each signal the module uses is fresh (missing
+data). Do not warn about the controller's Wi-Fi or kRPC state; the controller
+shows that on its own status display, and ControllerStatus exists for that
+display and for modules that choose to use it. A module that starts, or whose
 data is stale, may send a SnapshotRequest for the groups it needs, and should
 back off between repeats. The reply is broadcast to every module.
 

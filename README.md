@@ -7,6 +7,8 @@ The CAN wire format, message types, and control mappings are documented in
 [docs/can-protocol.md](docs/can-protocol.md).
 The MCU-neutral contract for adding independent CAN display and input modules
 is in [docs/module-contract.md](docs/module-contract.md).
+Adding a kRPC feature to the controller is described in
+[docs/adding-a-feature.md](docs/adding-a-feature.md).
 The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
 The hardware-independent joystick input module is in
@@ -131,7 +133,10 @@ The MCP2515 driver is included as a Git submodule under
 
 - `include/kcan/`: CAN protocol reference implementation.
 - `include/krpc/`: SDK-neutral wire, message, transport, and RPC client APIs.
-- `include/can/`: CAN flight snapshot, TX/RX dispatch, and event hub APIs.
+- `include/can/`: CAN flight snapshot (seqlock), periodic signal table, TX/RX
+  dispatch, and event hub APIs.
+- `features/`, `include/features/`: one class per kRPC feature, listed in
+  `session/feature_host.cpp` and `session/vessel_stream_configurator.cpp`.
 - `include/session/`: Vessel session and stream manager, resource catalog,
   stream router, and control bridge state and RPC command generation.
 - `krpc_stream.cpp`, `krpc_transport.cpp`, `krpc_messages.cpp`,
@@ -140,4 +145,5 @@ The MCP2515 driver is included as a Git submodule under
   `StreamOperations`; the kRPC adapter implements the live stream RPCs.
 - `can_controller.cpp`, `can_tx.cpp`, `can_rx.cpp`: Pico CAN integration.
 - `tests/`: Host-side protocol and refactor tests.
-- `docs/`: Protocol, module contract, and hardware smoke documentation.
+- `docs/`: Protocol, module contract, feature guide, and hardware smoke
+  documentation.
