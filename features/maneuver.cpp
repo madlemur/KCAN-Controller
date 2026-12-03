@@ -116,7 +116,7 @@ bool ManeuverFeature::handle(
             }
 #endif
             session.maneuver_node_id = new_node_id;
-            can_set_maneuver_delta_v_cm_per_s(0);
+            can_clear_maneuver_delta_v();
 #ifdef KCAN_FEATURE_NAVBALL
             can_clear_navball_direction(kNavballManeuverSignalId);
 #endif

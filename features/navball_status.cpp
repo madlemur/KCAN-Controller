@@ -88,7 +88,12 @@ bool NavballStatusFeature::handle(
     session.set_navball_status(
         session.sas_active, session.rcs_active, session.has_target);
     can_set_navball_status(
-        {session.sas_active, session.rcs_active, session.has_target});
+        {session.sas_active, session.rcs_active, session.has_target},
+        feature == FeatureKind::NavballSAS
+            ? NavballStatusField::Sas
+            : feature == FeatureKind::NavballRCS
+                  ? NavballStatusField::Rcs
+                  : NavballStatusField::Target);
     return true;
 }
 

@@ -249,11 +249,13 @@ void test_vessel_stream_configuration() {
 }  // namespace
 
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
-void can_set_navball_status(const kcan::NavballStatus&) {}
+void can_set_navball_status(
+    const kcan::NavballStatus&, kcan::NavballStatusField) {}
 bool can_set_navball_direction(
     std::uint16_t, const kcan::NormalizedVector3&) { return true; }
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
+void can_clear_maneuver_delta_v() {}
 void can_set_current_stage(std::uint8_t) {}
 
 int main() {

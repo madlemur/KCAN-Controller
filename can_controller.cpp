@@ -49,6 +49,10 @@ bool enqueue_message(const kcan::QueuedTx& message) {
            queue_try_add(&can_message_queue, &message);
 }
 
+std::uint32_t current_time_ms() {
+    return to_ms_since_boot(get_absolute_time());
+}
+
 void transmit_protocol_frame(MCP2515& can,
                              const kcan::Frame& frame,
                              const char* error_message) {
@@ -65,37 +69,42 @@ void transmit_protocol_frame(MCP2515& can,
     }
 }
 
-void transmit_periodic_telemetry(MCP2515& can) {
+void transmit_periodic_telemetry(MCP2515& can, std::uint32_t now_ms) {
 #if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || \
     defined(KCAN_FEATURE_NAVBALL) || \
     defined(KCAN_FEATURE_MANEUVER_TELEMETRY)
-    const kcan::FlightSnapshot snapshot = flight_state.load();
+    const kcan::FlightSnapshot snapshot = flight_state.load(now_ms);
     kcan::Frame frame = {};
 #else
     (void)can;
+    (void)now_ms;
 #endif
 
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    const kcan::Telemetry telemetry = {
-        snapshot.altitude_cm,
-        snapshot.speed_cm_per_s,
-    };
-    if (!kcan::encode_telemetry(telemetry, frame)) {
-        stop_on_can_error("Failed to encode CAN telemetry");
+    if (snapshot.altitude_fresh && snapshot.speed_fresh) {
+        const kcan::Telemetry telemetry = {
+            snapshot.altitude_cm,
+            snapshot.speed_cm_per_s,
+        };
+        if (!kcan::encode_telemetry(telemetry, frame)) {
+            stop_on_can_error("Failed to encode CAN telemetry");
+        }
+        transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
     }
-    transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
 #endif
 
 #ifdef KCAN_FEATURE_NAVBALL
-    const kcan::NavballStatus status = {
-        (snapshot.navball_flags & 1U) != 0,
-        (snapshot.navball_flags & 2U) != 0,
-        (snapshot.navball_flags & 4U) != 0,
-    };
-    if (!kcan::encode_navball_status(status, frame)) {
-        stop_on_can_error("Failed to encode navball status");
+    if (snapshot.navball_status_fresh) {
+        const kcan::NavballStatus status = {
+            (snapshot.navball_flags & 1U) != 0,
+            (snapshot.navball_flags & 2U) != 0,
+            (snapshot.navball_flags & 4U) != 0,
+        };
+        if (!kcan::encode_navball_status(status, frame)) {
+            stop_on_can_error("Failed to encode navball status");
+        }
+        transmit_protocol_frame(can, frame, "Failed to send navball status");
     }
-    transmit_protocol_frame(can, frame, "Failed to send navball status");
 
     for (std::size_t index = 0;
          index < kcan::kNavballMarkerCount; ++index) {
@@ -113,32 +122,38 @@ void transmit_periodic_telemetry(MCP2515& can) {
 #endif
 
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    const kcan::NavballFlightReadout flight_readout = {
-        snapshot.altitude_cm,
-        snapshot.vertical_speed_cm_per_s,
-    };
-    if (!kcan::encode_navball_flight_readout(flight_readout, frame)) {
-        stop_on_can_error("Failed to encode navball flight readout");
+    if (snapshot.altitude_fresh && snapshot.vertical_speed_fresh) {
+        const kcan::NavballFlightReadout flight_readout = {
+            snapshot.altitude_cm,
+            snapshot.vertical_speed_cm_per_s,
+        };
+        if (!kcan::encode_navball_flight_readout(flight_readout, frame)) {
+            stop_on_can_error("Failed to encode navball flight readout");
+        }
+        transmit_protocol_frame(can, frame,
+                                "Failed to send navball flight readout");
     }
-    transmit_protocol_frame(can, frame,
-                            "Failed to send navball flight readout");
 #endif
 
 #ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-    const kcan::NavballManeuverDeltaV delta_v = {
-        static_cast<float>(snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
-    };
-    if (!kcan::encode_navball_maneuver_delta_v(delta_v, frame)) {
-        stop_on_can_error("Failed to encode maneuver delta-v");
+    if (snapshot.maneuver_delta_v_fresh) {
+        const kcan::NavballManeuverDeltaV delta_v = {
+            static_cast<float>(snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
+        };
+        if (!kcan::encode_navball_maneuver_delta_v(delta_v, frame)) {
+            stop_on_can_error("Failed to encode maneuver delta-v");
+        }
+        transmit_protocol_frame(can, frame,
+                                "Failed to send maneuver delta-v");
     }
-    transmit_protocol_frame(can, frame,
-                            "Failed to send maneuver delta-v");
 
-    const kcan::NavballStage stage = {snapshot.stage};
-    if (!kcan::encode_navball_stage(stage, frame)) {
-        stop_on_can_error("Failed to encode current stage");
+    if (snapshot.stage_fresh) {
+        const kcan::NavballStage stage = {snapshot.stage};
+        if (!kcan::encode_navball_stage(stage, frame)) {
+            stop_on_can_error("Failed to encode current stage");
+        }
+        transmit_protocol_frame(can, frame, "Failed to send current stage");
     }
-    transmit_protocol_frame(can, frame, "Failed to send current stage");
 #endif
 }
 
@@ -219,21 +234,24 @@ void can_clear_flight_state() {
 }
 
 void can_set_flight_altitude(std::uint32_t altitude_cm) {
-    flight_state.set_altitude(altitude_cm);
+    flight_state.set_altitude(altitude_cm, current_time_ms());
 }
 
 void can_set_flight_speed(std::uint32_t speed_cm_per_s) {
-    flight_state.set_speed(speed_cm_per_s);
+    flight_state.set_speed(speed_cm_per_s, current_time_ms());
 }
 
-void can_set_navball_status(const kcan::NavballStatus& status) {
-    flight_state.set_navball_status(status);
+void can_set_navball_status(const kcan::NavballStatus& status,
+                            kcan::NavballStatusField updated_field) {
+    flight_state.set_navball_status(
+        status, updated_field, current_time_ms());
 }
 
 bool can_set_navball_direction(
     std::uint16_t signal_id,
     const kcan::NormalizedVector3& direction) {
-    return flight_state.set_navball_direction(signal_id, direction);
+    return flight_state.set_navball_direction(
+        signal_id, direction, current_time_ms());
 }
 
 bool can_clear_navball_direction(std::uint16_t signal_id) {
@@ -241,15 +259,20 @@ bool can_clear_navball_direction(std::uint16_t signal_id) {
 }
 
 void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s) {
-    flight_state.set_vertical_speed(speed_cm_per_s);
+    flight_state.set_vertical_speed(speed_cm_per_s, current_time_ms());
 }
 
 void can_set_maneuver_delta_v_cm_per_s(std::uint32_t delta_v_cm_per_s) {
-    flight_state.set_maneuver_delta_v(delta_v_cm_per_s);
+    flight_state.set_maneuver_delta_v(
+        delta_v_cm_per_s, current_time_ms());
+}
+
+void can_clear_maneuver_delta_v() {
+    flight_state.clear_maneuver_delta_v();
 }
 
 void can_set_current_stage(std::uint8_t stage) {
-    flight_state.set_stage(stage);
+    flight_state.set_stage(stage, current_time_ms());
 }
 
 void can_take_traffic_counts(std::uint32_t& rx_frames,
@@ -323,7 +346,7 @@ void can_core_task() {
             controller_krpc_connected.load(std::memory_order_acquire) &&
             now_ms - last_telemetry_ms >= 250) {
             last_telemetry_ms = now_ms;
-            transmit_periodic_telemetry(can0);
+            transmit_periodic_telemetry(can0, now_ms);
         }
 
         if (pending_snapshot_groups != 0 &&
@@ -355,17 +378,20 @@ void can_core_task() {
             }
 #ifdef KCAN_FEATURE_NAVBALL
             if ((groups & (1U << 1)) != 0) {
-                const kcan::FlightSnapshot snapshot = flight_state.load();
+                const kcan::FlightSnapshot snapshot =
+                    flight_state.load(now_ms);
                 const kcan::NavballStatus navball_status = {
                     (snapshot.navball_flags & 1U) != 0,
                     (snapshot.navball_flags & 2U) != 0,
                     (snapshot.navball_flags & 4U) != 0,
                 };
-                if (!kcan::encode_navball_status(navball_status, frame)) {
-                    stop_on_can_error("Failed to encode snapshot navball");
+                if (snapshot.navball_status_fresh) {
+                    if (!kcan::encode_navball_status(navball_status, frame)) {
+                        stop_on_can_error("Failed to encode snapshot navball");
+                    }
+                    transmit_protocol_frame(
+                        can0, frame, "Failed to send snapshot navball");
                 }
-                transmit_protocol_frame(
-                    can0, frame, "Failed to send snapshot navball");
                 for (std::size_t index = 0;
                      index < kcan::kNavballMarkerCount; ++index) {
                     if (!snapshot.navball_markers[index].available) {
@@ -386,24 +412,30 @@ void can_core_task() {
 #endif
             if ((groups & (1U << 2)) != 0 &&
                 event_hub.scene_active()) {
-                transmit_periodic_telemetry(can0);
+                transmit_periodic_telemetry(can0, now_ms);
             }
 #ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
             if ((groups & (1U << 3)) != 0 &&
                 event_hub.scene_active()) {
-                const kcan::FlightSnapshot snapshot = flight_state.load();
-                kcan::NavballManeuverDeltaV maneuver = {
-                    static_cast<float>(
-                        snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
-                };
-                if (kcan::encode_navball_maneuver_delta_v(maneuver, frame)) {
-                    transmit_protocol_frame(
-                        can0, frame, "Failed to send snapshot maneuver");
+                const kcan::FlightSnapshot snapshot =
+                    flight_state.load(now_ms);
+                if (snapshot.maneuver_delta_v_fresh) {
+                    kcan::NavballManeuverDeltaV maneuver = {
+                        static_cast<float>(
+                            snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
+                    };
+                    if (kcan::encode_navball_maneuver_delta_v(
+                            maneuver, frame)) {
+                        transmit_protocol_frame(
+                            can0, frame, "Failed to send snapshot maneuver");
+                    }
                 }
-                kcan::NavballStage stage = {snapshot.stage};
-                if (kcan::encode_navball_stage(stage, frame)) {
-                    transmit_protocol_frame(
-                        can0, frame, "Failed to send snapshot stage");
+                if (snapshot.stage_fresh) {
+                    kcan::NavballStage stage = {snapshot.stage};
+                    if (kcan::encode_navball_stage(stage, frame)) {
+                        transmit_protocol_frame(
+                            can0, frame, "Failed to send snapshot stage");
+                    }
                 }
             }
 #endif

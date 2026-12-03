@@ -124,6 +124,12 @@ struct NavballStatus {
     bool has_target;
 };
 
+enum class NavballStatusField : std::uint8_t {
+    Sas,
+    Rcs,
+    Target,
+};
+
 struct NavballFlightReadout {
     std::uint32_t altitude_cm;
     std::int32_t vertical_speed_cm_per_s;

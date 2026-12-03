@@ -152,11 +152,23 @@ ID:   08010001
 Data: 15 CD 5B 07 06 12 0F 00
 ```
 
+While in Flight, vessel telemetry is checked every 250 ms and sent only while
+both altitude and speed have updated within the 2-second freshness window.
+
 ### Navball edge-readout telemetry
 
-These telemetry frames use the indicated signal IDs and are sent every 250 ms
-while in Flight. The status frame requires `KCAN_FEATURE_NAVBALL=ON`; the
-flight and maneuver readout frames follow their respective feature options.
+These telemetry frames use the indicated signal IDs and are checked every
+250 ms while in Flight. Each value is fresh for 2 seconds after its most recent
+kRPC update, and the controller stops sending a signal when its source expires.
+The status frame requires `KCAN_FEATURE_NAVBALL=ON`; the flight and maneuver
+readout frames follow their respective feature options.
+
+The vessel telemetry frame contains altitude and speed, and the navball flight
+readout contains altitude and vertical speed. The controller sends either
+combined frame only while both of its values are fresh. Navball status fields
+age independently; expired status bits are treated as inactive, and a status
+frame is sent while at least one field remains fresh. Direction markers,
+maneuver delta-v, and stage are aged independently.
 
 | Signal ID | Length | Payload |
 |---:|---:|---|
@@ -504,7 +516,9 @@ repeated requests.
 
 For a Resources request, the controller replays the current catalog and the
 latest amount/capacity pairs that have both been received. If no vessel
-catalog is available, it replies with an empty catalog.
+catalog is available, it replies with an empty catalog. Periodic flight,
+navball, and maneuver telemetry and their snapshot replies omit values that
+have not yet been received or have expired.
 
 ## Controller status
 
@@ -525,8 +539,10 @@ length   = 1
 | 2 | Scene known |
 | 3–7 | Reserved; must be zero |
 
-A frame with a reserved bit set is invalid. Modules decide for themselves how
-old a frame can be before they treat its data as stale.
+A frame with a reserved bit set is invalid. Modules should still decide for
+themselves how old a frame can be before treating its data as stale: when all
+updates for a signal stop, the controller stops sending that signal and does
+not send a separate expiry frame.
 
 ## Vessel resource catalog
 
