@@ -120,7 +120,8 @@ locally, pass `-DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF
 sense with a feature are skipped or reduced when it is off.
 
 A separate CI job builds the Pico firmware with the Pico SDK and the ARM
-toolchain, once with the default features and once with all of them off.
+toolchain, once with the default features and once with all of them off. Each
+run uploads its `.uf2` and `.elf` as a build artifact.
 
 The navball module stub has a separate host test; see
 [modules/navball/README.md](modules/navball/README.md).
