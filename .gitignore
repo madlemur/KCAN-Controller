@@ -5,3 +5,5 @@ include/config/local_config.h
 modules/navball/esp32/sdkconfig
 modules/navball/esp32/sdkconfig.old
 modules/navball/esp32/managed_components
+modules/status/esp32/sdkconfig
+modules/status/esp32/sdkconfig.old

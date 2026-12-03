@@ -89,6 +89,16 @@ void frame_rate_counts_every_frame_per_window() {
     assert(module.snapshot().frames_per_second == 0);
 }
 
+void ignored_frames_count_toward_the_rate() {
+    StatusModule module;
+    module.tick(0);
+    for (int i = 0; i < 5; ++i) {
+        module.on_ignored_frame();
+    }
+    module.tick(1000);
+    assert(module.snapshot().frames_per_second == 5);
+}
+
 void frame_rate_scales_when_ticks_are_slow() {
     StatusModule module;
     module.tick(0);
@@ -144,6 +154,7 @@ int main() {
     heartbeat_ages_from_fresh_to_alarm();
     heartbeat_does_not_set_the_scene();
     frame_rate_counts_every_frame_per_window();
+    ignored_frames_count_toward_the_rate();
     frame_rate_scales_when_ticks_are_slow();
     rate_and_heartbeat_survive_clock_wrap();
     bus_counters_pass_through();

@@ -7,8 +7,9 @@ SN65HVD230 CAN transceiver.
 Source layout:
 
 - `navball_module.{h,cpp}`: frame decoding, link state and rendering logic.
-- `rgb565_canvas.{h,cpp}` and `bitmap_font.h`: RGB565 drawing primitives, the
-  3x5 font and the colour palette. Host-tested; no ESP-IDF dependencies.
+- `rgb565_canvas.{h,cpp}`: RGB565 drawing primitives and the colour palette,
+  using the shared 3x5 font in `include/kcan/bitmap_font.h`. Host-tested; no
+  ESP-IDF dependencies.
 - `demo_feed.{h,cpp}`: synthetic frames for demo mode. Host-tested.
 - `esp32/main/lcd_display.*`: SPD2010 panel driver; owns the framebuffer and
   hands it to the canvas.

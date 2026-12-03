@@ -77,6 +77,18 @@ target_include_directories(kcan_status_test PRIVATE
 )
 add_test(NAME kcan_status_test COMMAND kcan_status_test)
 
+add_executable(kcan_status_screen_test
+    status_screen_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status/mono_canvas.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status/status_screen.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status/status_module.cpp
+)
+target_include_directories(kcan_status_screen_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status
+)
+add_test(NAME kcan_status_screen_test COMMAND kcan_status_screen_test)
+
 add_executable(kcan_joystick_test
     joystick_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/joystick/joystick_module.cpp

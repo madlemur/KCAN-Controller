@@ -3,7 +3,7 @@
  * Author: Kenneth Cummins
  * SPDX-License-Identifier: GPL-3.0-only
  */
-#include "bitmap_font.h"
+#include "kcan/bitmap_font.h"
 #include "demo_feed.h"
 #include "rgb565_canvas.h"
 

@@ -1,5 +1,5 @@
 /*
- * 3x5 bitmap font used by the navball display.
+ * 3x5 bitmap font shared by the navball and status displays.
  * Author: Kenneth Cummins
  * SPDX-License-Identifier: GPL-3.0-only
  */

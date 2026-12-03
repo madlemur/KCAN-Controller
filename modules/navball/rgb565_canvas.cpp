@@ -5,7 +5,7 @@
  */
 #include "rgb565_canvas.h"
 
-#include "bitmap_font.h"
+#include "kcan/bitmap_font.h"
 
 #include <algorithm>
 #include <cmath>

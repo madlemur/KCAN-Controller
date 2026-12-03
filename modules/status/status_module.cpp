@@ -53,6 +53,10 @@ bool StatusModule::on_frame(const kcan::Frame& frame) {
     return false;
 }
 
+void StatusModule::on_ignored_frame() {
+    ++window_frames_;
+}
+
 void StatusModule::tick(std::uint32_t now_ms) {
     now_ms_ = now_ms;
     if (!clock_started_) {
@@ -79,6 +83,7 @@ StatusSnapshot StatusModule::snapshot() const {
     out.scene_known = scene_known_;
     out.scene = scene_;
     out.heartbeat = heartbeat_.state(now_ms_);
+    out.heartbeat_seen = heartbeat_.seen();
     out.heartbeat_age_ms = heartbeat_.seen() ? now_ms_ - last_heartbeat_ms_ : 0;
     out.frames_per_second = frames_per_second_;
     out.bus = bus_;

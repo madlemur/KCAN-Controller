@@ -33,6 +33,7 @@ struct StatusSnapshot {
     Scene scene = Scene::SpaceCenter;
     // Heartbeat from the controller's periodic status frame.
     Freshness heartbeat = Freshness::Alarm;
+    bool heartbeat_seen = false;
     std::uint32_t heartbeat_age_ms = 0;  // Valid once a heartbeat was seen.
     std::uint32_t frames_per_second = 0;  // All frames in the last full second.
     BusCounters bus;
@@ -46,6 +47,9 @@ public:
     // Counts every frame toward the bus rate; returns true only when the frame
     // updated the scene or the heartbeat.
     bool on_frame(const kcan::Frame& frame);
+
+    // Counts a frame this module cannot use (standard-ID or remote frames).
+    void on_ignored_frame();
 
     // Call with the current millisecond time before on_frame() and snapshot().
     void tick(std::uint32_t now_ms);

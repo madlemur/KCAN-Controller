@@ -1,0 +1,27 @@
+menu "KCAN Status hardware"
+
+    config KCAN_STATUS_I2C_SDA_GPIO
+        int "OLED I2C SDA GPIO"
+        default 21
+
+    config KCAN_STATUS_I2C_SCL_GPIO
+        int "OLED I2C SCL GPIO"
+        default 22
+
+    config KCAN_STATUS_OLED_ADDRESS
+        hex "SSD1306 I2C address"
+        default 0x3C
+
+    config KCAN_STATUS_OLED_ROTATE_180
+        bool "Rotate the display 180 degrees"
+        default n
+
+    config KCAN_STATUS_CAN_TX_GPIO
+        int "CAN TX GPIO (connect to SN65HVD230 TXD)"
+        default -1
+
+    config KCAN_STATUS_CAN_RX_GPIO
+        int "CAN RX GPIO (connect to SN65HVD230 RXD)"
+        default -1
+
+endmenu
