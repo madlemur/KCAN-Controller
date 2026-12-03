@@ -19,6 +19,12 @@ target_include_directories(kcan_protocol_test PRIVATE
 )
 add_test(NAME kcan_protocol_test COMMAND kcan_protocol_test)
 
+add_executable(kcan_freshness_test freshness_test.cpp)
+target_include_directories(kcan_freshness_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_freshness_test COMMAND kcan_freshness_test)
+
 add_executable(kcan_navball_test
     navball_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/navball_module.cpp

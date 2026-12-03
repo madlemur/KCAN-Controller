@@ -94,6 +94,8 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         if (!kcan::decode_controller_status(frame, status)) {
             return false;
         }
+        controller_status_ = status;
+        controller_age_.mark(now_ms_);
         return true;
     }
 
@@ -105,6 +107,7 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
             return false;
         }
         flight_.has_status = true;
+        flight_.status_age.mark(now_ms_);
         return true;
     }
     return on_vector_frame(frame);
@@ -120,12 +123,66 @@ bool NavballModule::on_vector_frame(const kcan::Frame& frame) {
     if (!find_marker(signal_id, marker)) {
         return false;
     }
-    flight_.markers[static_cast<std::size_t>(marker)] = {direction, true};
+    MarkerState& state = flight_.markers[static_cast<std::size_t>(marker)];
+    state.direction = direction;
+    state.available = true;
+    state.age.mark(now_ms_);
     return true;
 }
 
 void NavballModule::set_can_link_stale(bool stale) {
     can_link_stale_ = stale;
+}
+
+void NavballModule::tick(std::uint32_t now_ms) {
+    timing_enabled_ = true;
+    now_ms_ = now_ms;
+}
+
+bool NavballModule::is_usable(const kcan::SignalFreshness& age) const {
+    return !timing_enabled_ || age.state(now_ms_) != kcan::Freshness::Alarm;
+}
+
+bool NavballModule::has_usable_data() const {
+    if (flight_.has_status && is_usable(flight_.status_age)) {
+        return true;
+    }
+    for (const MarkerState& marker : flight_.markers) {
+        if (marker.available && is_usable(marker.age)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+NavballModule::Link NavballModule::link() const {
+    if (can_link_stale_) {
+        return Link::NoBus;
+    }
+    if (!timing_enabled_) {
+        return Link::Ok;
+    }
+    if (!is_usable(controller_age_)) {
+        return Link::NoController;
+    }
+    if (!controller_status_.wifi_connected) {
+        return Link::NoWifi;
+    }
+    if (!controller_status_.krpc_connected) {
+        return Link::NoKrpc;
+    }
+    if (flight_active_ && !has_usable_data()) {
+        return Link::NoData;
+    }
+    return Link::Ok;
+}
+
+bool NavballModule::needs_snapshot() const {
+    if (!scene_known_) {
+        return true;
+    }
+    return timing_enabled_ && flight_active_ && !has_usable_data() &&
+           is_usable(controller_age_);
 }
 
 bool NavballModule::scene_received() const {
@@ -259,7 +316,7 @@ void NavballModule::draw_markers(const Sphere& s) {
     for (const MarkerInfo& info : kMarkerTable) {
         const MarkerState& state =
             flight_.markers[static_cast<std::size_t>(info.marker)];
-        if (!state.available) {
+        if (!state.available || !is_usable(state.age)) {
             continue;
         }
         const std::int16_t x = static_cast<std::int16_t>(
@@ -271,7 +328,7 @@ void NavballModule::draw_markers(const Sphere& s) {
 }
 
 void NavballModule::draw_status_pills(const Sphere& s) {
-    if (flight_.has_status) {
+    if (flight_.has_status && is_usable(flight_.status_age)) {
         draw_arc_pill(s, -135.0f, "SAS",
                       flight_.status.sas_active ? NavballPillStyle::SasActive
                                                 : NavballPillStyle::Inactive,
@@ -284,8 +341,17 @@ void NavballModule::draw_status_pills(const Sphere& s) {
             draw_arc_pill(s, -45.0f, "TGT", NavballPillStyle::Target, 45);
         }
     }
-    if (can_link_stale_) {
-        draw_arc_pill(s, 135.0f, "NO CAN", NavballPillStyle::Warning, 45);
+    const char* warning = nullptr;
+    switch (link()) {
+        case Link::Ok: break;
+        case Link::NoBus: warning = "NO CAN"; break;
+        case Link::NoController: warning = "NO CTRL"; break;
+        case Link::NoWifi: warning = "NO WIFI"; break;
+        case Link::NoKrpc: warning = "NO KRPC"; break;
+        case Link::NoData: warning = "NO DATA"; break;
+    }
+    if (warning != nullptr) {
+        draw_arc_pill(s, 135.0f, warning, NavballPillStyle::Warning, 45);
     }
 }
 

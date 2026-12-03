@@ -67,6 +67,14 @@ direction markers. The module waits for a Flight scene before accepting flight
 data. Status badges follow an arc across the top rim, with the CAN warning at
 the lower left.
 
+The link warning names the first failing level: `NO CAN` (no bus traffic for
+500 ms), `NO CTRL` (no ControllerStatus for 5 s), `NO WIFI` or `NO KRPC`
+(reported by the controller), or `NO DATA` (the controller is healthy but no
+navball status or marker has been received for 3 s). Markers and status badges
+are hidden once their data is older than 3 s. While the scene or flight data is
+missing, the module re-requests snapshots with a back-off from 2 s up to 30 s.
+The shared timing helpers are in `include/kcan/freshness.h`.
+
 The controller's `KCAN_FEATURE_NAVBALL` CMake option controls whether navball
 status and direction streams and frames are enabled; it is ON by default.
 

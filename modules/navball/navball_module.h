@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include "kcan/freshness.h"
 #include "kcan/protocol.h"
 
 #include <cstddef>
@@ -84,12 +85,41 @@ public:
     void render();
     void set_can_link_stale(bool stale);
 
+    // Enables data aging. Call with the current millisecond time before
+    // on_frame() and render(). Until the first call the module never expires
+    // data, which keeps simple hosts and tests working without a clock.
+    void tick(std::uint32_t now_ms);
+
+    // Why the display may be incomplete, in priority order: no CAN traffic,
+    // no controller status, controller without Wi-Fi or kRPC, or a healthy
+    // controller that is not delivering navball data.
+    enum class Link : std::uint8_t {
+        Ok,
+        NoBus,
+        NoController,
+        NoWifi,
+        NoKrpc,
+        NoData,
+    };
+    Link link() const;
+
+    // True while a snapshot request would help: scene unknown, or in Flight
+    // with no usable navball data while the controller is reachable.
+    bool needs_snapshot() const;
+
 private:
     static constexpr std::size_t kMarkerCount = 5;
+    // The controller sends navball data every 250 ms while it is fresh.
+    static constexpr std::uint32_t kNavballFreshMs = 1000;
+    static constexpr std::uint32_t kNavballAlarmMs = 3000;
+    // ControllerStatus arrives once per second.
+    static constexpr std::uint32_t kControllerFreshMs = 2500;
+    static constexpr std::uint32_t kControllerAlarmMs = 5000;
 
     struct MarkerState {
         kcan::NormalizedVector3 direction;
         bool available;
+        kcan::SignalFreshness age{kNavballFreshMs, kNavballAlarmMs};
     };
 
     // Everything received during Flight; reset as a unit on any scene change.
@@ -98,6 +128,7 @@ private:
     struct FlightData {
         kcan::NavballStatus status{};
         bool has_status = false;
+        kcan::SignalFreshness status_age{kNavballFreshMs, kNavballAlarmMs};
         MarkerState markers[kMarkerCount]{};
     };
 
@@ -109,6 +140,8 @@ private:
 
     bool on_vector_frame(const kcan::Frame& frame);
     void draw_scene_placeholder();
+    bool is_usable(const kcan::SignalFreshness& age) const;
+    bool has_usable_data() const;
 
     void draw_sphere(const Sphere& sphere);
     void draw_heading_ticks(const Sphere& sphere);
@@ -125,6 +158,11 @@ private:
     bool scene_known_ = false;
     bool can_link_stale_ = false;
     bool flight_active_ = false;
+    bool timing_enabled_ = false;
+    std::uint32_t now_ms_ = 0;
+    kcan::SignalFreshness controller_age_{kControllerFreshMs,
+                                          kControllerAlarmMs};
+    kcan::ControllerStatus controller_status_{};
 };
 
 }  // namespace kcan::modules

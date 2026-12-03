@@ -165,32 +165,28 @@ void navball_task(void* task_argument) {
     navball.render();
 
     TickType_t last_wake = xTaskGetTickCount();
-    TickType_t last_snapshot_request = xTaskGetTickCount();
-    std::uint8_t snapshot_retry_count = 0;
-    bool snapshot_requested = false;
+    kcan::RequestBackoff snapshot_backoff(2000, 30000);
     while (true) {
         const TickType_t now = xTaskGetTickCount();
+        const std::uint32_t now_ms = static_cast<std::uint32_t>(
+            now * portTICK_PERIOD_MS);
         const TickType_t last_rx =
             last_can_rx_ticks.load(std::memory_order_relaxed);
         navball.set_can_link_stale(
             static_cast<TickType_t>(now - last_rx) >= pdMS_TO_TICKS(500));
+        navball.tick(now_ms);
 
-        if (!snapshot_requested) {
+        if (!navball.needs_snapshot()) {
+            snapshot_backoff.reset();
+        } else if (snapshot_backoff.due(now_ms)) {
             request_navball_snapshots();
-            snapshot_requested = true;
-            last_snapshot_request = now;
-        } else if (snapshot_retry_count < 5 &&
-                   (!navball.scene_received() ||
-                    !navball.navball_status_received()) &&
-                   static_cast<TickType_t>(now - last_snapshot_request) >=
-                       pdMS_TO_TICKS(2000)) {
-            request_navball_snapshots();
-            last_snapshot_request = now;
-            ++snapshot_retry_count;
+            snapshot_backoff.on_request(now_ms);
         }
 
         kcan::Frame frame{};
         if (xQueueReceive(frame_queue, &frame, kUiPeriod) == pdTRUE) {
+            navball.tick(static_cast<std::uint32_t>(
+                xTaskGetTickCount() * portTICK_PERIOD_MS));
             navball.on_frame(frame);
             while (xQueueReceive(frame_queue, &frame, 0) == pdTRUE) {
                 navball.on_frame(frame);

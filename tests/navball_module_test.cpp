@@ -50,9 +50,11 @@ public:
                    kcan::modules::DisplayColor) override {
         record_text(x, y, text, 0);
     }
-    void draw_pill(std::int16_t center_x, std::int16_t center_y, const char*,
+    void draw_pill(std::int16_t center_x, std::int16_t center_y,
+                   const char* text,
                    kcan::modules::NavballPillStyle style,
                    std::int16_t angle_degrees) override {
+        last_pill_text = text;
         pill_x[pill_count] = center_x;
         pill_y[pill_count] = center_y;
         pill_angles[pill_count] = angle_degrees;
@@ -101,6 +103,7 @@ public:
     kcan::modules::NavballMarker last_marker =
         kcan::modules::NavballMarker::Prograde;
     std::string last_text;
+    std::string last_pill_text;
 };
 
 }  // namespace
@@ -211,5 +214,62 @@ int main() {
     assert(!uses(frame));
     assert(kcan::encode_navball_stage({1}, frame));
     assert(!uses(frame));
+
+    // Link status and data aging, driven by tick().
+    {
+        TestDisplay d;
+        d.display_width = 412;
+        d.display_height = 412;
+        kcan::modules::NavballModule m(d);
+        using Link = kcan::modules::NavballModule::Link;
+        kcan::Frame f{};
+        m.tick(1000);
+        assert(m.needs_snapshot());  // scene unknown
+        assert(kcan::encode_scene_change({kcan::Scene::Flight}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoController);
+        assert(m.needs_snapshot() == false);  // controller unreachable
+
+        assert(kcan::encode_controller_status({true, false, true}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoKrpc);
+        assert(kcan::encode_controller_status({false, true, true}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoWifi);
+        assert(kcan::encode_controller_status({true, true, true}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoData);
+        assert(m.needs_snapshot());
+
+        assert(kcan::encode_vector3(
+            kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::Ok);
+        assert(!m.needs_snapshot());
+        m.render();
+        assert(d.marker_count == 1);
+
+        // Markers survive a stale period but not an alarm.
+        m.tick(1000 + 2000);
+        assert(kcan::encode_controller_status({true, true, true}, f));
+        assert(m.on_frame(f));
+        d.marker_count = 0;
+        m.render();
+        assert(d.marker_count == 1);
+        m.tick(1000 + 3500);
+        assert(m.on_frame(f));
+        d.marker_count = 0;
+        d.pill_count = 0;
+        m.render();
+        assert(d.marker_count == 0);
+        assert(d.last_pill_text == "NO DATA");
+        assert(m.needs_snapshot());
+
+        m.tick(1000 + 9000);  // controller silent as well
+        assert(m.link() == Link::NoController);
+
+        m.set_can_link_stale(true);
+        assert(m.link() == Link::NoBus);
+    }
     return 0;
 }
