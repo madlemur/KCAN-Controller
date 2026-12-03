@@ -63,7 +63,22 @@ void transmit_protocol_frame(MCP2515& can,
         tx_frame.data[i] = frame.data[i];
     }
     if (can.sendMessage(&tx_frame) != MCP2515::ERROR_OK) {
-        std::printf("%s\n", error_message);
+        // A bus with no listeners fails every frame; log at most once per
+        // second and report how many messages were suppressed.
+        static constexpr std::uint32_t kLogIntervalMs = 1000;
+        static std::uint32_t last_log_ms = 0;
+        static bool logged_before = false;
+        static std::uint32_t suppressed = 0;
+        const std::uint32_t now = current_time_ms();
+        if (!logged_before || now - last_log_ms >= kLogIntervalMs) {
+            std::printf("%s (%lu similar suppressed)\n", error_message,
+                        static_cast<unsigned long>(suppressed));
+            logged_before = true;
+            last_log_ms = now;
+            suppressed = 0;
+        } else {
+            ++suppressed;
+        }
     } else {
         can_tx_frames.fetch_add(1, std::memory_order_relaxed);
     }
