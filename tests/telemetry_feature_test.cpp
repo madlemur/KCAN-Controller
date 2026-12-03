@@ -84,6 +84,7 @@ int main() {
     assert(maneuver.handle(
         kcan::FeatureKind::ControlNodes, node_list, false,
         vessel, operations));
+#ifdef KCAN_FEATURE_NAVBALL
     const std::uint64_t maneuver_direction_stream =
         vessel.flight_streams.find(
             kcan::FeatureKind::NavballManeuverDirection);
@@ -114,6 +115,7 @@ int main() {
                kcan::FeatureKind::NavballManeuverDirection) !=
            kcan::kInvalidStreamId);
     assert(operations.procedures.back() == "ManeuverNode_Direction");
+#endif
 
     std::vector<std::uint8_t> stage;
     krpc::append_varint(stage, 3);

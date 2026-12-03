@@ -112,6 +112,13 @@ cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
+The tests use the same `KCAN_FEATURE_*` options as the firmware, all on by
+default. CI also runs the suite with every feature off; to do the same
+locally, pass `-DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF
+-DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF -DKCAN_FEATURE_RESOURCE_STREAMS=OFF
+-DKCAN_FEATURE_NAVBALL=OFF` when configuring `tests/`. Tests that only make
+sense with a feature are skipped or reduced when it is off.
+
 The navball module stub has a separate host test; see
 [modules/navball/README.md](modules/navball/README.md).
 

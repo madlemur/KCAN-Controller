@@ -14,6 +14,15 @@ jobs:
           cmake -S tests -B build-tests -DCMAKE_CXX_FLAGS="-Wall -Wextra"
           cmake --build build-tests
           ctest --test-dir build-tests --output-on-failure
+      - name: Build and run tests with all optional features off
+        run: |
+          cmake -S tests -B build-no-features -DCMAKE_CXX_FLAGS="-Wall -Wextra" \
+            -DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF \
+            -DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF \
+            -DKCAN_FEATURE_RESOURCE_STREAMS=OFF \
+            -DKCAN_FEATURE_NAVBALL=OFF
+          cmake --build build-no-features
+          ctest --test-dir build-no-features --output-on-failure
       - name: Build and run tests with sanitizers
         run: |
           cmake -S tests -B build-sanitize -DCMAKE_CXX_FLAGS="-Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined"

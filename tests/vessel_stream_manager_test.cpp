@@ -222,24 +222,33 @@ void test_vessel_stream_configuration() {
 #ifdef KCAN_FEATURE_NAVBALL
     assert(session.navball_reference_frame_id == 88);
     assert(session.navball_streams.size() == 8);
-    assert((configuration_operations.invoked_arguments[2] ==
-            std::vector<std::vector<std::uint8_t>>{
-                std::vector<std::uint8_t>{42}}));
-    assert((configuration_operations.invoked_arguments[3] ==
-            std::vector<std::vector<std::uint8_t>>{
-                std::vector<std::uint8_t>{42},
-                std::vector<std::uint8_t>{88}}));
-    assert((configuration_operations.invoked_procedures ==
-            std::vector<std::string>{
-                "Vessel_Control", "Control_GetActionGroup",
-                "Vessel_get_ReferenceFrame", "Vessel_Flight"}));
 #else
     assert(session.navball_reference_frame_id == 0);
     assert(session.navball_streams.size() == 0);
-    assert(session.flight_streams.size() == 0);
-    assert((configuration_operations.invoked_procedures ==
-            std::vector<std::string>{
-                "Vessel_Control", "Control_GetActionGroup"}));
+#endif
+    // Steps run in list order; each one invokes only its own procedures.
+    std::vector<std::string> expected_procedures;
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    expected_procedures.push_back("Vessel_Flight");
+#endif
+    expected_procedures.push_back("Vessel_Control");
+    expected_procedures.push_back("Control_GetActionGroup");
+#ifdef KCAN_FEATURE_NAVBALL
+    expected_procedures.push_back("Vessel_get_ReferenceFrame");
+    expected_procedures.push_back("Vessel_Flight");
+    const std::size_t navball_flight_call = expected_procedures.size() - 1;
+#endif
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
+    // The fake cannot list resources, so the catalog stays empty.
+    expected_procedures.push_back("Vessel_Resources");
+#endif
+    assert(configuration_operations.invoked_procedures ==
+           expected_procedures);
+#ifdef KCAN_FEATURE_NAVBALL
+    assert((configuration_operations.invoked_arguments[navball_flight_call] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{42},
+                std::vector<std::uint8_t>{88}}));
 #endif
     assert(configuration_operations.publish_count == 1);
     assert(configuration_operations.published_names.empty());

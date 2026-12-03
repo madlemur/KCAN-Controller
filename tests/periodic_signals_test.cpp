@@ -15,6 +15,17 @@
 using namespace kcan;
 
 int main() {
+#ifndef KCAN_FEATURE_FLIGHT_TELEMETRY
+    // Without flight telemetry the combined flight frames are not built.
+    PeriodicSignalSender only_other_rows;
+    FlightState empty_state;
+    std::vector<Frame> sent;
+    only_other_rows.send_due(
+        empty_state.load(0), 0,
+        [&](const Frame& frame, const char*) { sent.push_back(frame); });
+    CHECK(sent.empty());
+    return 0;
+#else
     FlightState state;
     PeriodicSignalSender sender;
     std::vector<Frame> frames;
@@ -50,4 +61,5 @@ int main() {
     CHECK(PeriodicSignalSender::send_group(state.load(late), SnapshotGroup::Flight, emit));
     CHECK(!frames.empty());
     return 0;
+#endif
 }
