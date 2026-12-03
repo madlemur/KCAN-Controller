@@ -115,14 +115,19 @@ target_include_directories(kcan_control_bridge_test PRIVATE
 )
 add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)
 
-add_executable(kcan_vessel_stream_manager_test
+set(kcan_vessel_stream_manager_test_sources
     vessel_stream_manager_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_configurator.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
+add_executable(kcan_vessel_stream_manager_test
+    ${kcan_vessel_stream_manager_test_sources}
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
 )
 target_include_directories(kcan_vessel_stream_manager_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
@@ -130,6 +135,18 @@ target_include_directories(kcan_vessel_stream_manager_test PRIVATE
 )
 add_test(NAME kcan_vessel_stream_manager_test
     COMMAND kcan_vessel_stream_manager_test)
+target_compile_definitions(kcan_vessel_stream_manager_test PRIVATE
+    KCAN_FEATURE_NAVBALL=1
+)
+add_executable(kcan_vessel_stream_manager_no_navball_test
+    ${kcan_vessel_stream_manager_test_sources}
+)
+target_include_directories(kcan_vessel_stream_manager_no_navball_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
+)
+add_test(NAME kcan_vessel_stream_manager_no_navball_test
+    COMMAND kcan_vessel_stream_manager_no_navball_test)
 
 add_executable(kcan_navball_status_feature_test
     navball_status_feature_test.cpp
@@ -137,6 +154,7 @@ add_executable(kcan_navball_status_feature_test
     ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_update_processor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
@@ -148,6 +166,9 @@ target_include_directories(kcan_navball_status_feature_test PRIVATE
 )
 add_test(NAME kcan_navball_status_feature_test
     COMMAND kcan_navball_status_feature_test)
+target_compile_definitions(kcan_navball_status_feature_test PRIVATE
+    KCAN_FEATURE_NAVBALL=1
+)
 
 add_executable(kcan_telemetry_feature_test
     telemetry_feature_test.cpp
@@ -162,6 +183,9 @@ target_include_directories(kcan_telemetry_feature_test PRIVATE
 )
 add_test(NAME kcan_telemetry_feature_test
     COMMAND kcan_telemetry_feature_test)
+target_compile_definitions(kcan_telemetry_feature_test PRIVATE
+    KCAN_FEATURE_NAVBALL=1
+)
 
 add_executable(kcan_krpc_session_test
     krpc_session_test.cpp

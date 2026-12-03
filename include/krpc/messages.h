@@ -70,6 +70,8 @@ bool decode_float(const std::vector<std::uint8_t>& value,
                   float& decoded);
 bool decode_double(const std::vector<std::uint8_t>& value,
                    double& decoded);
+bool decode_vector3(const std::vector<std::uint8_t>& value,
+                    double& x, double& y, double& z);
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
                              double& magnitude);
 bool decode_first_object_id(const std::vector<std::uint8_t>& value,

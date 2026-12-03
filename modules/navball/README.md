@@ -67,16 +67,17 @@ direction markers. The module waits for a Flight scene before accepting flight
 data. Status badges follow an arc across the top rim, with the CAN warning at
 the lower left.
 
+The controller's `KCAN_FEATURE_NAVBALL` CMake option controls whether navball
+status and direction streams and frames are enabled; it is ON by default.
+
 ## Current protocol limitations
 
-- The controller does not yet publish Vector3 marker frames, so markers need
-  another sender until controller support is added.
-- The protocol does not define the Vector3 coordinate convention. The core
-  provisionally maps X right, Y up, and positive Z toward the viewer.
+- Vector3 markers use the active vessel reference frame. The display maps X
+  right, Y up, and positive Z toward the viewer.
 - Quaternion frames are not applied because their reference frame and
   relationship to navball vectors are unspecified.
-- Cached readings remain visible until replaced or the module leaves Flight;
-  no telemetry heartbeat/freshness timeout is defined.
+- Cached readings, including target markers, remain visible until replaced or
+  the module leaves Flight; no per-marker freshness timeout is defined.
 - A `SceneChange` frame must arrive after module startup before flight data is
   displayed. The protocol does not provide a current-scene request/replay.
 

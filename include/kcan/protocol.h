@@ -24,6 +24,14 @@ constexpr std::uint16_t kNavballRetrogradeSignalId = 2;
 constexpr std::uint16_t kNavballTargetSignalId = 3;
 constexpr std::uint16_t kNavballAntiTargetSignalId = 4;
 constexpr std::uint16_t kNavballManeuverSignalId = 5;
+constexpr std::size_t kNavballMarkerCount = 5;
+constexpr std::uint16_t kNavballMarkerSignalIds[kNavballMarkerCount] = {
+    kNavballProgradeSignalId,
+    kNavballRetrogradeSignalId,
+    kNavballTargetSignalId,
+    kNavballAntiTargetSignalId,
+    kNavballManeuverSignalId,
+};
 constexpr std::uint16_t kNavballVesselAttitudeSignalId = 1;
 constexpr std::uint16_t kSceneChangeSignalId = 1;
 constexpr std::uint16_t kResourceCatalogSignalId = 0;

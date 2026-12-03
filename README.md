@@ -65,9 +65,12 @@ The options remain available if extra traffic or processing becomes a concern:
 
 - `KCAN_FEATURE_FLIGHT_TELEMETRY=ON` (default): altitude, speed, and vertical
   speed streams.
-- `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` (default): stage and maneuver-node streams.
+- `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` (default): stage and maneuver delta-v
+  streams; the node list remains subscribed for the Navball Maneuver marker.
 - `KCAN_FEATURE_RESOURCE_STREAMS=ON` (default): resource amount/capacity
   streams and the published resource catalog.
+- `KCAN_FEATURE_NAVBALL=ON` (default): navball status and direction streams
+  and their CAN frames.
 
 For example, disable resource and maneuver telemetry while configuring:
 
@@ -75,6 +78,7 @@ For example, disable resource and maneuver telemetry while configuring:
 cmake -S . -B build -G Ninja \
   -DPICO_BOARD=pico_w \
   -DKCAN_FEATURE_RESOURCE_STREAMS=OFF \
+  -DKCAN_FEATURE_NAVBALL=OFF \
   -DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF
 ```
 

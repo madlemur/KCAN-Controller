@@ -5,7 +5,10 @@
 #include "session/feature_host.h"
 
 #include "session/vessel_session.h"
+#ifdef KCAN_FEATURE_NAVBALL
 #include "features/navball_status.h"
+#include "features/navball_direction.h"
+#endif
 #include "features/resource_stream.h"
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
@@ -31,12 +34,25 @@ bool FeatureHost::handle(
     VesselSession& session,
     StreamOperations& operations) const {
     const FeatureKind feature = route(stream_id, session);
+#ifdef KCAN_FEATURE_NAVBALL
     if (feature == FeatureKind::NavballSAS ||
         feature == FeatureKind::NavballRCS ||
         feature == FeatureKind::NavballTarget) {
         return features::NavballStatusFeature{}.handle(
             feature, value, stream_is_null, session);
     }
+    if (feature == FeatureKind::NavballProgradeDirection ||
+        feature == FeatureKind::NavballRetrogradeDirection ||
+        feature == FeatureKind::NavballTargetVessel ||
+        feature == FeatureKind::NavballTargetBody ||
+        feature == FeatureKind::NavballTargetDockingPort ||
+        feature == FeatureKind::NavballTargetBodyReferenceFrame ||
+        feature == FeatureKind::NavballTargetDirection ||
+        feature == FeatureKind::NavballManeuverDirection) {
+        return features::NavballDirectionFeature{}.handle(
+            feature, value, stream_is_null, session, operations);
+    }
+#endif
     if (feature == FeatureKind::ResourceAmount ||
         feature == FeatureKind::ResourceCapacity) {
         return features::ResourceStreamFeature{}.handle(

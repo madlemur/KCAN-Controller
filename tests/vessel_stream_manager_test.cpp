@@ -57,9 +57,18 @@ class FakeVesselConfigurationOperations final
 public:
     bool invoke(
         const char*, const char* procedure,
-        const std::vector<std::vector<std::uint8_t>>&,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
         std::vector<std::uint8_t>& result) override {
         invoked_procedures.emplace_back(procedure);
+        invoked_arguments.push_back(arguments);
+        if (std::string(procedure) == "Vessel_get_ReferenceFrame") {
+            krpc::append_varint(result, 88);
+            return true;
+        }
+        if (std::string(procedure) == "Vessel_Flight") {
+            krpc::append_varint(result, 89);
+            return true;
+        }
         if (std::string(procedure) == "Vessel_Control") {
             krpc::append_varint(result, 77);
             return true;
@@ -77,6 +86,7 @@ public:
     }
 
     std::vector<std::string> invoked_procedures;
+    std::vector<std::vector<std::vector<std::uint8_t>>> invoked_arguments;
     std::vector<std::string> published_names;
     std::uint16_t published_generation = 0;
     std::size_t publish_count = 0;
@@ -209,10 +219,28 @@ void test_vessel_stream_configuration() {
     assert(session.active_vessel_id == 42);
     assert(session.flight_streams_added);
     assert(session.control_bridge.control_object_id == 77);
-    assert(session.navball_streams.size() == 3);
+#ifdef KCAN_FEATURE_NAVBALL
+    assert(session.navball_reference_frame_id == 88);
+    assert(session.navball_streams.size() == 8);
+    assert((configuration_operations.invoked_arguments[0] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{42}}));
+    assert((configuration_operations.invoked_arguments[1] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{42},
+                std::vector<std::uint8_t>{88}}));
+    assert((configuration_operations.invoked_procedures ==
+            std::vector<std::string>{
+                "Vessel_get_ReferenceFrame", "Vessel_Flight",
+                "Vessel_Control", "Control_GetActionGroup"}));
+#else
+    assert(session.navball_reference_frame_id == 0);
+    assert(session.navball_streams.size() == 0);
+    assert(session.flight_streams.size() == 0);
     assert((configuration_operations.invoked_procedures ==
             std::vector<std::string>{
                 "Vessel_Control", "Control_GetActionGroup"}));
+#endif
     assert(configuration_operations.publish_count == 1);
     assert(configuration_operations.published_names.empty());
     assert(configuration_operations.published_generation == 1);
@@ -222,6 +250,11 @@ void test_vessel_stream_configuration() {
 
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
 void can_set_navball_status(const kcan::NavballStatus&) {}
+bool can_set_navball_direction(
+    std::uint16_t, const kcan::NormalizedVector3&) { return true; }
+bool can_clear_navball_direction(std::uint16_t) { return true; }
+void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
+void can_set_current_stage(std::uint8_t) {}
 
 int main() {
     test_required_and_optional_flight_streams();

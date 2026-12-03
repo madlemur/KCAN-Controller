@@ -66,8 +66,14 @@ void transmit_protocol_frame(MCP2515& can,
 }
 
 void transmit_periodic_telemetry(MCP2515& can) {
+#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || \
+    defined(KCAN_FEATURE_NAVBALL) || \
+    defined(KCAN_FEATURE_MANEUVER_TELEMETRY)
     const kcan::FlightSnapshot snapshot = flight_state.load();
     kcan::Frame frame = {};
+#else
+    (void)can;
+#endif
 
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     const kcan::Telemetry telemetry = {
@@ -80,6 +86,7 @@ void transmit_periodic_telemetry(MCP2515& can) {
     transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
 #endif
 
+#ifdef KCAN_FEATURE_NAVBALL
     const kcan::NavballStatus status = {
         (snapshot.navball_flags & 1U) != 0,
         (snapshot.navball_flags & 2U) != 0,
@@ -89,6 +96,21 @@ void transmit_periodic_telemetry(MCP2515& can) {
         stop_on_can_error("Failed to encode navball status");
     }
     transmit_protocol_frame(can, frame, "Failed to send navball status");
+
+    for (std::size_t index = 0;
+         index < kcan::kNavballMarkerCount; ++index) {
+        if (!snapshot.navball_markers[index].available) {
+            continue;
+        }
+        if (!kcan::encode_vector3(
+                kcan::kNavballMarkerSignalIds[index],
+                snapshot.navball_markers[index].direction, frame)) {
+            stop_on_can_error("Failed to encode navball direction");
+        }
+        transmit_protocol_frame(
+            can, frame, "Failed to send navball direction");
+    }
+#endif
 
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     const kcan::NavballFlightReadout flight_readout = {
@@ -208,6 +230,16 @@ void can_set_navball_status(const kcan::NavballStatus& status) {
     flight_state.set_navball_status(status);
 }
 
+bool can_set_navball_direction(
+    std::uint16_t signal_id,
+    const kcan::NormalizedVector3& direction) {
+    return flight_state.set_navball_direction(signal_id, direction);
+}
+
+bool can_clear_navball_direction(std::uint16_t signal_id) {
+    return flight_state.clear_navball_direction(signal_id);
+}
+
 void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s) {
     flight_state.set_vertical_speed(speed_cm_per_s);
 }
@@ -321,6 +353,7 @@ void can_core_task() {
                 transmit_protocol_frame(
                     can0, frame, "Failed to send snapshot status");
             }
+#ifdef KCAN_FEATURE_NAVBALL
             if ((groups & (1U << 1)) != 0) {
                 const kcan::FlightSnapshot snapshot = flight_state.load();
                 const kcan::NavballStatus navball_status = {
@@ -333,11 +366,29 @@ void can_core_task() {
                 }
                 transmit_protocol_frame(
                     can0, frame, "Failed to send snapshot navball");
+                for (std::size_t index = 0;
+                     index < kcan::kNavballMarkerCount; ++index) {
+                    if (!snapshot.navball_markers[index].available) {
+                        continue;
+                    }
+                    if (!kcan::encode_vector3(
+                            kcan::kNavballMarkerSignalIds[index],
+                            snapshot.navball_markers[index].direction,
+                            frame)) {
+                        stop_on_can_error(
+                            "Failed to encode snapshot navball direction");
+                    }
+                    transmit_protocol_frame(
+                        can0, frame,
+                        "Failed to send snapshot navball direction");
+                }
             }
+#endif
             if ((groups & (1U << 2)) != 0 &&
                 event_hub.scene_active()) {
                 transmit_periodic_telemetry(can0);
             }
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
             if ((groups & (1U << 3)) != 0 &&
                 event_hub.scene_active()) {
                 const kcan::FlightSnapshot snapshot = flight_state.load();
@@ -355,6 +406,7 @@ void can_core_task() {
                         can0, frame, "Failed to send snapshot stage");
                 }
             }
+#endif
             if ((groups & (1U << 4)) != 0) {
                 event_hub.request_resource_snapshot();
             }

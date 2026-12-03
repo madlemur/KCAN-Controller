@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -18,11 +19,13 @@ class FakeStreamOperations final : public kcan::StreamOperations {
 public:
     bool add_stream(
         const char*,
-        const char*,
-        const std::vector<std::vector<std::uint8_t>>&,
+        const char* procedure,
+        const std::vector<std::vector<std::uint8_t>>& arguments,
         std::uint64_t& stream_id) override {
         stream_id = ++last_stream_id;
         ++add_count;
+        procedures.emplace_back(procedure);
+        arguments_by_stream.push_back(arguments);
         return true;
     }
     bool remove_stream(std::uint64_t) override { return true; }
@@ -30,6 +33,8 @@ public:
 
     std::uint64_t last_stream_id = 300;
     std::uint32_t add_count = 0;
+    std::vector<std::string> procedures;
+    std::vector<std::vector<std::vector<std::uint8_t>>> arguments_by_stream;
 };
 
 std::vector<std::uint8_t> encode_double(double value) {
@@ -45,9 +50,11 @@ void can_set_flight_speed(std::uint32_t) {}
 void can_set_flight_vertical_speed(std::int32_t) {}
 void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
 void can_set_current_stage(std::uint8_t) {}
+bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
     kcan::VesselSession vessel;
+    vessel.navball_reference_frame_id = 77;
     FakeStreamOperations operations;
     kcan::features::FlightTelemetryFeature flight;
 
@@ -72,6 +79,44 @@ int main() {
            kcan::FeatureKind::ControlStage);
     assert(vessel.flight_streams.route(305) ==
            kcan::FeatureKind::ControlNodes);
+
+    std::vector<std::uint8_t> node;
+    krpc::append_u64_field(node, 1, 123);
+    std::vector<std::uint8_t> node_list;
+    krpc::append_bytes(node_list, 1, node);
+    assert(maneuver.handle(
+        kcan::FeatureKind::ControlNodes, node_list, false,
+        vessel, operations));
+    const std::uint64_t maneuver_direction_stream =
+        vessel.flight_streams.find(
+            kcan::FeatureKind::NavballManeuverDirection);
+    assert(maneuver_direction_stream == 307);
+    assert(vessel.flight_streams.route(maneuver_direction_stream) ==
+           kcan::FeatureKind::NavballManeuverDirection);
+    assert(operations.procedures.back() == "ManeuverNode_Direction");
+    assert((operations.arguments_by_stream.back() ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{123},
+                std::vector<std::uint8_t>{77}}));
+
+    kcan::VesselSession readouts_disabled;
+    readouts_disabled.navball_reference_frame_id = 77;
+    assert(maneuver.configure(
+        90, readouts_disabled, operations, false));
+    assert(!readouts_disabled.maneuver_telemetry_enabled);
+    assert(readouts_disabled.flight_streams.find(
+               kcan::FeatureKind::ControlStage) ==
+           kcan::kInvalidStreamId);
+    assert(maneuver.handle(
+        kcan::FeatureKind::ControlNodes, node_list, false,
+        readouts_disabled, operations));
+    assert(readouts_disabled.flight_streams.find(
+               kcan::FeatureKind::ManeuverDeltaV) ==
+           kcan::kInvalidStreamId);
+    assert(readouts_disabled.flight_streams.find(
+               kcan::FeatureKind::NavballManeuverDirection) !=
+           kcan::kInvalidStreamId);
+    assert(operations.procedures.back() == "ManeuverNode_Direction");
 
     std::vector<std::uint8_t> stage;
     krpc::append_varint(stage, 3);

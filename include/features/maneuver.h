@@ -24,7 +24,8 @@ class ManeuverFeature {
 public:
     bool configure(std::uint64_t control_object_id,
                    VesselSession& session,
-                   StreamOperations& operations);
+                   StreamOperations& operations,
+                   bool telemetry_enabled = true);
 
     ManeuverUpdate decode(
         FeatureKind feature,

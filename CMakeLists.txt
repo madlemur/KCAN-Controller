@@ -49,13 +49,16 @@ set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
 option(KCAN_FEATURE_FLIGHT_TELEMETRY
     "Subscribe to altitude, speed, and vertical-speed kRPC streams" ON)
 option(KCAN_FEATURE_MANEUVER_TELEMETRY
-    "Subscribe to stage and maneuver-node kRPC streams" ON)
+    "Subscribe to stage and maneuver delta-v kRPC streams" ON)
 option(KCAN_FEATURE_RESOURCE_STREAMS
     "Subscribe to vessel resource amount and capacity kRPC streams" ON)
+option(KCAN_FEATURE_NAVBALL
+    "Subscribe to navball status and direction kRPC streams" ON)
 
 message(STATUS "KCAN flight telemetry: ${KCAN_FEATURE_FLIGHT_TELEMETRY}")
 message(STATUS "KCAN maneuver telemetry: ${KCAN_FEATURE_MANEUVER_TELEMETRY}")
 message(STATUS "KCAN resource streams: ${KCAN_FEATURE_RESOURCE_STREAMS}")
+message(STATUS "KCAN navball: ${KCAN_FEATURE_NAVBALL}")
 
 if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
    JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
@@ -111,6 +114,9 @@ endif()
 if(KCAN_FEATURE_RESOURCE_STREAMS)
     target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
 endif()
+if(KCAN_FEATURE_NAVBALL)
+    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_NAVBALL=1)
+endif()
 target_include_directories(kcan_can PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -134,7 +140,6 @@ add_library(kcan_krpc STATIC
     session/stream_registry.cpp
     session/feature_host.cpp
     session/krpc_session.cpp
-    features/navball_status.cpp
     features/resource_stream.cpp
     features/flight_telemetry.cpp
     features/maneuver.cpp
@@ -150,6 +155,12 @@ add_library(kcan_krpc STATIC
     krpc_messages.cpp
     krpc_client.cpp
 )
+if(KCAN_FEATURE_NAVBALL)
+    target_sources(kcan_krpc PRIVATE
+        features/navball_status.cpp
+        features/navball_direction.cpp
+    )
+endif()
 target_include_directories(kcan_krpc PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -164,6 +175,9 @@ if(KCAN_FEATURE_MANEUVER_TELEMETRY)
 endif()
 if(KCAN_FEATURE_RESOURCE_STREAMS)
     target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
+endif()
+if(KCAN_FEATURE_NAVBALL)
+    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_NAVBALL=1)
 endif()
 target_link_libraries(kcan_krpc PUBLIC
     pico_stdlib

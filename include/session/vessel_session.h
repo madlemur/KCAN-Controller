@@ -89,6 +89,11 @@ public:
     void reset_vessel() {
         maneuver_node_id = 0;
         active_vessel_id = 0;
+        navball_reference_frame_id = 0;
+        navball_target_id = 0;
+        navball_target_reference_frame_id = 0;
+        navball_target_source = FeatureKind::Unknown;
+        maneuver_telemetry_enabled = true;
         flight_streams_added = false;
         sas_active = false;
         rcs_active = false;
@@ -118,8 +123,13 @@ public:
     ControlBridge control_bridge;
     std::uint64_t maneuver_node_id = 0;
     std::uint64_t active_vessel_id = 0;
+    std::uint64_t navball_reference_frame_id = 0;
+    std::uint64_t navball_target_id = 0;
+    std::uint64_t navball_target_reference_frame_id = 0;
+    FeatureKind navball_target_source = FeatureKind::Unknown;
     std::uint32_t last_scene =
         std::numeric_limits<std::uint32_t>::max();
+    bool maneuver_telemetry_enabled = true;
     bool flight_streams_added = false;
     bool sas_active = false;
     bool rcs_active = false;

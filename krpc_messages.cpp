@@ -478,6 +478,45 @@ bool decode_double(const std::vector<std::uint8_t>& value,
     return std::isfinite(decoded);
 }
 
+bool decode_vector3(const std::vector<std::uint8_t>& value,
+                    double& x, double& y, double& z) {
+    double components[3] = {};
+    bool found[3] = {};
+    FieldReader reader(value.data(), value.size());
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    while (reader.next(field, wire_type)) {
+        if (field >= 1 && field <= 3 && wire_type == 1) {
+            std::uint64_t raw = 0;
+            const std::size_t position = reader.position();
+            if (position + sizeof(raw) > value.size()) {
+                return false;
+            }
+            for (std::size_t i = 0; i < sizeof(raw); ++i) {
+                raw |= static_cast<std::uint64_t>(value[position + i])
+                       << (i * 8);
+            }
+            std::memcpy(&components[field - 1], &raw, sizeof(raw));
+            found[field - 1] = true;
+            if (!reader.skip(wire_type)) {
+                return false;
+            }
+        } else if (!reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    if (!reader.done() || !found[0] || !found[1] || !found[2] ||
+        !std::isfinite(components[0]) ||
+        !std::isfinite(components[1]) ||
+        !std::isfinite(components[2])) {
+        return false;
+    }
+    x = components[0];
+    y = components[1];
+    z = components[2];
+    return true;
+}
+
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
                              double& magnitude) {
     double components[3] = {};

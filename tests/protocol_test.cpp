@@ -169,6 +169,11 @@ int main() {
         state.set_maneuver_delta_v(12345);
         state.set_navball_status({true, false, true});
         state.set_stage(7);
+        assert(state.set_navball_direction(
+            kcan::kNavballProgradeSignalId, {3.0f, 4.0f, 0.0f}));
+        assert(!state.set_navball_direction(99, {1.0f, 0.0f, 0.0f}));
+        assert(!state.set_navball_direction(
+            kcan::kNavballRetrogradeSignalId, {0.0f, 0.0f, 0.0f}));
         const kcan::FlightSnapshot snapshot = state.load();
         assert(snapshot.altitude_cm == 123456);
         assert(snapshot.speed_cm_per_s == 789);
@@ -176,6 +181,14 @@ int main() {
         assert(snapshot.maneuver_delta_v_cm_per_s == 12345);
         assert(snapshot.navball_flags == 0x05);
         assert(snapshot.stage == 7);
+        assert(snapshot.navball_markers[0].available);
+        assert(std::fabs(
+            snapshot.navball_markers[0].direction.x - 0.6f) < 0.001f);
+        assert(std::fabs(
+            snapshot.navball_markers[0].direction.y - 0.8f) < 0.001f);
+        assert(state.clear_navball_direction(
+            kcan::kNavballProgradeSignalId));
+        assert(!state.load().navball_markers[0].available);
         state.clear();
         const kcan::FlightSnapshot cleared = state.load();
         assert(cleared.altitude_cm == 0);
@@ -184,6 +197,10 @@ int main() {
         assert(cleared.maneuver_delta_v_cm_per_s == 0);
         assert(cleared.navball_flags == 0);
         assert(cleared.stage == 0);
+        for (const kcan::NavballMarkerSnapshot& marker :
+             cleared.navball_markers) {
+            assert(!marker.available);
+        }
     }
     {
         kcan::VesselSession session;

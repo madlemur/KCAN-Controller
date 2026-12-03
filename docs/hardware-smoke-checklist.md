@@ -29,8 +29,13 @@ date below before starting.
       speed update on the CAN bus.
 - [ ] When `KCAN_FEATURE_MANEUVER_TELEMETRY=ON`, stage and maneuver node data
       are stable when present.
-- [ ] SAS, RCS, target, and navball status remain active regardless of optional
-      telemetry flags.
+- [ ] With `KCAN_FEATURE_NAVBALL=ON`, SAS, RCS, target, and navball status
+      remain active regardless of the other telemetry flags.
+- [ ] With `KCAN_FEATURE_NAVBALL=ON`, prograde, retrograde, target, and maneuver
+      direction markers follow the active vessel; Navball snapshot requests
+      replay currently available markers.
+- [ ] With `KCAN_FEATURE_NAVBALL=OFF`, navball status and direction frames are
+      not emitted and navball-specific kRPC streams are not configured.
 
 ## Resources
 

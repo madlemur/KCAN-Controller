@@ -36,6 +36,10 @@ void can_clear_flight_state();
 void can_set_flight_altitude(std::uint32_t altitude_cm);
 void can_set_flight_speed(std::uint32_t speed_cm_per_s);
 void can_set_navball_status(const kcan::NavballStatus& status);
+bool can_set_navball_direction(
+    std::uint16_t signal_id,
+    const kcan::NormalizedVector3& direction);
+bool can_clear_navball_direction(std::uint16_t signal_id);
 void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s);
 void can_set_maneuver_delta_v_cm_per_s(std::uint32_t delta_v_cm_per_s);
 void can_set_current_stage(std::uint8_t current_stage);

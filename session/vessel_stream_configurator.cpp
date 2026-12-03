@@ -6,7 +6,10 @@
 
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
+#ifdef KCAN_FEATURE_NAVBALL
+#include "features/navball_direction.h"
 #include "features/navball_status.h"
+#endif
 #include "krpc/messages.h"
 #include "krpc/wire.h"
 
@@ -75,6 +78,37 @@ bool configure_vessel(
     ResourceCatalog& catalog = session.resource_catalog;
     ControlBridge& control = session.control_bridge;
 
+#ifdef KCAN_FEATURE_NAVBALL
+    std::vector<std::uint8_t> reference_frame_result;
+    const bool reference_frame_ready =
+        configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_ReferenceFrame",
+            {encode_object_argument(vessel_id)}, reference_frame_result) &&
+        krpc::decode_u64(
+            reference_frame_result, session.navball_reference_frame_id) &&
+        session.navball_reference_frame_id != 0;
+    if (!reference_frame_ready) {
+        session.navball_reference_frame_id = 0;
+        std::printf("Vessel reference frame unavailable for navball\n");
+    }
+
+    std::uint64_t navball_flight_object_id = 0;
+    if (session.navball_reference_frame_id != 0) {
+        std::vector<std::uint8_t> navball_flight_result;
+        if (!configuration_operations.invoke(
+                "SpaceCenter", "Vessel_Flight",
+                {encode_object_argument(vessel_id),
+                 encode_object_argument(session.navball_reference_frame_id)},
+                navball_flight_result) ||
+            !krpc::decode_u64(
+                navball_flight_result, navball_flight_object_id) ||
+            navball_flight_object_id == 0) {
+            navball_flight_object_id = 0;
+            std::printf("Vessel flight reference unavailable for navball\n");
+        }
+    }
+#endif
+
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     std::vector<std::uint8_t> flight_result;
     std::uint64_t flight_object_id = 0;
@@ -124,20 +158,30 @@ bool configure_vessel(
         std::printf("Failed to obtain vessel control interface\n");
     }
     if (control.control_object_id != 0) {
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
+        bool maneuver_telemetry_enabled = true;
+#ifndef KCAN_FEATURE_MANEUVER_TELEMETRY
+        maneuver_telemetry_enabled = false;
+#endif
         features::ManeuverFeature maneuver_feature;
         if (!maneuver_feature.configure(
-                control.control_object_id, session, stream_operations)) {
+                control.control_object_id, session, stream_operations,
+                maneuver_telemetry_enabled)) {
             std::printf("One or more maneuver streams unavailable\n");
         }
-#endif
     }
+#ifdef KCAN_FEATURE_NAVBALL
     features::NavballStatusFeature navball_status_feature;
     if (!navball_status_feature.configure(
             control.control_object_id, vessel_id,
             session.navball_streams, stream_operations)) {
         std::printf("One or more navball status streams unavailable\n");
     }
+    features::NavballDirectionFeature navball_direction_feature;
+    if (!navball_direction_feature.configure(
+            navball_flight_object_id, session, stream_operations)) {
+        std::printf("One or more navball direction streams unavailable\n");
+    }
+#endif
 
 #ifdef KCAN_FEATURE_RESOURCE_STREAMS
     std::vector<std::string> names;

@@ -8,7 +8,11 @@ firmware build time if extra traffic or processing becomes a concern. With
 `KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical-speed frames
 are emitted; `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` enables stage and maneuver
 delta-v frames; `KCAN_FEATURE_RESOURCE_STREAMS=ON` enables resource catalog
-and resource value frames. Navball status frames remain enabled.
+and resource value frames; `KCAN_FEATURE_NAVBALL=ON` enables navball status and
+direction markers. The latter is enabled by default and does not change the
+flight and maneuver readout options.
+The controller still watches the maneuver-node list when maneuver telemetry is
+disabled so it can provide the Navball Maneuver direction marker.
 
 For example, the vessel telemetry frame uses identifier `08010001` and eight
 bytes of little-endian payload:
@@ -151,7 +155,8 @@ Data: 15 CD 5B 07 06 12 0F 00
 ### Navball edge-readout telemetry
 
 These telemetry frames use the indicated signal IDs and are sent every 250 ms
-while in Flight:
+while in Flight. The status frame requires `KCAN_FEATURE_NAVBALL=ON`; the
+flight and maneuver readout frames follow their respective feature options.
 
 | Signal ID | Length | Payload |
 |---:|---:|---|
@@ -204,6 +209,15 @@ For example, Prograde uses:
 ```text
 ID: 08040001
 ```
+
+When `KCAN_FEATURE_NAVBALL=ON`, the controller publishes Prograde and
+Retrograde from the active vessel's reference frame, Target and Anti-target
+from the current target's position in that frame, and Maneuver from the first
+maneuver node. Target and Maneuver directions are omitted when their source is
+unavailable. Direction markers are transmitted periodically while available
+and are included in Navball snapshot replies. This remains enabled when
+`KCAN_FEATURE_MANEUVER_TELEMETRY=OFF`; that option disables stage and maneuver
+delta-v readouts, not the navball Maneuver marker.
 
 ## Quaternion
 
@@ -475,9 +489,9 @@ length   = 0
 | Group | Signal | Frames the controller sends again |
 |---|---:|---|
 | Scene | 1 | SceneChange and ControllerStatus |
-| Navball | 2 | Navball status and direction markers |
+| Navball | 2 | Navball status and direction markers, when `KCAN_FEATURE_NAVBALL=ON` |
 | Flight | 3 | Altitude, speed and vertical speed |
-| Maneuver | 4 | Stage and maneuver delta-v |
+| Maneuver | 4 | Stage and maneuver delta-v, when maneuver telemetry is enabled |
 | Resources | 5 | Resource catalog, names and values |
 
 The reply is broadcast like any other frame; there is no addressing, so other

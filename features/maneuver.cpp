@@ -26,19 +26,30 @@ std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
 bool ManeuverFeature::configure(
     std::uint64_t control_object_id,
     VesselSession& session,
-    StreamOperations& operations) {
+    StreamOperations& operations,
+    bool telemetry_enabled) {
+    session.maneuver_telemetry_enabled = telemetry_enabled;
     if (control_object_id == 0) return true;
     std::uint64_t stream_id = kInvalidStreamId;
-    bool success = session.flight_streams.add(
-        {FeatureKind::ControlStage, StreamScope::Vessel,
-         "SpaceCenter", "Control_get_CurrentStage", 0.0f, false},
-        {encode_object_argument(control_object_id)},
-        operations, &stream_id);
-    success = session.flight_streams.add(
-        {FeatureKind::ControlNodes, StreamScope::Vessel,
-         "SpaceCenter", "Control_get_Nodes", 0.0f, false},
-        {encode_object_argument(control_object_id)},
-        operations, &stream_id) && success;
+    bool success = true;
+    if (telemetry_enabled) {
+        success = session.flight_streams.add(
+            {FeatureKind::ControlStage, StreamScope::Vessel,
+             "SpaceCenter", "Control_get_CurrentStage", 0.0f, false},
+            {encode_object_argument(control_object_id)},
+            operations, &stream_id) && success;
+    }
+    bool needs_node_stream = telemetry_enabled;
+#ifdef KCAN_FEATURE_NAVBALL
+    needs_node_stream = true;
+#endif
+    if (needs_node_stream) {
+        success = session.flight_streams.add(
+            {FeatureKind::ControlNodes, StreamScope::Vessel,
+             "SpaceCenter", "Control_get_Nodes", 0.0f, false},
+            {encode_object_argument(control_object_id)},
+            operations, &stream_id) && success;
+    }
     return success;
 }
 
@@ -94,12 +105,23 @@ bool ManeuverFeature::handle(
         }
         if (session.set_maneuver_node(new_node_id)) {
             if (!session.flight_streams.remove_feature(
-                    FeatureKind::ManeuverDeltaV, operations)) {
+                    FeatureKind::ManeuverDeltaV, operations) &&
+                session.maneuver_telemetry_enabled) {
                 std::printf("Failed to replace maneuver delta-v stream\n");
             }
+#ifdef KCAN_FEATURE_NAVBALL
+            if (!session.flight_streams.remove_feature(
+                    FeatureKind::NavballManeuverDirection, operations)) {
+                std::printf("Failed to replace maneuver direction stream\n");
+            }
+#endif
             session.maneuver_node_id = new_node_id;
             can_set_maneuver_delta_v_cm_per_s(0);
-            if (session.maneuver_node_id != 0) {
+#ifdef KCAN_FEATURE_NAVBALL
+            can_clear_navball_direction(kNavballManeuverSignalId);
+#endif
+            if (session.maneuver_node_id != 0 &&
+                session.maneuver_telemetry_enabled) {
                 std::uint64_t delta_v_stream = kInvalidStreamId;
                 std::vector<std::uint8_t> argument =
                     encode_object_argument(session.maneuver_node_id);
@@ -113,6 +135,24 @@ bool ManeuverFeature::handle(
                     std::printf("Maneuver delta-v stream unavailable\n");
                 }
             }
+#ifdef KCAN_FEATURE_NAVBALL
+            if (session.maneuver_node_id != 0 &&
+                session.navball_reference_frame_id != 0) {
+                const std::vector<std::uint8_t> node_argument =
+                    encode_object_argument(session.maneuver_node_id);
+                const std::vector<std::uint8_t> frame_argument =
+                    encode_object_argument(
+                        session.navball_reference_frame_id);
+                if (!session.flight_streams.add(
+                        {FeatureKind::NavballManeuverDirection,
+                         StreamScope::Vessel,
+                         "SpaceCenter", "ManeuverNode_Direction",
+                         0.0f, false},
+                        {node_argument, frame_argument}, operations)) {
+                    std::printf("Maneuver direction stream unavailable\n");
+                }
+            }
+#endif
         }
         return true;
     }
