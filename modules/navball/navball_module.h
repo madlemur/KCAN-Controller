@@ -90,15 +90,12 @@ public:
     // data, which keeps simple hosts and tests working without a clock.
     void tick(std::uint32_t now_ms);
 
-    // Why the display may be incomplete, in priority order: no CAN traffic,
-    // no controller status, controller without Wi-Fi or kRPC, or a healthy
-    // controller that is not delivering navball data.
+    // The navball's own link problems: no CAN traffic, or no usable navball
+    // data in Flight. Controller problems (Wi-Fi, kRPC, silent controller) are
+    // reported by the controller's own status display, not here.
     enum class Link : std::uint8_t {
         Ok,
         NoBus,
-        NoController,
-        NoWifi,
-        NoKrpc,
         NoData,
     };
     Link link() const;

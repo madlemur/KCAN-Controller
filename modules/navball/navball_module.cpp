@@ -162,15 +162,6 @@ NavballModule::Link NavballModule::link() const {
     if (!timing_enabled_) {
         return Link::Ok;
     }
-    if (!is_usable(controller_age_)) {
-        return Link::NoController;
-    }
-    if (!controller_status_.wifi_connected) {
-        return Link::NoWifi;
-    }
-    if (!controller_status_.krpc_connected) {
-        return Link::NoKrpc;
-    }
     if (flight_active_ && !has_usable_data()) {
         return Link::NoData;
     }
@@ -345,9 +336,6 @@ void NavballModule::draw_status_pills(const Sphere& s) {
     switch (link()) {
         case Link::Ok: break;
         case Link::NoBus: warning = "NO CAN"; break;
-        case Link::NoController: warning = "NO CTRL"; break;
-        case Link::NoWifi: warning = "NO WIFI"; break;
-        case Link::NoKrpc: warning = "NO KRPC"; break;
         case Link::NoData: warning = "NO DATA"; break;
     }
     if (warning != nullptr) {

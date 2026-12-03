@@ -227,15 +227,12 @@ int main() {
         assert(m.needs_snapshot());  // scene unknown
         assert(kcan::encode_scene_change({kcan::Scene::Flight}, f));
         assert(m.on_frame(f));
-        assert(m.link() == Link::NoController);
-        assert(m.needs_snapshot() == false);  // controller unreachable
+        assert(m.link() == Link::NoData);
+        assert(!m.needs_snapshot());  // controller unreachable
 
         assert(kcan::encode_controller_status({true, false, true}, f));
         assert(m.on_frame(f));
-        assert(m.link() == Link::NoKrpc);
-        assert(kcan::encode_controller_status({false, true, true}, f));
-        assert(m.on_frame(f));
-        assert(m.link() == Link::NoWifi);
+        assert(m.link() == Link::NoData);  // controller flags are not shown
         assert(kcan::encode_controller_status({true, true, true}, f));
         assert(m.on_frame(f));
         assert(m.link() == Link::NoData);
@@ -266,7 +263,8 @@ int main() {
         assert(m.needs_snapshot());
 
         m.tick(1000 + 9000);  // controller silent as well
-        assert(m.link() == Link::NoController);
+        assert(m.link() == Link::NoData);
+        assert(!m.needs_snapshot());
 
         m.set_can_link_stale(true);
         assert(m.link() == Link::NoBus);
