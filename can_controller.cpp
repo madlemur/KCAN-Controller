@@ -313,6 +313,7 @@ void can_core_task() {
     struct can_frame rx_frame{};
     std::uint32_t last_telemetry_ms = 0;
     std::uint32_t last_status_ms = 0;
+    std::uint32_t last_rebroadcast_ms = 0;
     std::uint32_t pending_snapshot_groups = 0;
     std::uint32_t last_snapshot_reply_ms = 0;
     std::uint32_t last_snapshot_request_ms = 0;
@@ -362,6 +363,14 @@ void can_core_task() {
             now_ms - last_telemetry_ms >= 250) {
             last_telemetry_ms = now_ms;
             transmit_periodic_telemetry(can0, now_ms);
+        }
+
+        // Safety net for modules that missed an event-driven broadcast and
+        // cannot ask: replay scene state and the resource catalog slowly.
+        constexpr std::uint32_t kRebroadcastIntervalMs = 30000;
+        if (now_ms - last_rebroadcast_ms >= kRebroadcastIntervalMs) {
+            last_rebroadcast_ms = now_ms;
+            pending_snapshot_groups |= (1U << 0) | (1U << 4);
         }
 
         if (pending_snapshot_groups != 0 &&

@@ -520,6 +520,10 @@ catalog is available, it replies with an empty catalog. Periodic flight,
 navball, and maneuver telemetry and their snapshot replies omit values that
 have not yet been received or have expired.
 
+As a safety net, the controller also replays the Scene and Resources groups
+every 30 seconds without being asked, so a module that missed an event-driven
+broadcast recovers even if it never sends a request.
+
 ## Controller status
 
 The controller sends a status frame periodically so modules can tell a live
