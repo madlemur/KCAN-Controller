@@ -14,6 +14,11 @@ jobs:
           cmake -S tests -B build-tests -DCMAKE_CXX_FLAGS="-Wall -Wextra"
           cmake --build build-tests
           ctest --test-dir build-tests --output-on-failure
+      - name: Build and run tests with sanitizers
+        run: |
+          cmake -S tests -B build-sanitize -DCMAKE_CXX_FLAGS="-Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          cmake --build build-sanitize
+          ctest --test-dir build-sanitize --output-on-failure
       - name: Validate kRPC capture fixtures
         run: python3 scripts/validate_krpc_fixtures.py
       - name: Check source compile metadata

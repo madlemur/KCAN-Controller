@@ -235,16 +235,22 @@ int main() {
         assert(m.on_frame(f));
         assert(m.link() == Link::Ok);
         assert(!m.needs_snapshot());
+        d.hemisphere_count = 0;
+        d.pill_count = 0;
         m.render();
         assert(d.marker_count == 1);
 
         // Markers survive a stale period but not an alarm.
         m.tick(1000 + 2000);
         d.marker_count = 0;
+        d.hemisphere_count = 0;
+        d.pill_count = 0;
         m.render();
         assert(d.marker_count == 1);
         m.tick(1000 + 3500);
         d.marker_count = 0;
+        d.pill_count = 0;
+        d.hemisphere_count = 0;
         d.pill_count = 0;
         m.render();
         assert(d.marker_count == 0);
