@@ -3,6 +3,7 @@
  * Author: Kenneth Cummins
  * SPDX-License-Identifier: GPL-3.0-only
  */
+#include "demo_feed.h"
 #include "lcd_display.h"
 #include "navball_module.h"
 
@@ -100,52 +101,68 @@ void can_receive_task(void*) {
 }
 #endif
 
+#if !CONFIG_KCAN_NAVBALL_DEMO_MODE
+std::uint32_t now_ms() {
+    return static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+}
+#endif
+
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
-void feed_demo_frames(kcan::modules::NavballModule& navball,
-                      std::uint32_t sample) {
+void run_demo(kcan::modules::NavballModule& navball) {
+    std::uint32_t sample = 0;
+    TickType_t last_wake = xTaskGetTickCount();
+    while (true) {
+        if (!kcan::modules::feed_demo_frames(navball, sample++)) {
+            ESP_LOGE(kTag, "Unable to encode demo frames");
+            abort();
+        }
+        navball.render();
+        vTaskDelayUntil(&last_wake, kUiPeriod);
+    }
+}
+#else
+void update_link(kcan::modules::NavballModule& navball) {
+    const TickType_t last_rx =
+        last_can_rx_ticks.load(std::memory_order_relaxed);
+    navball.set_can_link_stale(
+        static_cast<TickType_t>(xTaskGetTickCount() - last_rx) >=
+        pdMS_TO_TICKS(500));
+    navball.tick(now_ms());
+}
+
+void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
+                                 kcan::RequestBackoff& backoff) {
+    if (!navball.needs_snapshot()) {
+        backoff.reset();
+    } else if (backoff.due(now_ms())) {
+        request_navball_snapshots();
+        backoff.on_request(now_ms());
+    }
+}
+
+void drain_frames(kcan::modules::NavballModule& navball) {
     kcan::Frame frame{};
-    if (sample == 0) {
-        const kcan::SceneChange scene = {kcan::Scene::Flight};
-        if (!kcan::encode_scene_change(scene, frame)) {
-            ESP_LOGE(kTag, "Unable to encode demo scene");
-            abort();
-        }
-        navball.on_frame(frame);
+    if (xQueueReceive(frame_queue, &frame, kUiPeriod) != pdTRUE) {
+        return;
     }
-
-    const kcan::NavballStatus status = {
-        true, (sample / 20) % 2 == 0, true,
-    };
-    if (!kcan::encode_navball_status(status, frame)) {
-        ESP_LOGE(kTag, "Unable to encode demo navball status");
-        abort();
-    }
+    navball.tick(now_ms());
     navball.on_frame(frame);
-
-    const float angle = static_cast<float>(sample) * 0.06f;
-    const float x = std::cos(angle);
-    const float y = std::sin(angle);
-    const std::uint16_t signal_ids[] = {
-        kcan::kNavballProgradeSignalId,
-        kcan::kNavballRetrogradeSignalId,
-        kcan::kNavballTargetSignalId,
-        kcan::kNavballAntiTargetSignalId,
-        kcan::kNavballManeuverSignalId,
-    };
-    const kcan::NormalizedVector3 vectors[] = {
-        {x, y, 0.55f},
-        {-x, -y, -0.55f},
-        {0.65f * x, 0.65f * y, 0.4f},
-        {-0.65f * x, -0.65f * y, -0.4f},
-        {0.35f * std::sin(angle * 0.6f),
-         0.8f * std::cos(angle * 0.6f), -0.25f},
-    };
-    for (std::size_t index = 0; index < 5; ++index) {
-        if (!kcan::encode_vector3(signal_ids[index], vectors[index], frame)) {
-            ESP_LOGE(kTag, "Unable to encode demo navball marker");
-            abort();
-        }
+    while (xQueueReceive(frame_queue, &frame, 0) == pdTRUE) {
         navball.on_frame(frame);
+    }
+}
+
+void run_live(kcan::modules::NavballModule& navball) {
+    navball.render();
+
+    TickType_t last_wake = xTaskGetTickCount();
+    kcan::RequestBackoff snapshot_backoff(2000, 30000);
+    while (true) {
+        update_link(navball);
+        request_snapshots_if_needed(navball, snapshot_backoff);
+        drain_frames(navball);
+        navball.render();
+        vTaskDelayUntil(&last_wake, kUiPeriod);
     }
 }
 #endif
@@ -154,49 +171,9 @@ void navball_task(void* task_argument) {
     auto* display = static_cast<LcdDisplay*>(task_argument);
     kcan::modules::NavballModule navball(*display);
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
-    std::uint32_t sample = 0;
-    TickType_t last_wake = xTaskGetTickCount();
-    while (true) {
-        feed_demo_frames(navball, sample++);
-        navball.render();
-        vTaskDelayUntil(&last_wake, kUiPeriod);
-    }
+    run_demo(navball);
 #else
-    navball.render();
-
-    TickType_t last_wake = xTaskGetTickCount();
-    kcan::RequestBackoff snapshot_backoff(2000, 30000);
-    while (true) {
-        const TickType_t now = xTaskGetTickCount();
-        const std::uint32_t now_ms = static_cast<std::uint32_t>(
-            now * portTICK_PERIOD_MS);
-        const TickType_t last_rx =
-            last_can_rx_ticks.load(std::memory_order_relaxed);
-        navball.set_can_link_stale(
-            static_cast<TickType_t>(now - last_rx) >= pdMS_TO_TICKS(500));
-        navball.tick(now_ms);
-
-        if (!navball.needs_snapshot()) {
-            snapshot_backoff.reset();
-        } else if (snapshot_backoff.due(now_ms)) {
-            request_navball_snapshots();
-            snapshot_backoff.on_request(now_ms);
-        }
-
-        kcan::Frame frame{};
-        if (xQueueReceive(frame_queue, &frame, kUiPeriod) == pdTRUE) {
-            navball.tick(static_cast<std::uint32_t>(
-                xTaskGetTickCount() * portTICK_PERIOD_MS));
-            navball.on_frame(frame);
-            while (xQueueReceive(frame_queue, &frame, 0) == pdTRUE) {
-                navball.on_frame(frame);
-            }
-            navball.render();
-        } else {
-            navball.render();
-        }
-        vTaskDelayUntil(&last_wake, kUiPeriod);
-    }
+    run_live(navball);
 #endif
 }
 

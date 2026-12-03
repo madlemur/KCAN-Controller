@@ -4,6 +4,16 @@ The module core is hardware-independent; the ESP32-S3 target adds a concrete
 ESP-IDF application for an ESP32-S3R8, 412x412 SPD2010 display, and an external
 SN65HVD230 CAN transceiver.
 
+Source layout:
+
+- `navball_module.{h,cpp}`: frame decoding, link state and rendering logic.
+- `rgb565_canvas.{h,cpp}` and `bitmap_font.h`: RGB565 drawing primitives, the
+  3x5 font and the colour palette. Host-tested; no ESP-IDF dependencies.
+- `demo_feed.{h,cpp}`: synthetic frames for demo mode. Host-tested.
+- `esp32/main/lcd_display.*`: SPD2010 panel driver; owns the framebuffer and
+  hands it to the canvas.
+- `esp32/main/app_main.cpp`: TWAI setup, the receive task and the UI loop.
+
 The 412x412 SPD2010 panel is commonly connected over QSPI. QSPI is enabled by
 default; the application also supports 1-bit SPI panels using the same
 controller. It uses Espressif's

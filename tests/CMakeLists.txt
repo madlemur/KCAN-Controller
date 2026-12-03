@@ -44,6 +44,18 @@ target_include_directories(kcan_navball_test PRIVATE
 )
 add_test(NAME kcan_navball_test COMMAND kcan_navball_test)
 
+add_executable(kcan_navball_canvas_test
+    rgb565_canvas_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/rgb565_canvas.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/demo_feed.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/navball_module.cpp
+)
+target_include_directories(kcan_navball_canvas_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball
+)
+add_test(NAME kcan_navball_canvas_test COMMAND kcan_navball_canvas_test)
+
 add_executable(kcan_navball_golden_test
     navball_golden_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/navball_module.cpp

@@ -6,6 +6,8 @@ idf_component_register(
         "app_main.cpp"
         "lcd_display.cpp"
         "${NAVBALL_MODULE}/navball_module.cpp"
+        "${NAVBALL_MODULE}/rgb565_canvas.cpp"
+        "${NAVBALL_MODULE}/demo_feed.cpp"
     INCLUDE_DIRS
         "."
         "${NAVBALL_MODULE}"

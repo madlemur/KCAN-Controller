@@ -6,6 +6,7 @@
 #pragma once
 
 #include "navball_module.h"
+#include "rgb565_canvas.h"
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -50,22 +51,10 @@ private:
     static bool color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
                                     esp_lcd_panel_io_event_data_t* event_data,
                                     void* user_context);
-    void draw_circle_rgb565(std::int16_t x, std::int16_t y,
-                            std::int16_t radius, std::uint16_t color);
-    void draw_line_rgb565(std::int16_t x0, std::int16_t y0, std::int16_t x1,
-                          std::int16_t y1, std::uint16_t color);
-    void draw_text_rgb565(std::int16_t x, std::int16_t y, const char* text,
-                          std::uint16_t color);
-    void draw_text_rotated_rgb565(std::int16_t x, std::int16_t y,
-                                  const char* text, std::uint16_t color,
-                                  std::int16_t angle_degrees);
-    void set_pixel(std::int16_t x, std::int16_t y, std::uint16_t color);
-    void fill_rect(std::int16_t x, std::int16_t y, std::int16_t width,
-                   std::int16_t height, std::uint16_t color);
 
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
     SemaphoreHandle_t transfer_done_ = nullptr;
-    std::uint16_t* framebuffer_ = nullptr;
+    kcan::modules::Rgb565Canvas canvas_;
     std::uint16_t* dma_chunk_ = nullptr;
 };
