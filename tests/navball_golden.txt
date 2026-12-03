@@ -1,6 +1,6 @@
 == before flight
 clear 0
-text 2 2 WAITING FOR FLIGHT 5
+text 2 2 WAITING FOR SCENE 5
 present
 == flight, no data
 clear 0
@@ -204,7 +204,7 @@ pill 80 332 NO CAN 4 45
 present
 == leave flight
 clear 0
-text 2 2 WAITING FOR FLIGHT 5
+text 2 2 SPACE CENTER 5
 present
 == re-enter flight clears markers
 clear 0

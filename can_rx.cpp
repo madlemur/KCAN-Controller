@@ -9,6 +9,13 @@ namespace kcan {
 RxDispatch dispatch_rx(const Frame& frame) {
     RxDispatch dispatch;
 
+    SnapshotRequest snapshot_request = {};
+    if (decode_snapshot_request(frame, snapshot_request)) {
+        dispatch.kind = RxKind::SnapshotRequest;
+        dispatch.payload.snapshot_request = snapshot_request;
+        return dispatch;
+    }
+
     SceneChange scene_change = {};
     if (decode_scene_change(frame, scene_change)) {
         dispatch.kind = RxKind::SceneChange;

@@ -111,7 +111,7 @@ int main() {
 
     module.render();
     assert(display.text_count == 1);
-    assert(display.last_text == "WAITING FOR FLIGHT");
+    assert(display.last_text == "WAITING FOR SCENE");
     assert(display.circle_count == 0);
 
     kcan::Frame frame{};
@@ -129,6 +129,8 @@ int main() {
         kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_navball_status({true, false, true}, frame));
+    assert(module.on_frame(frame));
+    assert(kcan::encode_controller_status({true, true, true}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_navball_flight_readout({234567, -1234}, frame));
     assert(!module.on_frame(frame));  // not used
@@ -170,7 +172,6 @@ int main() {
     assert(display.pill_angles[2] == 45);
     assert(display.pill_angles[3] == 45);
     assert(display.text_count == 1);
-    assert(display.last_text == "WAITING FOR FLIGHT");
 
     assert(kcan::encode_vector3(99, {0.0f, 1.0f, 0.0f}, frame));
     assert(!module.on_frame(frame));
@@ -180,7 +181,7 @@ int main() {
     const unsigned marker_count = display.marker_count;
     module.render();
     assert(display.marker_count == marker_count);
-    assert(display.last_text == "WAITING FOR FLIGHT");
+    assert(display.last_text == "SPACE CENTER");
 
     frame.length = 5;
     assert(!module.on_frame(frame));
@@ -194,6 +195,8 @@ int main() {
     assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
     assert(uses(frame));
     assert(kcan::encode_navball_status({true, true, false}, frame));
+    assert(uses(frame));
+    assert(kcan::encode_controller_status({true, true, true}, frame));
     assert(uses(frame));
     assert(kcan::encode_vector3(kcan::kNavballManeuverSignalId,
                                 {0.0f, 1.0f, 0.0f}, frame));

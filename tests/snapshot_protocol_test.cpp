@@ -117,7 +117,7 @@ void test_navball_ignores_new_frames() {
 
     assert(kcan::encode_controller_status({true, true, true}, frame));
     assert(kcan::decode_identifier(frame.id, identifier));
-    assert(!kcan::modules::NavballModule::uses_identifier(identifier));
+    assert(kcan::modules::NavballModule::uses_identifier(identifier));
 }
 
 }  // namespace

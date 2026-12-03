@@ -118,7 +118,15 @@ int main() {
         assert(telemetry.kind == kcan::RxKind::Telemetry);
         assert(telemetry.payload.telemetry.altitude_cm == 123456);
 
-        frame.length = 0;
+        assert(kcan::encode_snapshot_request(
+            {kcan::SnapshotGroup::Navball}, frame));
+        kcan::RxDispatch snapshot =
+            kcan::dispatch_rx(frame);
+        assert(snapshot.kind == kcan::RxKind::SnapshotRequest);
+        assert(snapshot.payload.snapshot_request.group ==
+               kcan::SnapshotGroup::Navball);
+
+        frame = {};
         assert(kcan::dispatch_rx(frame).kind ==
                kcan::RxKind::Unsupported);
     }

@@ -243,6 +243,9 @@ void can_core_task() {
     struct can_frame rx_frame{};
     std::uint32_t last_telemetry_ms = 0;
     std::uint32_t last_status_ms = 0;
+    std::uint32_t pending_snapshot_groups = 0;
+    std::uint32_t last_snapshot_reply_ms = 0;
+    std::uint32_t last_snapshot_request_ms = 0;
     std::uint32_t last_unsupported_log_ms = 0;
 
     while (true) {
@@ -291,6 +294,71 @@ void can_core_task() {
             transmit_periodic_telemetry(can0);
         }
 
+        if (pending_snapshot_groups != 0 &&
+            now_ms - last_snapshot_request_ms >= 50 &&
+            now_ms - last_snapshot_reply_ms >= 250) {
+            last_snapshot_reply_ms = now_ms;
+            kcan::Frame frame = {};
+            const std::uint32_t groups = pending_snapshot_groups;
+            pending_snapshot_groups = 0;
+
+            if ((groups & (1U << 0)) != 0) {
+                const kcan::Scene scene =
+                    event_hub.scene_active() ? kcan::Scene::Flight
+                                             : kcan::Scene::SpaceCenter;
+                if (!kcan::encode_scene_change({scene}, frame)) {
+                    stop_on_can_error("Failed to encode snapshot scene");
+                }
+                transmit_protocol_frame(
+                    can0, frame, "Failed to send snapshot scene");
+
+                const kcan::ControllerStatus status = {
+                    controller_wifi_connected.load(std::memory_order_acquire),
+                    controller_krpc_connected.load(std::memory_order_acquire),
+                    event_hub.scene_known(),
+                };
+                if (!kcan::encode_controller_status(status, frame)) {
+                    stop_on_can_error("Failed to encode snapshot status");
+                }
+                transmit_protocol_frame(
+                    can0, frame, "Failed to send snapshot status");
+            }
+            if ((groups & (1U << 1)) != 0) {
+                const kcan::FlightSnapshot snapshot = flight_state.load();
+                const kcan::NavballStatus navball_status = {
+                    (snapshot.navball_flags & 1U) != 0,
+                    (snapshot.navball_flags & 2U) != 0,
+                    (snapshot.navball_flags & 4U) != 0,
+                };
+                if (!kcan::encode_navball_status(navball_status, frame)) {
+                    stop_on_can_error("Failed to encode snapshot navball");
+                }
+                transmit_protocol_frame(
+                    can0, frame, "Failed to send snapshot navball");
+            }
+            if ((groups & (1U << 2)) != 0 &&
+                event_hub.scene_active()) {
+                transmit_periodic_telemetry(can0);
+            }
+            if ((groups & (1U << 3)) != 0 &&
+                event_hub.scene_active()) {
+                const kcan::FlightSnapshot snapshot = flight_state.load();
+                kcan::NavballManeuverDeltaV maneuver = {
+                    static_cast<float>(
+                        snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
+                };
+                if (kcan::encode_navball_maneuver_delta_v(maneuver, frame)) {
+                    transmit_protocol_frame(
+                        can0, frame, "Failed to send snapshot maneuver");
+                }
+                kcan::NavballStage stage = {snapshot.stage};
+                if (kcan::encode_navball_stage(stage, frame)) {
+                    transmit_protocol_frame(
+                        can0, frame, "Failed to send snapshot stage");
+                }
+            }
+        }
+
         while (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
             can_rx_frames.fetch_add(1, std::memory_order_relaxed);
             if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
@@ -322,6 +390,18 @@ void can_core_task() {
                             static_cast<unsigned>(
                                 dispatch.payload.scene_change.scene),
                             event_hub.scene_active() ? "yes" : "no");
+                continue;
+            }
+            if (dispatch.kind == kcan::RxKind::SnapshotRequest) {
+                const kcan::SnapshotGroup group =
+                    dispatch.payload.snapshot_request.group;
+                const std::uint32_t group_index =
+                    static_cast<std::uint32_t>(group) - 1U;
+                if (group_index < 5U) {
+                    pending_snapshot_groups |=
+                        1U << group_index;
+                    last_snapshot_request_ms = now_ms;
+                }
                 continue;
             }
             if (dispatch.kind == kcan::RxKind::Button) {

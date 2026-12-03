@@ -106,6 +106,7 @@ private:
     };
 
     bool on_vector_frame(const kcan::Frame& frame);
+    void draw_scene_placeholder();
 
     void draw_sphere(const Sphere& sphere);
     void draw_heading_ticks(const Sphere& sphere);
@@ -118,6 +119,8 @@ private:
 
     NavballDisplay& display_;
     FlightData flight_{};
+    kcan::Scene active_scene_ = kcan::Scene::SpaceCenter;
+    bool scene_known_ = false;
     bool can_link_stale_ = false;
     bool flight_active_ = false;
 };

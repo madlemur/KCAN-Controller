@@ -17,6 +17,7 @@ enum class RxKind : std::uint8_t {
     ActionGroup,
     Joystick,
     Telemetry,
+    SnapshotRequest,
 };
 
 struct RxDispatch {
@@ -27,6 +28,7 @@ struct RxDispatch {
         ActionGroupEvent action_group;
         JoystickEvent joystick;
         Telemetry telemetry;
+        SnapshotRequest snapshot_request;
     } payload = {};
 };
 

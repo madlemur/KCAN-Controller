@@ -59,7 +59,8 @@ bool NavballModule::uses_identifier(const kcan::Identifier& identifier) {
         case kcan::MessageType::SceneChange:
             return true;
         case kcan::MessageType::Telemetry:
-            return identifier.signal_id == kcan::kNavballStatusSignalId;
+            return identifier.signal_id == kcan::kNavballStatusSignalId ||
+                   identifier.signal_id == kcan::kControllerStatusSignalId;
         case kcan::MessageType::Vector3: {
             NavballMarker marker{};
             return find_marker(identifier.signal_id, marker);
@@ -80,8 +81,19 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         if (!kcan::decode_scene_change(frame, change)) {
             return false;
         }
+        active_scene_ = change.scene;
+        scene_known_ = true;
         flight_active_ = kcan::is_flight_scene(change.scene);
         flight_ = FlightData{};
+        return true;
+    }
+
+    if (identifier.type == kcan::MessageType::Telemetry &&
+        identifier.signal_id == kcan::kControllerStatusSignalId) {
+        kcan::ControllerStatus status{};
+        if (!kcan::decode_controller_status(frame, status)) {
+            return false;
+        }
         return true;
     }
 
@@ -116,10 +128,55 @@ void NavballModule::set_can_link_stale(bool stale) {
     can_link_stale_ = stale;
 }
 
+void NavballModule::draw_scene_placeholder() {
+    const char* label = nullptr;
+    switch (active_scene_) {
+        case kcan::Scene::SpaceCenter:
+            label = "SPACE CENTER";
+            break;
+        case kcan::Scene::TrackingStation:
+            label = "TRACKING STATION";
+            break;
+        case kcan::Scene::EditorVAB:
+            label = "VAB";
+            break;
+        case kcan::Scene::EditorSPH:
+            label = "SPH";
+            break;
+        case kcan::Scene::MissionBuilder:
+            label = "MISSION BUILDER";
+            break;
+        case kcan::Scene::AstronautComplex:
+            label = "ASTRONAUT COMPLEX";
+            break;
+        case kcan::Scene::MissionControl:
+            label = "MISSION CONTROL";
+            break;
+        case kcan::Scene::ResearchAndDevelopment:
+            label = "R&D";
+            break;
+        case kcan::Scene::Administration:
+            label = "ADMINISTRATION";
+            break;
+        case kcan::Scene::Flight:
+            label = nullptr;
+            break;
+    }
+
+    if (label != nullptr) {
+        display_.draw_text(2, 2, label, DisplayColor::Text);
+    }
+}
+
 void NavballModule::render() {
     display_.clear(DisplayColor::Background);
     if (!flight_active_) {
-        display_.draw_text(2, 2, "WAITING FOR FLIGHT", DisplayColor::Text);
+        if (!scene_known_) {
+            display_.draw_text(2, 2, "WAITING FOR SCENE",
+                               DisplayColor::Text);
+        } else {
+            draw_scene_placeholder();
+        }
         display_.present();
         return;
     }
