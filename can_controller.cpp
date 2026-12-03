@@ -438,12 +438,45 @@ void can_clear_flight_state() {
     flight_state.clear();
 }
 
-void can_set_flight_altitude(std::uint32_t altitude_cm) {
-    flight_state.set_altitude(altitude_cm, current_time_ms());
+void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
+    const std::uint32_t now_ms = current_time_ms();
+    switch (value) {
+    case CanFlightValue::Altitude:
+        if (amount >= 0 && amount <= UINT32_MAX) {
+            flight_state.set_altitude(
+                static_cast<std::uint32_t>(amount), now_ms);
+        }
+        break;
+    case CanFlightValue::Speed:
+        if (amount >= 0 && amount <= UINT32_MAX) {
+            flight_state.set_speed(
+                static_cast<std::uint32_t>(amount), now_ms);
+        }
+        break;
+    case CanFlightValue::VerticalSpeed:
+        if (amount >= INT32_MIN && amount <= INT32_MAX) {
+            flight_state.set_vertical_speed(
+                static_cast<std::int32_t>(amount), now_ms);
+        }
+        break;
+    case CanFlightValue::ManeuverDeltaV:
+        if (amount >= 0 && amount <= UINT32_MAX) {
+            flight_state.set_maneuver_delta_v(
+                static_cast<std::uint32_t>(amount), now_ms);
+        }
+        break;
+    case CanFlightValue::Stage:
+        if (amount >= 0 && amount <= UINT8_MAX) {
+            flight_state.set_stage(static_cast<std::uint8_t>(amount), now_ms);
+        }
+        break;
+    }
 }
 
-void can_set_flight_speed(std::uint32_t speed_cm_per_s) {
-    flight_state.set_speed(speed_cm_per_s, current_time_ms());
+void can_clear_flight_value(CanFlightValue value) {
+    if (value == CanFlightValue::ManeuverDeltaV) {
+        flight_state.clear_maneuver_delta_v();
+    }
 }
 
 void can_set_navball_status(const kcan::NavballStatus& status,
@@ -461,23 +494,6 @@ bool can_set_navball_direction(
 
 bool can_clear_navball_direction(std::uint16_t signal_id) {
     return flight_state.clear_navball_direction(signal_id);
-}
-
-void can_set_flight_vertical_speed(std::int32_t speed_cm_per_s) {
-    flight_state.set_vertical_speed(speed_cm_per_s, current_time_ms());
-}
-
-void can_set_maneuver_delta_v_cm_per_s(std::uint32_t delta_v_cm_per_s) {
-    flight_state.set_maneuver_delta_v(
-        delta_v_cm_per_s, current_time_ms());
-}
-
-void can_clear_maneuver_delta_v() {
-    flight_state.clear_maneuver_delta_v();
-}
-
-void can_set_current_stage(std::uint8_t stage) {
-    flight_state.set_stage(stage, current_time_ms());
 }
 
 void can_take_traffic_counts(std::uint32_t& rx_frames,

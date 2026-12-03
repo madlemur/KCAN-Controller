@@ -338,15 +338,11 @@ void test_direction_feature_routing_and_targets() {
 
 }  // namespace
 
+void can_set_flight_value(CanFlightValue, std::int64_t) {}
+void can_clear_flight_value(CanFlightValue) {}
 void can_set_navball_status(
     const kcan::NavballStatus&, kcan::NavballStatusField) {}
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
-void can_set_flight_altitude(std::uint32_t) {}
-void can_set_flight_speed(std::uint32_t) {}
-void can_set_flight_vertical_speed(std::int32_t) {}
-void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
-void can_clear_maneuver_delta_v() {}
-void can_set_current_stage(std::uint8_t) {}
 bool can_set_navball_direction(
     std::uint16_t signal_id, const kcan::NormalizedVector3& direction) {
     captured_directions.emplace_back(signal_id, direction);

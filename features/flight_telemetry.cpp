@@ -100,14 +100,16 @@ bool FlightTelemetryFeature::handle(
         session.should_process_flight_streams()) {
         const double altitude_cm = update.value * 100.0;
         if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
-            can_set_flight_altitude(
+            can_set_flight_value(
+                CanFlightValue::Altitude,
                 static_cast<std::uint32_t>(altitude_cm));
         }
     } else if (update.kind == FlightTelemetryUpdate::Kind::Speed &&
                session.should_process_flight_streams()) {
         const double speed_cm = update.value * 100.0;
         if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
-            can_set_flight_speed(static_cast<std::uint32_t>(speed_cm));
+            can_set_flight_value(CanFlightValue::Speed,
+                                 static_cast<std::uint32_t>(speed_cm));
         }
     } else if (update.kind ==
                FlightTelemetryUpdate::Kind::VerticalSpeed) {
@@ -115,7 +117,8 @@ bool FlightTelemetryFeature::handle(
         if (std::isfinite(speed) &&
             speed >= std::numeric_limits<std::int32_t>::min() &&
             speed <= std::numeric_limits<std::int32_t>::max()) {
-            can_set_flight_vertical_speed(
+            can_set_flight_value(
+                CanFlightValue::VerticalSpeed,
                 static_cast<std::int32_t>(std::round(speed)));
         }
     }

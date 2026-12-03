@@ -92,7 +92,7 @@ bool ManeuverFeature::handle(
         const ManeuverUpdate update =
             decode(feature, value, stream_is_null);
         if (update.valid && update.stage <= UINT8_MAX) {
-            can_set_current_stage(static_cast<std::uint8_t>(update.stage));
+            can_set_flight_value(CanFlightValue::Stage, update.stage);
         }
         return update.valid;
     }
@@ -116,7 +116,7 @@ bool ManeuverFeature::handle(
             }
 #endif
             session.maneuver_node_id = new_node_id;
-            can_clear_maneuver_delta_v();
+            can_clear_flight_value(CanFlightValue::ManeuverDeltaV);
 #ifdef KCAN_FEATURE_NAVBALL
             can_clear_navball_direction(kNavballManeuverSignalId);
 #endif
@@ -162,7 +162,8 @@ bool ManeuverFeature::handle(
         if (update.valid &&
             update.delta_v >= 0.0 &&
             update.delta_v * 100.0 <= UINT32_MAX) {
-            can_set_maneuver_delta_v_cm_per_s(
+            can_set_flight_value(
+                CanFlightValue::ManeuverDeltaV,
                 static_cast<std::uint32_t>(
                     std::round(update.delta_v * 100.0)));
             return true;

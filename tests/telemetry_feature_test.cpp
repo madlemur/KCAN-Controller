@@ -45,12 +45,8 @@ std::vector<std::uint8_t> encode_double(double value) {
 
 }  // namespace
 
-void can_set_flight_altitude(std::uint32_t) {}
-void can_set_flight_speed(std::uint32_t) {}
-void can_set_flight_vertical_speed(std::int32_t) {}
-void can_set_maneuver_delta_v_cm_per_s(std::uint32_t) {}
-void can_clear_maneuver_delta_v() {}
-void can_set_current_stage(std::uint8_t) {}
+void can_set_flight_value(CanFlightValue, std::int64_t) {}
+void can_clear_flight_value(CanFlightValue) {}
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
