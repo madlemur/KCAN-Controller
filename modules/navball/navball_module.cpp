@@ -128,6 +128,14 @@ void NavballModule::set_can_link_stale(bool stale) {
     can_link_stale_ = stale;
 }
 
+bool NavballModule::scene_received() const {
+    return scene_known_;
+}
+
+bool NavballModule::navball_status_received() const {
+    return flight_.has_status;
+}
+
 void NavballModule::draw_scene_placeholder() {
     const char* label = nullptr;
     switch (active_scene_) {

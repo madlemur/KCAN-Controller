@@ -72,6 +72,8 @@ public:
 
     // Returns true only when a valid frame used by this module was consumed.
     bool on_frame(const kcan::Frame& frame);
+    bool scene_received() const;
+    bool navball_status_received() const;
 
     // True for the identifiers this module consumes: scene changes, the
     // navball status signal, and the five navball marker vectors. Receivers can

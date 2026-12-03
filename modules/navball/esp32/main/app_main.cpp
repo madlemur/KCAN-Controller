@@ -35,6 +35,31 @@ constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(100);
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 QueueHandle_t frame_queue = nullptr;
 
+bool send_snapshot_request(kcan::SnapshotGroup group) {
+    kcan::Frame frame{};
+    if (!kcan::encode_snapshot_request({group}, frame)) {
+        return false;
+    }
+    twai_message_t message{};
+    message.identifier = frame.id;
+    message.extd = 1;
+    message.rtr = 0;
+    message.data_length_code = frame.length;
+    for (std::uint8_t index = 0; index < frame.length; ++index) {
+        message.data[index] = frame.data[index];
+    }
+    return twai_transmit(&message, pdMS_TO_TICKS(10)) == ESP_OK;
+}
+
+void request_navball_snapshots() {
+    if (!send_snapshot_request(kcan::SnapshotGroup::Scene)) {
+        ESP_LOGW(kTag, "Failed to request scene snapshot");
+    }
+    if (!send_snapshot_request(kcan::SnapshotGroup::Navball)) {
+        ESP_LOGW(kTag, "Failed to request navball snapshot");
+    }
+}
+
 bool is_navball_frame(const twai_message_t& message) {
     if (!message.extd || message.rtr ||
         message.data_length_code > kcan::kMaxPayloadBytes) {
@@ -140,12 +165,29 @@ void navball_task(void* task_argument) {
     navball.render();
 
     TickType_t last_wake = xTaskGetTickCount();
+    TickType_t last_snapshot_request = xTaskGetTickCount();
+    std::uint8_t snapshot_retry_count = 0;
+    bool snapshot_requested = false;
     while (true) {
         const TickType_t now = xTaskGetTickCount();
         const TickType_t last_rx =
             last_can_rx_ticks.load(std::memory_order_relaxed);
         navball.set_can_link_stale(
             static_cast<TickType_t>(now - last_rx) >= pdMS_TO_TICKS(500));
+
+        if (!snapshot_requested) {
+            request_navball_snapshots();
+            snapshot_requested = true;
+            last_snapshot_request = now;
+        } else if (snapshot_retry_count < 5 &&
+                   (!navball.scene_received() ||
+                    !navball.navball_status_received()) &&
+                   static_cast<TickType_t>(now - last_snapshot_request) >=
+                       pdMS_TO_TICKS(2000)) {
+            request_navball_snapshots();
+            last_snapshot_request = now;
+            ++snapshot_retry_count;
+        }
 
         kcan::Frame frame{};
         if (xQueueReceive(frame_queue, &frame, kUiPeriod) == pdTRUE) {

@@ -49,10 +49,6 @@ bool enqueue_message(const kcan::QueuedTx& message) {
            queue_try_add(&can_message_queue, &message);
 }
 
-void set_flight_scene_active(bool active) {
-    event_hub.set_scene_active(active);
-}
-
 void transmit_protocol_frame(MCP2515& can,
                              const kcan::Frame& frame,
                              const char* error_message) {
@@ -255,7 +251,7 @@ void can_core_task() {
             if (message.type == kcan::QueuedTxType::SceneChange) {
                 const bool flight_active =
                     kcan::is_flight_scene(message.payload.scene);
-                set_flight_scene_active(flight_active);
+                event_hub.set_scene(message.payload.scene);
                 if (!flight_active) {
                     flight_state.clear();
                 }
@@ -303,9 +299,7 @@ void can_core_task() {
             pending_snapshot_groups = 0;
 
             if ((groups & (1U << 0)) != 0) {
-                const kcan::Scene scene =
-                    event_hub.scene_active() ? kcan::Scene::Flight
-                                             : kcan::Scene::SpaceCenter;
+                const kcan::Scene scene = event_hub.scene();
                 if (!kcan::encode_scene_change({scene}, frame)) {
                     stop_on_can_error("Failed to encode snapshot scene");
                 }
@@ -382,7 +376,7 @@ void can_core_task() {
             if (dispatch.kind == kcan::RxKind::SceneChange) {
                 const bool flight_active = kcan::is_flight_scene(
                     dispatch.payload.scene_change.scene);
-                set_flight_scene_active(flight_active);
+                event_hub.set_scene(dispatch.payload.scene_change.scene);
                 if (!flight_active) {
                     flight_state.clear();
                 }

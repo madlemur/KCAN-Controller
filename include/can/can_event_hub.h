@@ -27,9 +27,22 @@ struct ControlEvent {
 
 class CanEventHub {
 public:
+    void set_scene(kcan::Scene scene) {
+        known_scene = scene;
+        flight_scene_known = true;
+        flight_scene_active = kcan::is_flight_scene(scene);
+        if (!flight_scene_active) {
+            for (JoystickSlot& slot : joystick_mailbox) {
+                slot.pending = false;
+            }
+        }
+    }
+
     void set_scene_active(bool active) {
         flight_scene_active = active;
         flight_scene_known = true;
+        known_scene = active ? kcan::Scene::Flight
+                             : kcan::Scene::SpaceCenter;
         if (!active) {
             for (JoystickSlot& slot : joystick_mailbox) {
                 slot.pending = false;
@@ -39,6 +52,10 @@ public:
 
     bool scene_known() const {
         return flight_scene_known;
+    }
+
+    kcan::Scene scene() const {
+        return known_scene;
     }
 
     void clear_scene_state() {
@@ -125,6 +142,7 @@ private:
 
     bool flight_scene_active = false;
     bool flight_scene_known = false;
+    kcan::Scene known_scene = kcan::Scene::SpaceCenter;
     std::array<JoystickSlot, 2> joystick_mailbox{};
     SmallQueue<32> control_event_queue;
 };
