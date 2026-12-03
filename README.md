@@ -119,6 +119,9 @@ locally, pass `-DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF
 -DKCAN_FEATURE_NAVBALL=OFF` when configuring `tests/`. Tests that only make
 sense with a feature are skipped or reduced when it is off.
 
+A separate CI job builds the Pico firmware with the Pico SDK and the ARM
+toolchain, once with the default features and once with all of them off.
+
 The navball module stub has a separate host test; see
 [modules/navball/README.md](modules/navball/README.md).
 
