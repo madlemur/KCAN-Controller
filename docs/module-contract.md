@@ -68,6 +68,8 @@ These are the protocol's typical message directions:
 | EncoderEvent | Modules to controller | Send a signed encoder delta |
 | ActionGroupEvent | Modules to controller | Send an action-group press or release |
 | JoystickEvent | Modules to controller | Send rotation or translation axes |
+| SnapshotRequest | Modules to controller | Ask for a group of frames to be sent again now |
+| ControllerStatus (a Telemetry signal) | Controller to modules | Show the controller is alive and whether Wi-Fi and kRPC are up |
 
 This table describes the wire protocol, not a promise that every message is
 currently handled by the controller firmware. The current controller publishes
@@ -97,6 +99,16 @@ protocol. In particular, button producers should send a release after a press;
 the controller does not define a general input heartbeat or acknowledgement.
 The controller's joystick timeout is documented in
 [`can-protocol.md`](can-protocol.md).
+
+## Staleness and recovery
+
+Each module decides how old a signal may be before it raises its own warning or
+alarm; the controller only publishes nominal transmission rates. Judge three
+things separately: whether any frame, decoded or not, has been seen on the bus;
+whether controller frames, such as ControllerStatus, have been seen; and
+whether each signal the module uses is fresh. A module that starts, or whose
+data is stale, may send a SnapshotRequest for the groups it needs, and should
+back off between repeats. The reply is broadcast to every module.
 
 ## Not yet standardized
 

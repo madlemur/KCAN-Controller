@@ -6,7 +6,7 @@ import sys
 def main():
     root = Path(__file__).resolve().parents[1]
     cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
-    source = (root / "krpc_stream.cpp").read_text(encoding="utf-8")
+    source = (root / "session" / "vessel_stream_configurator.cpp").read_text(encoding="utf-8")
     can_source = (root / "can_controller.cpp").read_text(encoding="utf-8")
 
     options = {

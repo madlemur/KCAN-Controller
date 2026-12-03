@@ -763,7 +763,9 @@ int main() {
     assert(!kcan::make_identifier(
         32, kcan::MessageType::Telemetry, 1, invalid_id));
     assert(!kcan::make_identifier(
-        1, static_cast<kcan::MessageType>(11), 1, invalid_id));
+        1, static_cast<kcan::MessageType>(12), 1, invalid_id));
+    assert(kcan::make_identifier(
+        1, kcan::MessageType::SnapshotRequest, 1, invalid_id));
     assert(kcan::make_identifier(
         1, kcan::MessageType::JoystickEvent, 1, invalid_id));
     assert(kcan::make_identifier(

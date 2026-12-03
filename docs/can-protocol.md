@@ -85,8 +85,9 @@ automatically use other priority values.
 | ResourceValue | 8 | 8 bytes |
 | ActionGroupEvent | 9 | 3 bytes |
 | JoystickEvent | 10 | 8 bytes |
+| SnapshotRequest | 11 | 0 bytes |
 
-Message-type values 1 through 10 are the complete supported range. Values
+Message-type values 1 through 11 are the complete supported range. Values
 outside that range are invalid.
 
 ## Integer encoding
@@ -457,6 +458,57 @@ Values from 10 through 255 are invalid. The controller must not process flight
 telemetry or flight controls unless the most recently decoded scene is `Flight`.
 Until a valid scene-change frame arrives, the controller should treat flight
 activity as inactive.
+
+## Snapshot requests
+
+A module that has just started, or whose data has gone stale, can ask the
+controller to send a group of frames again now instead of waiting for the next
+periodic transmission. Requests use background priority:
+
+```text
+priority = 16 (Background)
+type     = 11 (SnapshotRequest)
+signal   = snapshot group
+length   = 0
+```
+
+| Group | Signal | Frames the controller sends again |
+|---|---:|---|
+| Scene | 1 | SceneChange and ControllerStatus |
+| Navball | 2 | Navball status and direction markers |
+| Flight | 3 | Altitude, speed and vertical speed |
+| Maneuver | 4 | Stage and maneuver delta-v |
+| Resources | 5 | Resource catalog, names and values |
+
+The reply is broadcast like any other frame; there is no addressing, so other
+modules also see it. A request has no payload, so identical requests sent at the
+same moment by several modules are identical frames and do not conflict. A
+frame with a group outside 1 through 5, or with a payload, is invalid and
+ignored. The controller coalesces requests and may rate-limit its replies, and
+it sends only values that are currently valid. Modules should back off between
+repeated requests.
+
+## Controller status
+
+The controller sends a status frame periodically so modules can tell a live
+controller from a silent one:
+
+```text
+priority = 8 (Telemetry)
+type     = 1 (Telemetry)
+signal   = 0x0200
+length   = 1
+```
+
+| Bit | Meaning |
+|---:|---|
+| 0 | Wi-Fi connected |
+| 1 | kRPC connected |
+| 2 | Scene known |
+| 3–7 | Reserved; must be zero |
+
+A frame with a reserved bit set is invalid. Modules decide for themselves how
+old a frame can be before they treat its data as stale.
 
 ## Vessel resource catalog
 

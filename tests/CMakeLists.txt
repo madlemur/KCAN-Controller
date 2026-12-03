@@ -174,3 +174,13 @@ target_include_directories(kcan_krpc_session_test PRIVATE
 )
 add_test(NAME kcan_krpc_session_test
     COMMAND kcan_krpc_session_test)
+
+add_executable(kcan_snapshot_protocol_test
+    snapshot_protocol_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/navball_module.cpp
+)
+target_include_directories(kcan_snapshot_protocol_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/navball
+)
+add_test(NAME kcan_snapshot_protocol_test COMMAND kcan_snapshot_protocol_test)

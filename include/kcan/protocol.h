@@ -27,6 +27,7 @@ constexpr std::uint16_t kNavballManeuverSignalId = 5;
 constexpr std::uint16_t kNavballVesselAttitudeSignalId = 1;
 constexpr std::uint16_t kSceneChangeSignalId = 1;
 constexpr std::uint16_t kResourceCatalogSignalId = 0;
+constexpr std::uint16_t kControllerStatusSignalId = 0x0200;
 constexpr std::uint8_t kResourceNameFragmentBytes = 3;
 
 enum class Priority : std::uint8_t {
@@ -47,6 +48,7 @@ enum class MessageType : std::uint8_t {
     ResourceValue = 8,
     ActionGroupEvent = 9,
     JoystickEvent = 10,
+    SnapshotRequest = 11,
 };
 
 enum class ButtonState : std::uint8_t {
@@ -196,7 +198,7 @@ inline bool make_identifier(std::uint8_t priority, MessageType type,
     if (priority > 31 ||
         type_value < static_cast<std::uint8_t>(MessageType::Telemetry) ||
         type_value >
-            static_cast<std::uint8_t>(MessageType::JoystickEvent)) {
+            static_cast<std::uint8_t>(MessageType::SnapshotRequest)) {
         return false;
     }
 
@@ -212,7 +214,7 @@ inline bool decode_identifier(std::uint32_t id, Identifier& identifier) {
 
     const std::uint8_t type = static_cast<std::uint8_t>((id >> 16) & 0xFF);
     if (type < static_cast<std::uint8_t>(MessageType::Telemetry) ||
-        type > static_cast<std::uint8_t>(MessageType::JoystickEvent)) {
+        type > static_cast<std::uint8_t>(MessageType::SnapshotRequest)) {
         return false;
     }
 
@@ -931,6 +933,95 @@ inline bool decode_resource_value(const Frame& frame, ResourceValue& value) {
 
 inline bool is_flight_scene(Scene scene) {
     return scene == Scene::Flight;
+}
+
+// Groups of controller frames a module can ask to have sent again now.
+// The group is carried in the signal ID of a SnapshotRequest frame.
+enum class SnapshotGroup : std::uint16_t {
+    Scene = 1,      // SceneChange and ControllerStatus
+    Navball = 2,    // navball status and direction markers
+    Flight = 3,     // altitude, speed, vertical speed
+    Maneuver = 4,   // stage and maneuver delta-v
+    Resources = 5,  // resource catalog, names and values
+};
+
+inline bool is_valid_snapshot_group(std::uint16_t value) {
+    return value >= static_cast<std::uint16_t>(SnapshotGroup::Scene) &&
+           value <= static_cast<std::uint16_t>(SnapshotGroup::Resources);
+}
+
+struct SnapshotRequest {
+    SnapshotGroup group;
+};
+
+// A request has no payload, so identical requests sent at the same moment by
+// several modules are identical frames and do not conflict on the bus.
+inline bool encode_snapshot_request(const SnapshotRequest& request,
+                                    Frame& frame) {
+    const std::uint16_t group = static_cast<std::uint16_t>(request.group);
+    Frame encoded = {};
+    if (!is_valid_snapshot_group(group) ||
+        !make_identifier(static_cast<std::uint8_t>(Priority::Background),
+                         MessageType::SnapshotRequest, group, encoded.id)) {
+        return false;
+    }
+    encoded.length = 0;
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_snapshot_request(const Frame& frame,
+                                    SnapshotRequest& request) {
+    Identifier identifier = {};
+    if (frame.length != 0 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::SnapshotRequest ||
+        !is_valid_snapshot_group(identifier.signal_id)) {
+        return false;
+    }
+    request.group = static_cast<SnapshotGroup>(identifier.signal_id);
+    return true;
+}
+
+// Sent periodically by the controller so modules can tell a live controller
+// from a silent one, and see why data may be missing.
+struct ControllerStatus {
+    bool wifi_connected;
+    bool krpc_connected;
+    bool scene_known;
+};
+
+inline bool encode_controller_status(const ControllerStatus& status,
+                                     Frame& frame) {
+    Frame encoded = {};
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry, kControllerStatusSignalId,
+                         encoded.id)) {
+        return false;
+    }
+    encoded.length = 1;
+    encoded.data[0] = static_cast<std::uint8_t>(
+        (status.wifi_connected ? 1U : 0U) |
+        (status.krpc_connected ? 2U : 0U) |
+        (status.scene_known ? 4U : 0U));
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_controller_status(const Frame& frame,
+                                     ControllerStatus& status) {
+    Identifier identifier = {};
+    if (frame.length != 1 || !decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kControllerStatusSignalId ||
+        (frame.data[0] & 0xF8U) != 0) {
+        return false;
+    }
+    status = {
+        (frame.data[0] & 1U) != 0,
+        (frame.data[0] & 2U) != 0,
+        (frame.data[0] & 4U) != 0,
+    };
+    return true;
 }
 
 }  // namespace kcan
