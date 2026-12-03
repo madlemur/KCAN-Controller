@@ -67,6 +67,16 @@ target_include_directories(kcan_navball_golden_test PRIVATE
 add_test(NAME kcan_navball_golden_test
     COMMAND kcan_navball_golden_test ${CMAKE_CURRENT_LIST_DIR}/navball_golden.txt)
 
+add_executable(kcan_status_test
+    status_module_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status/status_module.cpp
+)
+target_include_directories(kcan_status_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/status
+)
+add_test(NAME kcan_status_test COMMAND kcan_status_test)
+
 add_executable(kcan_joystick_test
     joystick_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/joystick/joystick_module.cpp
