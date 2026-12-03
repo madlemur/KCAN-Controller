@@ -222,17 +222,17 @@ void test_vessel_stream_configuration() {
 #ifdef KCAN_FEATURE_NAVBALL
     assert(session.navball_reference_frame_id == 88);
     assert(session.navball_streams.size() == 8);
-    assert((configuration_operations.invoked_arguments[0] ==
+    assert((configuration_operations.invoked_arguments[2] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{42}}));
-    assert((configuration_operations.invoked_arguments[1] ==
+    assert((configuration_operations.invoked_arguments[3] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{42},
                 std::vector<std::uint8_t>{88}}));
     assert((configuration_operations.invoked_procedures ==
             std::vector<std::string>{
-                "Vessel_get_ReferenceFrame", "Vessel_Flight",
-                "Vessel_Control", "Control_GetActionGroup"}));
+                "Vessel_Control", "Control_GetActionGroup",
+                "Vessel_get_ReferenceFrame", "Vessel_Flight"}));
 #else
     assert(session.navball_reference_frame_id == 0);
     assert(session.navball_streams.size() == 0);

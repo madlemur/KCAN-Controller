@@ -54,6 +54,206 @@ bool load_resource_names(
 }
 #endif
 
+struct SetupContext {
+    VesselSession& session;
+    std::uint64_t vessel_id;
+    StreamOperations& stream_operations;
+    VesselStreamManager& stream_manager;
+    VesselConfigurationOperations& configuration_operations;
+};
+
+// Required steps abort the configuration when they fail; the others report
+// their own problems and the vessel keeps working without them.
+struct SetupStep {
+    bool required;
+    bool (*run)(SetupContext& context);
+};
+
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+bool setup_flight(SetupContext& context) {
+    std::vector<std::uint8_t> flight_result;
+    std::uint64_t flight_object_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_Flight",
+            {encode_object_argument(context.vessel_id)}, flight_result) ||
+        !krpc::decode_u64(flight_result, flight_object_id) ||
+        flight_object_id == 0) {
+        return false;
+    }
+    features::FlightTelemetryFeature flight_feature;
+    bool rollback_succeeded = true;
+    if (!flight_feature.configure(
+            flight_object_id, context.vessel_id, context.session,
+            context.stream_operations, &rollback_succeeded)) {
+        if (!rollback_succeeded) {
+            std::printf("Failed to roll back required flight streams\n");
+        }
+        return false;
+    }
+    return true;
+}
+#else
+bool setup_flight(SetupContext& context) {
+    context.session.active_vessel_id = context.vessel_id;
+    context.session.flight_streams_added = true;
+    return true;
+}
+#endif
+
+bool setup_control(SetupContext& context) {
+    ControlBridge& control = context.session.control_bridge;
+    std::vector<std::uint8_t> control_result;
+    std::uint64_t control_object_id = 0;
+    if (context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_Control",
+            {encode_object_argument(context.vessel_id)}, control_result)) {
+        krpc::decode_u64(control_result, control_object_id);
+    }
+    control.control_object_id = control_object_id;
+    if (control.control_object_id == 0) {
+        std::printf("Failed to obtain vessel control interface\n");
+        return false;
+    }
+    std::vector<std::uint8_t> action_group_probe;
+    control.extended_action_groups_available =
+        context.configuration_operations.invoke(
+            "SpaceCenter", "Control_GetActionGroup",
+            {encode_object_argument(control.control_object_id),
+             encode_u64_argument(10)},
+            action_group_probe);
+    if (!control.extended_action_groups_available) {
+        std::printf("Extended Action Groups unavailable; using groups 0-9\n");
+    }
+    return true;
+}
+
+bool setup_maneuver(SetupContext& context) {
+    const std::uint64_t control_object_id =
+        context.session.control_bridge.control_object_id;
+    if (control_object_id == 0) {
+        return false;
+    }
+#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
+    const bool telemetry_enabled = true;
+#else
+    const bool telemetry_enabled = false;
+#endif
+    features::ManeuverFeature maneuver_feature;
+    if (!maneuver_feature.configure(
+            control_object_id, context.session, context.stream_operations,
+            telemetry_enabled)) {
+        std::printf("One or more maneuver streams unavailable\n");
+        return false;
+    }
+    return true;
+}
+
+#ifdef KCAN_FEATURE_NAVBALL
+bool setup_navball(SetupContext& context) {
+    VesselSession& session = context.session;
+    std::vector<std::uint8_t> reference_frame_result;
+    const bool reference_frame_ready =
+        context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_ReferenceFrame",
+            {encode_object_argument(context.vessel_id)},
+            reference_frame_result) &&
+        krpc::decode_u64(
+            reference_frame_result, session.navball_reference_frame_id) &&
+        session.navball_reference_frame_id != 0;
+    if (!reference_frame_ready) {
+        session.navball_reference_frame_id = 0;
+        std::printf("Vessel reference frame unavailable for navball\n");
+    }
+
+    std::uint64_t flight_object_id = 0;
+    if (session.navball_reference_frame_id != 0) {
+        std::vector<std::uint8_t> flight_result;
+        if (!context.configuration_operations.invoke(
+                "SpaceCenter", "Vessel_Flight",
+                {encode_object_argument(context.vessel_id),
+                 encode_object_argument(session.navball_reference_frame_id)},
+                flight_result) ||
+            !krpc::decode_u64(flight_result, flight_object_id) ||
+            flight_object_id == 0) {
+            flight_object_id = 0;
+            std::printf("Vessel flight reference unavailable for navball\n");
+        }
+    }
+
+    bool ok = true;
+    features::NavballStatusFeature status_feature;
+    if (!status_feature.configure(
+            session.control_bridge.control_object_id, context.vessel_id,
+            session.navball_streams, context.stream_operations)) {
+        std::printf("One or more navball status streams unavailable\n");
+        ok = false;
+    }
+    features::NavballDirectionFeature direction_feature;
+    if (!direction_feature.configure(
+            flight_object_id, session, context.stream_operations)) {
+        std::printf("One or more navball direction streams unavailable\n");
+        ok = false;
+    }
+    return ok;
+}
+#endif
+
+#ifdef KCAN_FEATURE_RESOURCE_STREAMS
+bool setup_resources(SetupContext& context) {
+    ResourceCatalog& catalog = context.session.resource_catalog;
+    std::vector<std::string> names;
+    if (!load_resource_names(
+            context.vessel_id, catalog.resources_id, names,
+            context.configuration_operations)) {
+        std::printf("Failed to retrieve vessel resource names\n");
+        publish_empty_resource_catalog(
+            catalog, context.configuration_operations);
+        return false;
+    }
+
+    catalog.set_names(names);
+    ++catalog.generation;
+    if (!context.configuration_operations.publish_resource_catalog(
+            names, catalog.generation)) {
+        std::printf("Invalid or unpublishable vessel resource catalog\n");
+        publish_empty_resource_catalog(
+            catalog, context.configuration_operations);
+        return false;
+    }
+
+    const StreamSetupResult setup = context.stream_manager.add_resource_streams(
+        context.session, context.stream_operations);
+    if (!setup.ready) {
+        std::printf("Failed to add vessel resource stream\n");
+        if (!setup.rollback_succeeded) {
+            std::printf("Failed to roll back one or more resource streams\n");
+        }
+        publish_empty_resource_catalog(
+            catalog, context.configuration_operations);
+        return false;
+    }
+    return true;
+}
+#else
+bool setup_resources(SetupContext& context) {
+    publish_empty_resource_catalog(
+        context.session.resource_catalog, context.configuration_operations);
+    return true;
+}
+#endif
+
+// One entry per vessel feature, in setup order. Compiled-out features are
+// absent from the list.
+const SetupStep kSetupSteps[] = {
+    {true, setup_flight},
+    {false, setup_control},
+    {false, setup_maneuver},
+#ifdef KCAN_FEATURE_NAVBALL
+    {false, setup_navball},
+#endif
+    {false, setup_resources},
+};
+
 }  // namespace
 
 void publish_empty_resource_catalog(
@@ -72,148 +272,13 @@ bool configure_vessel(
     StreamOperations& stream_operations,
     VesselStreamManager& stream_manager,
     VesselConfigurationOperations& configuration_operations) {
-#ifndef KCAN_FEATURE_RESOURCE_STREAMS
-    (void)stream_manager;
-#endif
-    ResourceCatalog& catalog = session.resource_catalog;
-    ControlBridge& control = session.control_bridge;
-
-#ifdef KCAN_FEATURE_NAVBALL
-    std::vector<std::uint8_t> reference_frame_result;
-    const bool reference_frame_ready =
-        configuration_operations.invoke(
-            "SpaceCenter", "Vessel_get_ReferenceFrame",
-            {encode_object_argument(vessel_id)}, reference_frame_result) &&
-        krpc::decode_u64(
-            reference_frame_result, session.navball_reference_frame_id) &&
-        session.navball_reference_frame_id != 0;
-    if (!reference_frame_ready) {
-        session.navball_reference_frame_id = 0;
-        std::printf("Vessel reference frame unavailable for navball\n");
-    }
-
-    std::uint64_t navball_flight_object_id = 0;
-    if (session.navball_reference_frame_id != 0) {
-        std::vector<std::uint8_t> navball_flight_result;
-        if (!configuration_operations.invoke(
-                "SpaceCenter", "Vessel_Flight",
-                {encode_object_argument(vessel_id),
-                 encode_object_argument(session.navball_reference_frame_id)},
-                navball_flight_result) ||
-            !krpc::decode_u64(
-                navball_flight_result, navball_flight_object_id) ||
-            navball_flight_object_id == 0) {
-            navball_flight_object_id = 0;
-            std::printf("Vessel flight reference unavailable for navball\n");
+    SetupContext context{session, vessel_id, stream_operations,
+                         stream_manager, configuration_operations};
+    for (const SetupStep& step : kSetupSteps) {
+        if (!step.run(context) && step.required) {
+            return false;
         }
     }
-#endif
-
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    std::vector<std::uint8_t> flight_result;
-    std::uint64_t flight_object_id = 0;
-    if (!configuration_operations.invoke(
-            "SpaceCenter", "Vessel_Flight",
-            {encode_object_argument(vessel_id)}, flight_result) ||
-        !krpc::decode_u64(flight_result, flight_object_id) ||
-        flight_object_id == 0) {
-        return false;
-    }
-    features::FlightTelemetryFeature flight_feature;
-    bool flight_rollback_succeeded = true;
-    if (!flight_feature.configure(
-            flight_object_id, vessel_id, session, stream_operations,
-            &flight_rollback_succeeded)) {
-        if (!flight_rollback_succeeded) {
-            std::printf("Failed to roll back required flight streams\n");
-        }
-        return false;
-    }
-#else
-    session.active_vessel_id = vessel_id;
-    session.flight_streams_added = true;
-#endif
-
-    std::vector<std::uint8_t> control_result;
-    std::uint64_t control_object_id = 0;
-    if (configuration_operations.invoke(
-            "SpaceCenter", "Vessel_Control",
-            {encode_object_argument(vessel_id)}, control_result)) {
-        krpc::decode_u64(control_result, control_object_id);
-    }
-    control.control_object_id = control_object_id;
-    if (control.control_object_id != 0) {
-        std::vector<std::uint8_t> action_group_probe;
-        control.extended_action_groups_available =
-            configuration_operations.invoke(
-                "SpaceCenter", "Control_GetActionGroup",
-                {encode_object_argument(control.control_object_id),
-                 encode_u64_argument(10)},
-                action_group_probe);
-        if (!control.extended_action_groups_available) {
-            std::printf(
-                "Extended Action Groups unavailable; using groups 0-9\n");
-        }
-    } else {
-        std::printf("Failed to obtain vessel control interface\n");
-    }
-    if (control.control_object_id != 0) {
-        bool maneuver_telemetry_enabled = true;
-#ifndef KCAN_FEATURE_MANEUVER_TELEMETRY
-        maneuver_telemetry_enabled = false;
-#endif
-        features::ManeuverFeature maneuver_feature;
-        if (!maneuver_feature.configure(
-                control.control_object_id, session, stream_operations,
-                maneuver_telemetry_enabled)) {
-            std::printf("One or more maneuver streams unavailable\n");
-        }
-    }
-#ifdef KCAN_FEATURE_NAVBALL
-    features::NavballStatusFeature navball_status_feature;
-    if (!navball_status_feature.configure(
-            control.control_object_id, vessel_id,
-            session.navball_streams, stream_operations)) {
-        std::printf("One or more navball status streams unavailable\n");
-    }
-    features::NavballDirectionFeature navball_direction_feature;
-    if (!navball_direction_feature.configure(
-            navball_flight_object_id, session, stream_operations)) {
-        std::printf("One or more navball direction streams unavailable\n");
-    }
-#endif
-
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
-    std::vector<std::string> names;
-    if (!load_resource_names(
-            vessel_id, catalog.resources_id, names,
-            configuration_operations)) {
-        std::printf("Failed to retrieve vessel resource names\n");
-        publish_empty_resource_catalog(catalog, configuration_operations);
-        return true;
-    }
-
-    catalog.set_names(names);
-    ++catalog.generation;
-    if (!configuration_operations.publish_resource_catalog(
-            names, catalog.generation)) {
-        std::printf("Invalid or unpublishable vessel resource catalog\n");
-        publish_empty_resource_catalog(catalog, configuration_operations);
-        return true;
-    }
-
-    const StreamSetupResult resource_setup =
-        stream_manager.add_resource_streams(session, stream_operations);
-    if (!resource_setup.ready) {
-        std::printf("Failed to add vessel resource stream\n");
-        if (!resource_setup.rollback_succeeded) {
-            std::printf("Failed to roll back one or more resource streams\n");
-        }
-        publish_empty_resource_catalog(catalog, configuration_operations);
-    }
-#else
-    publish_empty_resource_catalog(catalog, configuration_operations);
-#endif
     return true;
 }
 
