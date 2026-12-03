@@ -27,6 +27,37 @@ FeatureKind FeatureHost::route(
     return session.flight_streams.route(stream_id);
 }
 
+namespace {
+
+using OwnsFn = bool (*)(FeatureKind);
+using DispatchFn = bool (*)(FeatureKind, std::uint64_t,
+                            const std::vector<std::uint8_t>&, bool,
+                            VesselSession&, StreamOperations&);
+
+struct FeatureEntry {
+    OwnsFn owns;
+    DispatchFn dispatch;
+};
+
+// One entry per kRPC feature. A feature compiled out by its
+// KCAN_FEATURE_* flag is simply absent from this list.
+const FeatureEntry kFeatures[] = {
+#ifdef KCAN_FEATURE_NAVBALL
+    {features::NavballStatusFeature::owns,
+     features::NavballStatusFeature::dispatch},
+    {features::NavballDirectionFeature::owns,
+     features::NavballDirectionFeature::dispatch},
+#endif
+    {features::ResourceStreamFeature::owns,
+     features::ResourceStreamFeature::dispatch},
+    {features::FlightTelemetryFeature::owns,
+     features::FlightTelemetryFeature::dispatch},
+    {features::ManeuverFeature::owns,
+     features::ManeuverFeature::dispatch},
+};
+
+}  // namespace
+
 bool FeatureHost::handle(
     std::uint64_t stream_id,
     const std::vector<std::uint8_t>& value,
@@ -34,41 +65,11 @@ bool FeatureHost::handle(
     VesselSession& session,
     StreamOperations& operations) const {
     const FeatureKind feature = route(stream_id, session);
-#ifdef KCAN_FEATURE_NAVBALL
-    if (feature == FeatureKind::NavballSAS ||
-        feature == FeatureKind::NavballRCS ||
-        feature == FeatureKind::NavballTarget) {
-        return features::NavballStatusFeature{}.handle(
-            feature, value, stream_is_null, session);
-    }
-    if (feature == FeatureKind::NavballProgradeDirection ||
-        feature == FeatureKind::NavballRetrogradeDirection ||
-        feature == FeatureKind::NavballTargetVessel ||
-        feature == FeatureKind::NavballTargetBody ||
-        feature == FeatureKind::NavballTargetDockingPort ||
-        feature == FeatureKind::NavballTargetBodyReferenceFrame ||
-        feature == FeatureKind::NavballTargetDirection ||
-        feature == FeatureKind::NavballManeuverDirection) {
-        return features::NavballDirectionFeature{}.handle(
-            feature, value, stream_is_null, session, operations);
-    }
-#endif
-    if (feature == FeatureKind::ResourceAmount ||
-        feature == FeatureKind::ResourceCapacity) {
-        return features::ResourceStreamFeature{}.handle(
-            feature, stream_id, value, session);
-    }
-    if (feature == FeatureKind::FlightAltitude ||
-        feature == FeatureKind::FlightSpeed ||
-        feature == FeatureKind::FlightVerticalSpeed) {
-        return features::FlightTelemetryFeature{}.handle(
-            feature, value, stream_is_null, session);
-    }
-    if (feature == FeatureKind::ControlStage ||
-        feature == FeatureKind::ControlNodes ||
-        feature == FeatureKind::ManeuverDeltaV) {
-        return features::ManeuverFeature{}.handle(
-            feature, value, stream_is_null, session, operations);
+    for (const FeatureEntry& entry : kFeatures) {
+        if (entry.owns(feature)) {
+            return entry.dispatch(feature, stream_id, value, stream_is_null,
+                                  session, operations);
+        }
     }
     return false;
 }

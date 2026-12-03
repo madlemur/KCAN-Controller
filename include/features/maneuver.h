@@ -22,6 +22,23 @@ struct ManeuverUpdate {
 
 class ManeuverFeature {
 public:
+    static bool owns(FeatureKind feature) {
+        return feature == FeatureKind::ControlStage ||
+               feature == FeatureKind::ControlNodes ||
+               feature == FeatureKind::ManeuverDeltaV;
+    }
+    static bool dispatch(FeatureKind feature,
+                         std::uint64_t stream_id,
+                         const std::vector<std::uint8_t>& value,
+                         bool stream_is_null,
+                         VesselSession& session,
+                         StreamOperations& operations) {
+        (void)stream_id;
+        (void)operations;
+        return ManeuverFeature{}.handle(
+            feature, value, stream_is_null, session, operations);
+    }
+
     bool configure(std::uint64_t control_object_id,
                    VesselSession& session,
                    StreamOperations& operations,
