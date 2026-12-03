@@ -28,6 +28,8 @@
 #include "app/wifi_link.h"
 #include "app/krpc_stream_operations.h"
 #include "app/resource_catalog_publisher.h"
+#include "app/pico_vessel_configuration_operations.h"
+#include "app/pico_stream_update_hooks.h"
 
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
@@ -213,51 +215,11 @@ bool invoke_rpc(const char* service,
     return parse_rpc_result(response, result, is_null) && !is_null;
 }
 
-template <typename Publisher, typename Message>
-void enqueue_can_message(Publisher publisher, const Message& message) {
-    const std::uint32_t deadline =
-        to_ms_since_boot(get_absolute_time()) + 100;
-    while (!publisher(message)) {
-        if (to_ms_since_boot(get_absolute_time()) >= deadline) {
-            std::printf("Dropped CAN publish message: queue timeout\n");
-            return;
-        }
-        sleep_ms(1);
-    }
-}
-
-class PicoVesselConfigurationOperations final
-    : public kcan::VesselConfigurationOperations {
-public:
-    bool invoke(
-        const char* service, const char* procedure,
-        const std::vector<std::vector<std::uint8_t>>& arguments,
-        std::vector<std::uint8_t>& result) override {
-        return invoke_rpc(service, procedure, arguments, result);
-    }
-
-    bool publish_resource_catalog(
-        const std::vector<std::string>& names,
-        std::uint16_t generation) override {
-        return resource_catalog_publisher.publish(names, generation);
-    }
-};
-
-PicoVesselConfigurationOperations vessel_configuration_operations;
+kcan::app::PicoVesselConfigurationOperations vessel_configuration_operations(
+    invoke_rpc, resource_catalog_publisher);
 
 bool connect_tcp(const char* host, unsigned short port) {
     return transport.connect(host, port);
-}
-
-bool send_scene_change(std::uint32_t scene) {
-    if (scene > static_cast<std::uint32_t>(kcan::Scene::Administration)) {
-        std::printf("Received invalid kRPC scene value %lu\n",
-                    static_cast<unsigned long>(scene));
-        return false;
-    }
-    enqueue_can_message(can_publish_scene_change,
-                        static_cast<kcan::Scene>(scene));
-    return true;
 }
 
 void service_control_inputs(kcan::VesselSession& session) {
@@ -282,42 +244,6 @@ void service_control_inputs_during_rpc(void* context) {
     service_control_inputs(
         *static_cast<kcan::VesselSession*>(context));
 }
-
-void clear_vessel_streams(kcan::VesselSession& session,
-                           kcan::StreamOperations& operations) {
-    if (!session.remove_vessel_streams(operations)) {
-        std::printf("Failed to remove one or more vessel streams\n");
-    }
-    can_set_navball_status({false, false, false});
-    can_set_flight_vertical_speed(0);
-    can_set_maneuver_delta_v_cm_per_s(0);
-    can_set_current_stage(0);
-}
-
-class PicoStreamUpdateHooks final : public kcan::StreamUpdateHooks {
-public:
-    bool publish_scene_change(std::uint32_t scene) override {
-        return send_scene_change(scene);
-    }
-
-    void clear_vessel_streams(
-        kcan::VesselSession& session,
-        kcan::StreamOperations& operations) override {
-        ::clear_vessel_streams(session, operations);
-        kcan::publish_empty_resource_catalog(
-            session.resource_catalog, vessel_configuration_operations);
-    }
-
-    bool configure_vessel(
-        kcan::VesselSession& session,
-        std::uint64_t vessel_id,
-        kcan::StreamOperations& operations,
-        kcan::VesselStreamManager& stream_manager) override {
-        return kcan::configure_vessel(
-            session, vessel_id, operations, stream_manager,
-            vessel_configuration_operations);
-    }
-};
 
 kcan::KrpcSessionStepResult advance_session(
     kcan::KrpcSession& session, kcan::KrpcSessionEvent event,
@@ -407,7 +333,8 @@ void run_connected_session(
     kcan::VesselStreamManager& stream_manager,
     kcan::FeatureHost& feature_host,
     std::uint32_t& last_traffic_update_ms) {
-    PicoStreamUpdateHooks update_hooks;
+    kcan::app::PicoStreamUpdateHooks update_hooks(
+        clock, vessel_configuration_operations);
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
