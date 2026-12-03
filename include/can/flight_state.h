@@ -7,8 +7,10 @@
 #include "kcan/protocol.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 namespace kcan {
 
@@ -33,19 +35,18 @@ struct FlightSnapshot {
     NavballMarkerSnapshot navball_markers[kNavballMarkerCount]{};
 };
 
+// Latest flight values published by Core 0 and read by Core 1.
+//
+// All values live in one plain struct guarded by a seqlock, so load() returns
+// a consistent copy: a frame never mixes values from different update
+// batches. Writers are serialized with a small spin lock, so any number of
+// producers can publish. A reader retries while a write is in progress.
 class FlightState {
 public:
     static constexpr std::uint32_t kFreshnessTimeoutMs = 2000;
 
     void clear() {
-        snapshot_.altitude.clear();
-        snapshot_.speed.clear();
-        snapshot_.vertical_speed.clear();
-        snapshot_.maneuver_delta_v.clear();
-        snapshot_.stage.clear();
-        snapshot_.navball_flags.store(0, std::memory_order_release);
-        snapshot_.navball_status_valid.store(0, std::memory_order_release);
-        snapshot_.navball_marker_flags.store(0, std::memory_order_release);
+        update([](Data& data) { data = Data{}; });
     }
 
     bool set_navball_direction(std::uint16_t signal_id,
@@ -56,6 +57,7 @@ public:
             return false;
         }
 
+        // Quantize through the wire format so Core 1 sends what it stores.
         Frame frame{};
         if (!encode_vector3(signal_id, direction, frame)) {
             return false;
@@ -66,14 +68,9 @@ public:
             return false;
         }
 
-        store_float(snapshot_.navball_marker_x[index], normalized.x);
-        store_float(snapshot_.navball_marker_y[index], normalized.y);
-        store_float(snapshot_.navball_marker_z[index], normalized.z);
-        snapshot_.navball_marker_updated_ms[index].store(
-            now_ms, std::memory_order_release);
-        snapshot_.navball_marker_flags.fetch_or(
-            static_cast<std::uint8_t>(1U << index),
-            std::memory_order_release);
+        update([&](Data& data) {
+            data.markers[index] = {normalized, true, now_ms};
+        });
         return true;
     }
 
@@ -82,153 +79,123 @@ public:
         if (index >= kNavballMarkerCount) {
             return false;
         }
-        snapshot_.navball_marker_flags.fetch_and(
-            static_cast<std::uint8_t>(~(1U << index)),
-            std::memory_order_release);
+        update([&](Data& data) { data.markers[index].available = false; });
         return true;
     }
 
     void set_altitude(std::uint32_t altitude_cm, std::uint32_t now_ms) {
-        snapshot_.altitude.set(altitude_cm, now_ms);
+        update([&](Data& data) { data.altitude.set(altitude_cm, now_ms); });
     }
 
     void set_speed(std::uint32_t speed_cm_per_s, std::uint32_t now_ms) {
-        snapshot_.speed.set(speed_cm_per_s, now_ms);
+        update([&](Data& data) { data.speed.set(speed_cm_per_s, now_ms); });
     }
 
     void set_vertical_speed(std::int32_t speed_cm_per_s,
                             std::uint32_t now_ms) {
-        snapshot_.vertical_speed.set(speed_cm_per_s, now_ms);
+        update([&](Data& data) {
+            data.vertical_speed.set(speed_cm_per_s, now_ms);
+        });
     }
 
     void set_maneuver_delta_v(std::uint32_t delta_v_cm_per_s,
                               std::uint32_t now_ms) {
-        snapshot_.maneuver_delta_v.set(delta_v_cm_per_s, now_ms);
+        update([&](Data& data) {
+            data.maneuver_delta_v.set(delta_v_cm_per_s, now_ms);
+        });
     }
 
     void clear_maneuver_delta_v() {
-        snapshot_.maneuver_delta_v.clear();
+        update([](Data& data) { data.maneuver_delta_v.clear(); });
     }
 
     void set_navball_status(const NavballStatus& status,
                             NavballStatusField updated_field,
                             std::uint32_t now_ms) {
-        std::uint8_t flag = 0;
-        bool active = false;
         std::size_t index = 0;
+        bool active = false;
         switch (updated_field) {
             case NavballStatusField::Sas:
-                flag = 1U;
-                active = status.sas_active;
                 index = 0;
+                active = status.sas_active;
                 break;
             case NavballStatusField::Rcs:
-                flag = 2U;
-                active = status.rcs_active;
                 index = 1;
+                active = status.rcs_active;
                 break;
             case NavballStatusField::Target:
-                flag = 4U;
-                active = status.has_target;
                 index = 2;
+                active = status.has_target;
                 break;
             default:
                 return;
         }
-        snapshot_.navball_flags.fetch_and(
-            static_cast<std::uint8_t>(~flag), std::memory_order_acq_rel);
-        if (active) {
-            snapshot_.navball_flags.fetch_or(flag, std::memory_order_release);
-        }
-        snapshot_.navball_status_updated_ms[index].store(
-            now_ms, std::memory_order_release);
-        snapshot_.navball_status_valid.fetch_or(
-            static_cast<std::uint8_t>(1U << index),
-            std::memory_order_release);
+        update([&](Data& data) {
+            data.status[index] = {active, true, now_ms};
+        });
     }
 
     void set_stage(std::uint8_t stage, std::uint32_t now_ms) {
-        snapshot_.stage.set(stage, now_ms);
+        update([&](Data& data) { data.stage.set(stage, now_ms); });
     }
 
     FlightSnapshot load(
         std::uint32_t now_ms,
         std::uint32_t freshness_timeout_ms = kFreshnessTimeoutMs) const {
+        const Data data = read();
         FlightSnapshot state;
-        state.altitude_fresh =
-            snapshot_.altitude.is_fresh(now_ms, freshness_timeout_ms);
-        state.speed_fresh =
-            snapshot_.speed.is_fresh(now_ms, freshness_timeout_ms);
-        state.vertical_speed_fresh =
-            snapshot_.vertical_speed.is_fresh(now_ms, freshness_timeout_ms);
-        state.maneuver_delta_v_fresh =
-            snapshot_.maneuver_delta_v.is_fresh(
-                now_ms, freshness_timeout_ms);
-        state.stage_fresh =
-            snapshot_.stage.is_fresh(now_ms, freshness_timeout_ms);
+        state.altitude_fresh = data.altitude.is_fresh(
+            now_ms, freshness_timeout_ms);
+        state.speed_fresh = data.speed.is_fresh(
+            now_ms, freshness_timeout_ms);
+        state.vertical_speed_fresh = data.vertical_speed.is_fresh(
+            now_ms, freshness_timeout_ms);
+        state.maneuver_delta_v_fresh = data.maneuver_delta_v.is_fresh(
+            now_ms, freshness_timeout_ms);
+        state.stage_fresh = data.stage.is_fresh(
+            now_ms, freshness_timeout_ms);
         if (state.altitude_fresh) {
-            state.altitude_cm =
-                snapshot_.altitude.value.load(std::memory_order_acquire);
+            state.altitude_cm = data.altitude.value;
         }
         if (state.speed_fresh) {
-            state.speed_cm_per_s =
-                snapshot_.speed.value.load(std::memory_order_acquire);
+            state.speed_cm_per_s = data.speed.value;
         }
         if (state.vertical_speed_fresh) {
-            state.vertical_speed_cm_per_s =
-                snapshot_.vertical_speed.value.load(
-                    std::memory_order_acquire);
+            state.vertical_speed_cm_per_s = data.vertical_speed.value;
         }
         if (state.maneuver_delta_v_fresh) {
-            state.maneuver_delta_v_cm_per_s =
-                snapshot_.maneuver_delta_v.value.load(
-                    std::memory_order_acquire);
+            state.maneuver_delta_v_cm_per_s = data.maneuver_delta_v.value;
         }
         if (state.stage_fresh) {
-            state.stage =
-                snapshot_.stage.value.load(std::memory_order_acquire);
+            state.stage = data.stage.value;
         }
-        const std::uint8_t marker_flags =
-            snapshot_.navball_marker_flags.load(std::memory_order_acquire);
-        const std::uint8_t status_valid =
-            snapshot_.navball_status_valid.load(std::memory_order_acquire);
-        const std::uint8_t status_flags =
-            snapshot_.navball_flags.load(std::memory_order_acquire);
-        for (std::size_t index = 0; index < 3; ++index) {
-            const std::uint8_t mask =
-                static_cast<std::uint8_t>(1U << index);
-            if ((status_valid & mask) != 0 &&
-                is_fresh(now_ms,
-                         snapshot_.navball_status_updated_ms[index].load(
-                             std::memory_order_acquire),
-                         freshness_timeout_ms)) {
+        for (std::size_t index = 0; index < kStatusFieldCount; ++index) {
+            const StatusField& field = data.status[index];
+            if (field.valid &&
+                is_fresh(now_ms, field.updated_ms, freshness_timeout_ms)) {
                 state.navball_status_fresh = true;
-                if ((status_flags & mask) != 0) {
-                    state.navball_flags |= mask;
+                if (field.active) {
+                    state.navball_flags |=
+                        static_cast<std::uint8_t>(1U << index);
                 }
             }
         }
         for (std::size_t index = 0; index < kNavballMarkerCount; ++index) {
-            NavballMarkerSnapshot& marker = state.navball_markers[index];
-            marker.available =
-                (marker_flags & (1U << index)) != 0 &&
-                is_fresh(
-                    now_ms,
-                    snapshot_.navball_marker_updated_ms[index].load(
-                        std::memory_order_acquire),
-                    freshness_timeout_ms);
-            if (marker.available) {
-                marker.direction = {
-                    load_float(snapshot_.navball_marker_x[index]),
-                    load_float(snapshot_.navball_marker_y[index]),
-                    load_float(snapshot_.navball_marker_z[index]),
-                };
+            const Marker& marker = data.markers[index];
+            NavballMarkerSnapshot& out = state.navball_markers[index];
+            out.available =
+                marker.available &&
+                is_fresh(now_ms, marker.updated_ms, freshness_timeout_ms);
+            if (out.available) {
+                out.direction = marker.direction;
             }
         }
         return state;
     }
 
 private:
+    static constexpr std::size_t kStatusFieldCount = 3;
+
     static bool is_fresh(std::uint32_t now_ms,
                          std::uint32_t updated_ms,
                          std::uint32_t freshness_timeout_ms) {
@@ -238,29 +205,51 @@ private:
     template <typename T>
     struct TimedValue {
         void set(T new_value, std::uint32_t now_ms) {
-            value.store(new_value, std::memory_order_release);
-            updated_ms.store(now_ms, std::memory_order_release);
-            available.store(true, std::memory_order_release);
+            value = new_value;
+            updated_ms = now_ms;
+            available = true;
         }
 
         void clear() {
-            value.store(0, std::memory_order_release);
-            available.store(false, std::memory_order_release);
+            value = 0;
+            available = false;
         }
 
         bool is_fresh(std::uint32_t now_ms,
                       std::uint32_t freshness_timeout_ms) const {
-            return available.load(std::memory_order_acquire) &&
+            return available &&
                    FlightState::is_fresh(
-                       now_ms,
-                       updated_ms.load(std::memory_order_acquire),
-                       freshness_timeout_ms);
+                       now_ms, updated_ms, freshness_timeout_ms);
         }
 
-        std::atomic<T> value{0};
-        std::atomic<std::uint32_t> updated_ms{0};
-        std::atomic<bool> available{false};
+        T value = 0;
+        std::uint32_t updated_ms = 0;
+        bool available = false;
     };
+
+    struct StatusField {
+        bool active = false;
+        bool valid = false;
+        std::uint32_t updated_ms = 0;
+    };
+
+    struct Marker {
+        NormalizedVector3 direction{};
+        bool available = false;
+        std::uint32_t updated_ms = 0;
+    };
+
+    struct Data {
+        TimedValue<std::uint32_t> altitude;
+        TimedValue<std::uint32_t> speed;
+        TimedValue<std::int32_t> vertical_speed;
+        TimedValue<std::uint32_t> maneuver_delta_v;
+        TimedValue<std::uint8_t> stage;
+        StatusField status[kStatusFieldCount];
+        Marker markers[kNavballMarkerCount];
+    };
+    static_assert(std::is_trivially_copyable<Data>::value,
+                  "Data is copied byte-wise by the seqlock reader");
 
     static std::size_t marker_index(std::uint16_t signal_id) {
         for (std::size_t index = 0;
@@ -272,36 +261,42 @@ private:
         return kNavballMarkerCount;
     }
 
-    static void store_float(std::atomic<std::uint32_t>& target,
-                            float value) {
-        std::uint32_t bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        target.store(bits, std::memory_order_release);
+    template <typename Mutator>
+    void update(Mutator&& mutate) {
+        std::uint32_t expected = 0;
+        while (!writer_lock_.compare_exchange_weak(
+            expected, 1, std::memory_order_acquire,
+            std::memory_order_relaxed)) {
+            expected = 0;
+        }
+        const std::uint32_t sequence =
+            sequence_.load(std::memory_order_relaxed);
+        sequence_.store(sequence + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        mutate(data_);
+        sequence_.store(sequence + 2, std::memory_order_release);
+        writer_lock_.store(0, std::memory_order_release);
     }
 
-    static float load_float(const std::atomic<std::uint32_t>& source) {
-        const std::uint32_t bits = source.load(std::memory_order_acquire);
-        float value = 0.0f;
-        std::memcpy(&value, &bits, sizeof(value));
-        return value;
+    Data read() const {
+        Data copy;
+        while (true) {
+            const std::uint32_t before =
+                sequence_.load(std::memory_order_acquire);
+            if ((before & 1U) != 0) {
+                continue;
+            }
+            std::memcpy(&copy, &data_, sizeof(copy));
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (sequence_.load(std::memory_order_relaxed) == before) {
+                return copy;
+            }
+        }
     }
 
-    struct AtomicSnapshot {
-        TimedValue<std::uint32_t> altitude;
-        TimedValue<std::uint32_t> speed;
-        TimedValue<std::int32_t> vertical_speed;
-        TimedValue<std::uint32_t> maneuver_delta_v;
-        TimedValue<std::uint8_t> stage;
-        std::atomic<std::uint8_t> navball_flags{0};
-        std::atomic<std::uint8_t> navball_status_valid{0};
-        std::atomic<std::uint32_t> navball_status_updated_ms[3]{};
-        std::atomic<std::uint8_t> navball_marker_flags{0};
-        std::atomic<std::uint32_t>
-            navball_marker_updated_ms[kNavballMarkerCount]{};
-        std::atomic<std::uint32_t> navball_marker_x[kNavballMarkerCount]{};
-        std::atomic<std::uint32_t> navball_marker_y[kNavballMarkerCount]{};
-        std::atomic<std::uint32_t> navball_marker_z[kNavballMarkerCount]{};
-    } snapshot_;
+    Data data_;
+    std::atomic<std::uint32_t> sequence_{0};
+    std::atomic<std::uint32_t> writer_lock_{0};
 };
 
 }  // namespace kcan

@@ -10,6 +10,7 @@
 
 #include "kcan/protocol.h"
 #include "can/flight_state.h"
+#include "can/periodic_signals.h"
 #include "can/can_tx.h"
 #include "can/can_rx.h"
 #include "can/can_event_hub.h"
@@ -84,93 +85,282 @@ void transmit_protocol_frame(MCP2515& can,
     }
 }
 
-void transmit_periodic_telemetry(MCP2515& can, std::uint32_t now_ms) {
-#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || \
-    defined(KCAN_FEATURE_NAVBALL) || \
-    defined(KCAN_FEATURE_MANEUVER_TELEMETRY)
-    const kcan::FlightSnapshot snapshot = flight_state.load(now_ms);
-    kcan::Frame frame = {};
-#else
-    (void)can;
-    (void)now_ms;
-#endif
+constexpr std::uint32_t kStatusPeriodMs = 1000;
+constexpr std::uint32_t kRebroadcastPeriodMs = 30000;
+constexpr std::uint32_t kSnapshotSettleMs = 50;
+constexpr std::uint32_t kSnapshotReplyGapMs = 250;
+constexpr std::uint32_t kUnsupportedLogPeriodMs = 1000;
 
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    if (snapshot.altitude_fresh && snapshot.speed_fresh) {
-        const kcan::Telemetry telemetry = {
-            snapshot.altitude_cm,
-            snapshot.speed_cm_per_s,
-        };
-        if (!kcan::encode_telemetry(telemetry, frame)) {
-            stop_on_can_error("Failed to encode CAN telemetry");
-        }
-        transmit_protocol_frame(can, frame, "Failed to send CAN telemetry");
-    }
-#endif
-
-#ifdef KCAN_FEATURE_NAVBALL
-    if (snapshot.navball_status_fresh) {
-        const kcan::NavballStatus status = {
-            (snapshot.navball_flags & 1U) != 0,
-            (snapshot.navball_flags & 2U) != 0,
-            (snapshot.navball_flags & 4U) != 0,
-        };
-        if (!kcan::encode_navball_status(status, frame)) {
-            stop_on_can_error("Failed to encode navball status");
-        }
-        transmit_protocol_frame(can, frame, "Failed to send navball status");
-    }
-
-    for (std::size_t index = 0;
-         index < kcan::kNavballMarkerCount; ++index) {
-        if (!snapshot.navball_markers[index].available) {
-            continue;
-        }
-        if (!kcan::encode_vector3(
-                kcan::kNavballMarkerSignalIds[index],
-                snapshot.navball_markers[index].direction, frame)) {
-            stop_on_can_error("Failed to encode navball direction");
-        }
-        transmit_protocol_frame(
-            can, frame, "Failed to send navball direction");
-    }
-#endif
-
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
-    if (snapshot.altitude_fresh && snapshot.vertical_speed_fresh) {
-        const kcan::NavballFlightReadout flight_readout = {
-            snapshot.altitude_cm,
-            snapshot.vertical_speed_cm_per_s,
-        };
-        if (!kcan::encode_navball_flight_readout(flight_readout, frame)) {
-            stop_on_can_error("Failed to encode navball flight readout");
-        }
-        transmit_protocol_frame(can, frame,
-                                "Failed to send navball flight readout");
-    }
-#endif
-
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-    if (snapshot.maneuver_delta_v_fresh) {
-        const kcan::NavballManeuverDeltaV delta_v = {
-            static_cast<float>(snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
-        };
-        if (!kcan::encode_navball_maneuver_delta_v(delta_v, frame)) {
-            stop_on_can_error("Failed to encode maneuver delta-v");
-        }
-        transmit_protocol_frame(can, frame,
-                                "Failed to send maneuver delta-v");
-    }
-
-    if (snapshot.stage_fresh) {
-        const kcan::NavballStage stage = {snapshot.stage};
-        if (!kcan::encode_navball_stage(stage, frame)) {
-            stop_on_can_error("Failed to encode current stage");
-        }
-        transmit_protocol_frame(can, frame, "Failed to send current stage");
-    }
-#endif
+constexpr std::uint32_t group_bit(kcan::SnapshotGroup group) {
+    return 1U << (static_cast<std::uint32_t>(group) - 1U);
 }
+
+kcan::ControllerStatus current_controller_status() {
+    return {
+        controller_wifi_connected.load(std::memory_order_acquire),
+        controller_krpc_connected.load(std::memory_order_acquire),
+        event_hub.scene_known(),
+    };
+}
+
+// The Core 1 loop, one step per responsibility. Each pass of run() drains
+// frames queued by Core 0, sends the periodic and requested frames, then
+// handles frames received from the bus.
+class CoreLoop {
+public:
+    explicit CoreLoop(MCP2515& can) : can_(can) {}
+
+    [[noreturn]] void run() {
+        while (true) {
+            drain_tx_queue();
+            const std::uint32_t now_ms = current_time_ms();
+            send_controller_status(now_ms);
+            send_periodic_signals(now_ms);
+            queue_rebroadcast(now_ms);
+            send_snapshot_replies(now_ms);
+            receive_frames(now_ms);
+            sleep_ms(1);
+        }
+    }
+
+private:
+    void send(const kcan::Frame& frame, const char* error_message) {
+        transmit_protocol_frame(can_, frame, error_message);
+    }
+
+    void send_or_stop(bool encoded, const kcan::Frame& frame,
+                      const char* encode_error, const char* send_error) {
+        if (!encoded) {
+            stop_on_can_error(encode_error);
+        }
+        send(frame, send_error);
+    }
+
+    void drain_tx_queue() {
+        kcan::QueuedTx message{};
+        while (queue_try_remove(&can_message_queue, &message)) {
+            kcan::Frame frame = {};
+            if (message.type == kcan::QueuedTxType::SceneChange) {
+                event_hub.set_scene(message.payload.scene);
+                if (!kcan::is_flight_scene(message.payload.scene)) {
+                    flight_state.clear();
+                }
+            }
+            if (!kcan::encode_queued_tx(message, frame)) {
+                std::printf("Rejected invalid message from Core 0\n");
+                continue;
+            }
+            send(frame, "Failed to send queued CAN frame");
+        }
+    }
+
+    void send_controller_status(std::uint32_t now_ms) {
+        if (now_ms - last_status_ms_ < kStatusPeriodMs) {
+            return;
+        }
+        last_status_ms_ = now_ms;
+        kcan::Frame frame = {};
+        send_or_stop(
+            kcan::encode_controller_status(current_controller_status(), frame),
+            frame, "Failed to encode controller status",
+            "Failed to send controller status");
+    }
+
+    void send_periodic_signals(std::uint32_t now_ms) {
+        if (!event_hub.scene_active() ||
+            !controller_wifi_connected.load(std::memory_order_acquire) ||
+            !controller_krpc_connected.load(std::memory_order_acquire) ||
+            !signal_sender_.any_due(now_ms)) {
+            return;
+        }
+        const bool encoded = signal_sender_.send_due(
+            flight_state.load(now_ms), now_ms,
+            [this](const kcan::Frame& frame, const char* error_message) {
+                send(frame, error_message);
+            });
+        if (!encoded) {
+            stop_on_can_error("Failed to encode periodic signal");
+        }
+    }
+
+    // Safety net for modules that missed an event-driven broadcast and
+    // cannot ask: replay scene state and the resource catalog slowly.
+    void queue_rebroadcast(std::uint32_t now_ms) {
+        if (now_ms - last_rebroadcast_ms_ < kRebroadcastPeriodMs) {
+            return;
+        }
+        last_rebroadcast_ms_ = now_ms;
+        pending_groups_ |= group_bit(kcan::SnapshotGroup::Scene) |
+                           group_bit(kcan::SnapshotGroup::Resources);
+    }
+
+    void send_snapshot_replies(std::uint32_t now_ms) {
+        if (pending_groups_ == 0 ||
+            now_ms - last_snapshot_request_ms_ < kSnapshotSettleMs ||
+            now_ms - last_snapshot_reply_ms_ < kSnapshotReplyGapMs) {
+            return;
+        }
+        last_snapshot_reply_ms_ = now_ms;
+        const std::uint32_t groups = pending_groups_;
+        pending_groups_ = 0;
+
+        if ((groups & group_bit(kcan::SnapshotGroup::Scene)) != 0) {
+            kcan::Frame frame = {};
+            send_or_stop(
+                kcan::encode_scene_change({event_hub.scene()}, frame), frame,
+                "Failed to encode snapshot scene",
+                "Failed to send snapshot scene");
+            send_or_stop(
+                kcan::encode_controller_status(
+                    current_controller_status(), frame),
+                frame, "Failed to encode snapshot status",
+                "Failed to send snapshot status");
+        }
+
+        // Navball, Flight and Maneuver replies come from the signal table;
+        // values that are missing or expired are skipped.
+        const kcan::FlightSnapshot snapshot = flight_state.load(now_ms);
+        for (const kcan::SnapshotGroup group :
+             {kcan::SnapshotGroup::Navball, kcan::SnapshotGroup::Flight,
+              kcan::SnapshotGroup::Maneuver}) {
+            if ((groups & group_bit(group)) == 0) {
+                continue;
+            }
+            const bool encoded = kcan::PeriodicSignalSender::send_group(
+                snapshot, group,
+                [this](const kcan::Frame& frame, const char* error_message) {
+                    send(frame, error_message);
+                });
+            if (!encoded) {
+                stop_on_can_error("Failed to encode snapshot signal");
+            }
+        }
+
+        if ((groups & group_bit(kcan::SnapshotGroup::Resources)) != 0) {
+            event_hub.request_resource_snapshot();
+        }
+    }
+
+    void receive_frames(std::uint32_t now_ms) {
+        struct can_frame rx_frame{};
+        while (can_.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
+            can_rx_frames.fetch_add(1, std::memory_order_relaxed);
+            handle_received_frame(rx_frame, now_ms);
+        }
+    }
+
+    void handle_received_frame(const struct can_frame& rx_frame,
+                               std::uint32_t now_ms) {
+        if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
+            std::printf("Received CAN frame with invalid payload length\n");
+            return;
+        }
+        if (!(rx_frame.can_id & CAN_EFF_FLAG)) {
+            return;
+        }
+
+        kcan::Frame protocol_rx = {};
+        protocol_rx.id = rx_frame.can_id & CAN_EFF_MASK;
+        protocol_rx.length = rx_frame.can_dlc;
+        for (std::uint8_t i = 0; i < protocol_rx.length; ++i) {
+            protocol_rx.data[i] = rx_frame.data[i];
+        }
+
+        const kcan::RxDispatch dispatch = kcan::dispatch_rx(protocol_rx);
+        switch (dispatch.kind) {
+            case kcan::RxKind::SceneChange:
+                handle_scene_change(dispatch.payload.scene_change.scene);
+                break;
+            case kcan::RxKind::SnapshotRequest:
+                queue_snapshot_request(
+                    dispatch.payload.snapshot_request.group, now_ms);
+                break;
+            case kcan::RxKind::Button: {
+                kcan::ControlEvent event{};
+                event.type = kcan::ControlEventType::Button;
+                event.payload.button = dispatch.payload.button;
+                publish_control(event, "vessel control");
+                break;
+            }
+            case kcan::RxKind::ActionGroup: {
+                kcan::ControlEvent event{};
+                event.type = kcan::ControlEventType::ActionGroup;
+                event.payload.action_group = dispatch.payload.action_group;
+                publish_control(event, "action group");
+                break;
+            }
+            case kcan::RxKind::Joystick:
+                if (!event_hub.publish_joystick(dispatch.payload.joystick)) {
+                    if (event_hub.scene_active()) {
+                        std::printf(
+                            "Received joystick event with invalid index\n");
+                    } else {
+                        std::printf("Ignoring joystick input outside Flight\n");
+                    }
+                }
+                break;
+            case kcan::RxKind::Telemetry:
+                if (event_hub.scene_active()) {
+                    std::printf(
+                        "RX altitude: %lu cm, speed: %lu cm/s\n",
+                        static_cast<unsigned long>(
+                            dispatch.payload.telemetry.altitude_cm),
+                        static_cast<unsigned long>(
+                            dispatch.payload.telemetry.speed_cm_per_s));
+                    break;
+                }
+                log_unsupported(now_ms);
+                break;
+            default:
+                log_unsupported(now_ms);
+                break;
+        }
+    }
+
+    void handle_scene_change(kcan::Scene scene) {
+        event_hub.set_scene(scene);
+        if (!kcan::is_flight_scene(scene)) {
+            flight_state.clear();
+        }
+        std::printf("Scene changed: %u, flight active: %s\n",
+                    static_cast<unsigned>(scene),
+                    event_hub.scene_active() ? "yes" : "no");
+    }
+
+    void queue_snapshot_request(kcan::SnapshotGroup group,
+                                std::uint32_t now_ms) {
+        const std::uint16_t value = static_cast<std::uint16_t>(group);
+        if (!kcan::is_valid_snapshot_group(value)) {
+            return;
+        }
+        pending_groups_ |= group_bit(group);
+        last_snapshot_request_ms_ = now_ms;
+    }
+
+    void publish_control(const kcan::ControlEvent& event, const char* what) {
+        if (!event_hub.scene_active()) {
+            std::printf("Ignoring %s outside Flight\n", what);
+        } else if (!event_hub.publish_control(event)) {
+            std::printf("CAN control event queue is full\n");
+        }
+    }
+
+    void log_unsupported(std::uint32_t now_ms) {
+        if (now_ms - last_unsupported_log_ms_ >= kUnsupportedLogPeriodMs) {
+            last_unsupported_log_ms_ = now_ms;
+            std::printf("Received unsupported CAN frame\n");
+        }
+    }
+
+    MCP2515& can_;
+    kcan::PeriodicSignalSender signal_sender_;
+    std::uint32_t pending_groups_ = 0;
+    std::uint32_t last_status_ms_ = 0;
+    std::uint32_t last_rebroadcast_ms_ = 0;
+    std::uint32_t last_snapshot_reply_ms_ = 0;
+    std::uint32_t last_snapshot_request_ms_ = 0;
+    std::uint32_t last_unsupported_log_ms_ = 0;
+};
 
 }  // namespace
 
@@ -310,272 +500,5 @@ void can_core_task() {
     std::printf("CAN interface initialized\n");
     status_display_set_can_status("READY");
 
-    struct can_frame rx_frame{};
-    std::uint32_t last_telemetry_ms = 0;
-    std::uint32_t last_status_ms = 0;
-    std::uint32_t last_rebroadcast_ms = 0;
-    std::uint32_t pending_snapshot_groups = 0;
-    std::uint32_t last_snapshot_reply_ms = 0;
-    std::uint32_t last_snapshot_request_ms = 0;
-    std::uint32_t last_unsupported_log_ms = 0;
-
-    while (true) {
-        kcan::QueuedTx message{};
-        while (queue_try_remove(&can_message_queue, &message)) {
-            kcan::Frame frame = {};
-            if (message.type == kcan::QueuedTxType::SceneChange) {
-                const bool flight_active =
-                    kcan::is_flight_scene(message.payload.scene);
-                event_hub.set_scene(message.payload.scene);
-                if (!flight_active) {
-                    flight_state.clear();
-                }
-            }
-            const bool encoded =
-                kcan::encode_queued_tx(message, frame);
-            if (!encoded) {
-                std::printf("Rejected invalid message from Core 0\n");
-                continue;
-            }
-            transmit_protocol_frame(
-                can0, frame, "Failed to send queued CAN frame");
-        }
-
-        const std::uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-        if (now_ms - last_status_ms >= 1000) {
-            last_status_ms = now_ms;
-            const kcan::ControllerStatus status = {
-                controller_wifi_connected.load(std::memory_order_acquire),
-                controller_krpc_connected.load(std::memory_order_acquire),
-                event_hub.scene_known(),
-            };
-            kcan::Frame status_frame = {};
-            if (!kcan::encode_controller_status(status, status_frame)) {
-                stop_on_can_error("Failed to encode controller status");
-            }
-            transmit_protocol_frame(
-                can0, status_frame, "Failed to send controller status");
-        }
-
-        if (event_hub.scene_active() &&
-            controller_wifi_connected.load(std::memory_order_acquire) &&
-            controller_krpc_connected.load(std::memory_order_acquire) &&
-            now_ms - last_telemetry_ms >= 250) {
-            last_telemetry_ms = now_ms;
-            transmit_periodic_telemetry(can0, now_ms);
-        }
-
-        // Safety net for modules that missed an event-driven broadcast and
-        // cannot ask: replay scene state and the resource catalog slowly.
-        constexpr std::uint32_t kRebroadcastIntervalMs = 30000;
-        if (now_ms - last_rebroadcast_ms >= kRebroadcastIntervalMs) {
-            last_rebroadcast_ms = now_ms;
-            pending_snapshot_groups |= (1U << 0) | (1U << 4);
-        }
-
-        if (pending_snapshot_groups != 0 &&
-            now_ms - last_snapshot_request_ms >= 50 &&
-            now_ms - last_snapshot_reply_ms >= 250) {
-            last_snapshot_reply_ms = now_ms;
-            kcan::Frame frame = {};
-            const std::uint32_t groups = pending_snapshot_groups;
-            pending_snapshot_groups = 0;
-
-            if ((groups & (1U << 0)) != 0) {
-                const kcan::Scene scene = event_hub.scene();
-                if (!kcan::encode_scene_change({scene}, frame)) {
-                    stop_on_can_error("Failed to encode snapshot scene");
-                }
-                transmit_protocol_frame(
-                    can0, frame, "Failed to send snapshot scene");
-
-                const kcan::ControllerStatus status = {
-                    controller_wifi_connected.load(std::memory_order_acquire),
-                    controller_krpc_connected.load(std::memory_order_acquire),
-                    event_hub.scene_known(),
-                };
-                if (!kcan::encode_controller_status(status, frame)) {
-                    stop_on_can_error("Failed to encode snapshot status");
-                }
-                transmit_protocol_frame(
-                    can0, frame, "Failed to send snapshot status");
-            }
-#ifdef KCAN_FEATURE_NAVBALL
-            if ((groups & (1U << 1)) != 0) {
-                const kcan::FlightSnapshot snapshot =
-                    flight_state.load(now_ms);
-                const kcan::NavballStatus navball_status = {
-                    (snapshot.navball_flags & 1U) != 0,
-                    (snapshot.navball_flags & 2U) != 0,
-                    (snapshot.navball_flags & 4U) != 0,
-                };
-                if (snapshot.navball_status_fresh) {
-                    if (!kcan::encode_navball_status(navball_status, frame)) {
-                        stop_on_can_error("Failed to encode snapshot navball");
-                    }
-                    transmit_protocol_frame(
-                        can0, frame, "Failed to send snapshot navball");
-                }
-                for (std::size_t index = 0;
-                     index < kcan::kNavballMarkerCount; ++index) {
-                    if (!snapshot.navball_markers[index].available) {
-                        continue;
-                    }
-                    if (!kcan::encode_vector3(
-                            kcan::kNavballMarkerSignalIds[index],
-                            snapshot.navball_markers[index].direction,
-                            frame)) {
-                        stop_on_can_error(
-                            "Failed to encode snapshot navball direction");
-                    }
-                    transmit_protocol_frame(
-                        can0, frame,
-                        "Failed to send snapshot navball direction");
-                }
-            }
-#endif
-            if ((groups & (1U << 2)) != 0 &&
-                event_hub.scene_active()) {
-                transmit_periodic_telemetry(can0, now_ms);
-            }
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-            if ((groups & (1U << 3)) != 0 &&
-                event_hub.scene_active()) {
-                const kcan::FlightSnapshot snapshot =
-                    flight_state.load(now_ms);
-                if (snapshot.maneuver_delta_v_fresh) {
-                    kcan::NavballManeuverDeltaV maneuver = {
-                        static_cast<float>(
-                            snapshot.maneuver_delta_v_cm_per_s) / 100.0f,
-                    };
-                    if (kcan::encode_navball_maneuver_delta_v(
-                            maneuver, frame)) {
-                        transmit_protocol_frame(
-                            can0, frame, "Failed to send snapshot maneuver");
-                    }
-                }
-                if (snapshot.stage_fresh) {
-                    kcan::NavballStage stage = {snapshot.stage};
-                    if (kcan::encode_navball_stage(stage, frame)) {
-                        transmit_protocol_frame(
-                            can0, frame, "Failed to send snapshot stage");
-                    }
-                }
-            }
-#endif
-            if ((groups & (1U << 4)) != 0) {
-                event_hub.request_resource_snapshot();
-            }
-        }
-
-        while (can0.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
-            can_rx_frames.fetch_add(1, std::memory_order_relaxed);
-            if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
-                std::printf("Received CAN frame with invalid payload length\n");
-                continue;
-            }
-
-            kcan::Frame protocol_rx = {};
-            protocol_rx.id = rx_frame.can_id & CAN_EFF_MASK;
-            protocol_rx.length = rx_frame.can_dlc;
-            for (std::uint8_t i = 0; i < protocol_rx.length; ++i) {
-                protocol_rx.data[i] = rx_frame.data[i];
-            }
-
-            if (!(rx_frame.can_id & CAN_EFF_FLAG)) {
-                continue;
-            }
-
-            const kcan::RxDispatch dispatch =
-                kcan::dispatch_rx(protocol_rx);
-            if (dispatch.kind == kcan::RxKind::SceneChange) {
-                const bool flight_active = kcan::is_flight_scene(
-                    dispatch.payload.scene_change.scene);
-                event_hub.set_scene(dispatch.payload.scene_change.scene);
-                if (!flight_active) {
-                    flight_state.clear();
-                }
-                std::printf("Scene changed: %u, flight active: %s\n",
-                            static_cast<unsigned>(
-                                dispatch.payload.scene_change.scene),
-                            event_hub.scene_active() ? "yes" : "no");
-                continue;
-            }
-            if (dispatch.kind == kcan::RxKind::SnapshotRequest) {
-                const kcan::SnapshotGroup group =
-                    dispatch.payload.snapshot_request.group;
-                const std::uint32_t group_index =
-                    static_cast<std::uint32_t>(group) - 1U;
-                if (group_index < 5U) {
-                    pending_snapshot_groups |=
-                        1U << group_index;
-                    last_snapshot_request_ms = now_ms;
-                }
-                continue;
-            }
-            if (dispatch.kind == kcan::RxKind::Button) {
-                kcan::ControlEvent control_event{};
-                control_event.type = kcan::ControlEventType::Button;
-                control_event.payload.button =
-                    dispatch.payload.button;
-                if (event_hub.scene_active()) {
-                    if (!event_hub.publish_control(control_event)) {
-                        std::printf("CAN control event queue is full\n");
-                    }
-                } else {
-                    std::printf("Ignoring vessel control outside Flight\n");
-                }
-                continue;
-            }
-            if (dispatch.kind == kcan::RxKind::ActionGroup) {
-                kcan::ControlEvent control_event{};
-                control_event.type = kcan::ControlEventType::ActionGroup;
-                control_event.payload.action_group =
-                    dispatch.payload.action_group;
-                if (event_hub.scene_active()) {
-                    if (!event_hub.publish_control(control_event)) {
-                        std::printf("CAN control event queue is full\n");
-                    }
-                } else {
-                    std::printf("Ignoring action group outside Flight\n");
-                }
-                continue;
-            }
-            if (dispatch.kind == kcan::RxKind::Joystick) {
-                const kcan::JoystickEvent& joystick_event =
-                    dispatch.payload.joystick;
-                if (!event_hub.publish_joystick(joystick_event)) {
-                    if (!event_hub.scene_active()) {
-                        std::printf("Ignoring joystick input outside Flight\n");
-                    } else {
-                        std::printf("Received joystick event with invalid index\n");
-                    }
-                }
-                if (!event_hub.scene_active()) {
-                    std::printf("Ignoring joystick input outside Flight\n");
-                }
-                continue;
-            }
-
-            if (dispatch.kind == kcan::RxKind::Telemetry &&
-                event_hub.scene_active()) {
-                const kcan::Telemetry& received_telemetry =
-                    dispatch.payload.telemetry;
-                std::printf("RX altitude: %lu cm, speed: %lu cm/s\n",
-                            static_cast<unsigned long>(
-                                received_telemetry.altitude_cm),
-                            static_cast<unsigned long>(
-                                received_telemetry.speed_cm_per_s));
-            } else {
-                const std::uint32_t now_ms =
-                    to_ms_since_boot(get_absolute_time());
-                if (now_ms - last_unsupported_log_ms >= 1000) {
-                    last_unsupported_log_ms = now_ms;
-                    std::printf("Received unsupported CAN frame\n");
-                }
-            }
-        }
-
-        sleep_ms(1);
-    }
+    CoreLoop(can0).run();
 }

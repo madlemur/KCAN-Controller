@@ -214,3 +214,12 @@ target_include_directories(kcan_snapshot_protocol_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../modules/navball
 )
 add_test(NAME kcan_snapshot_protocol_test COMMAND kcan_snapshot_protocol_test)
+
+add_executable(kcan_periodic_signals_test periodic_signals_test.cpp)
+target_include_directories(kcan_periodic_signals_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+target_compile_definitions(kcan_periodic_signals_test PRIVATE
+    KCAN_FEATURE_FLIGHT_TELEMETRY=1
+)
+add_test(NAME kcan_periodic_signals_test COMMAND kcan_periodic_signals_test)
