@@ -222,6 +222,15 @@ bool connect_tcp(const char* host, unsigned short port) {
     return transport.connect(host, port);
 }
 
+void service_resource_snapshot_requests(kcan::VesselSession& session) {
+    while (can_receive_resource_snapshot_request()) {
+        if (!resource_catalog_publisher.publish_snapshot(
+                session.resource_catalog)) {
+            std::printf("Failed to publish requested resource snapshot\n");
+        }
+    }
+}
+
 void service_control_inputs(kcan::VesselSession& session) {
     kcan::JoystickEvent joystick_event{};
     while (can_receive_joystick_event(joystick_event)) {
@@ -363,6 +372,7 @@ void run_connected_session(
         }
 
         service_control_inputs(session);
+        service_resource_snapshot_requests(session);
 
         std::vector<std::uint8_t> update;
         if (!receive_message_available(update)) {

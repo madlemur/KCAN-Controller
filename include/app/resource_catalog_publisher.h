@@ -6,6 +6,7 @@
 
 #include "krpc/clock.h"
 #include "kcan/protocol.h"
+#include "session/resource_catalog.h"
 
 #include <cstdint>
 #include <string>
@@ -20,6 +21,7 @@ public:
 
     bool publish(const std::vector<std::string>& names,
                  std::uint16_t generation);
+    bool publish_snapshot(const ResourceCatalog& catalog);
 
 private:
     void enqueue_begin(const ResourceCatalogBegin& begin);

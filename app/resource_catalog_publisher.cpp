@@ -17,17 +17,18 @@ namespace {
 constexpr std::uint32_t kPublishTimeoutMs = 100;
 
 template <typename Message, typename Publisher>
-void enqueue(krpc::Clock& clock,
+bool enqueue(krpc::Clock& clock,
              Publisher publisher,
              const Message& message) {
     const std::uint32_t started_ms = clock.now_ms();
     while (!publisher(message)) {
         if (clock.now_ms() - started_ms >= kPublishTimeoutMs) {
             std::printf("Dropped CAN publish message: queue timeout\n");
-            return;
+            return false;
         }
         clock.sleep_ms(1);
     }
+    return true;
 }
 }  // namespace
 
@@ -51,7 +52,9 @@ bool ResourceCatalogPublisher::publish(
         generation,
         static_cast<std::uint16_t>(names.size()),
     };
-    enqueue(clock_, can_publish_resource_catalog, begin);
+    if (!enqueue(clock_, can_publish_resource_catalog, begin)) {
+        return false;
+    }
 
     for (std::size_t index = 0; index < names.size(); ++index) {
         const std::uint16_t resource_id =
@@ -70,8 +73,34 @@ bool ResourceCatalogPublisher::publish(
                 fragment.bytes[byte] =
                     static_cast<std::uint8_t>(name[offset + byte]);
             }
-            enqueue(clock_, can_publish_resource_name, fragment);
+            if (!enqueue(clock_, can_publish_resource_name, fragment)) {
+                return false;
+            }
             offset += fragment.length;
+        }
+    }
+    return true;
+}
+
+bool ResourceCatalogPublisher::publish_snapshot(
+    const ResourceCatalog& catalog) {
+    if (!publish(catalog.names, catalog.generation)) {
+        return false;
+    }
+    for (std::size_t index = 0;
+         index < catalog.names.size() && index < catalog.readings.size();
+         ++index) {
+        const ResourceReading& reading = catalog.readings[index];
+        if (!reading.has_amount || !reading.has_capacity) {
+            continue;
+        }
+        const ResourceValue value = {
+            static_cast<std::uint16_t>(index + 1),
+            reading.amount,
+            reading.capacity,
+        };
+        if (!enqueue(clock_, can_publish_resource_value, value)) {
+            return false;
         }
     }
     return true;

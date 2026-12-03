@@ -24,6 +24,7 @@ void can_controller_init();
 void can_core_task();
 bool can_receive_control_event(CanControlEvent& event);
 bool can_receive_joystick_event(kcan::JoystickEvent& event);
+bool can_receive_resource_snapshot_request();
 bool can_publish_scene_change(kcan::Scene scene);
 bool can_publish_resource_catalog(
     const kcan::ResourceCatalogBegin& catalog);

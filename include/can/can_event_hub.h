@@ -7,6 +7,7 @@
 #include "kcan/protocol.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -106,6 +107,15 @@ public:
         return false;
     }
 
+    void request_resource_snapshot() {
+        resource_snapshot_requested.store(true, std::memory_order_release);
+    }
+
+    bool receive_resource_snapshot_request() {
+        return resource_snapshot_requested.exchange(
+            false, std::memory_order_acq_rel);
+    }
+
 private:
     struct JoystickSlot {
         JoystickEvent event{};
@@ -143,6 +153,7 @@ private:
     bool flight_scene_active = false;
     bool flight_scene_known = false;
     kcan::Scene known_scene = kcan::Scene::SpaceCenter;
+    std::atomic<bool> resource_snapshot_requested{false};
     std::array<JoystickSlot, 2> joystick_mailbox{};
     SmallQueue<32> control_event_queue;
 };

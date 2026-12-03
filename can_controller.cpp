@@ -149,6 +149,10 @@ bool can_receive_joystick_event(kcan::JoystickEvent& event) {
     return event_hub.receive_joystick(event);
 }
 
+bool can_receive_resource_snapshot_request() {
+    return event_hub.receive_resource_snapshot_request();
+}
+
 bool can_publish_scene_change(kcan::Scene scene) {
     kcan::QueuedTx message =
         kcan::QueuedTx::scene_change(scene);
@@ -350,6 +354,9 @@ void can_core_task() {
                     transmit_protocol_frame(
                         can0, frame, "Failed to send snapshot stage");
                 }
+            }
+            if ((groups & (1U << 4)) != 0) {
+                event_hub.request_resource_snapshot();
             }
         }
 

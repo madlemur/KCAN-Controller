@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "kcan/protocol.h"
+#include "can/can_event_hub.h"
 #include "navball_module.h"
 
 #include <cassert>
@@ -120,6 +121,15 @@ void test_navball_ignores_new_frames() {
     assert(kcan::modules::NavballModule::uses_identifier(identifier));
 }
 
+void test_resource_snapshot_requests_are_coalesced() {
+    kcan::CanEventHub event_hub;
+    assert(!event_hub.receive_resource_snapshot_request());
+    event_hub.request_resource_snapshot();
+    event_hub.request_resource_snapshot();
+    assert(event_hub.receive_resource_snapshot_request());
+    assert(!event_hub.receive_resource_snapshot_request());
+}
+
 }  // namespace
 
 int main() {
@@ -128,5 +138,6 @@ int main() {
     test_type_range();
     test_controller_status();
     test_navball_ignores_new_frames();
+    test_resource_snapshot_requests_are_coalesced();
     return 0;
 }

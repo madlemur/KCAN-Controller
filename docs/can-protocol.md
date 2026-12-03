@@ -488,6 +488,10 @@ ignored. The controller coalesces requests and may rate-limit its replies, and
 it sends only values that are currently valid. Modules should back off between
 repeated requests.
 
+For a Resources request, the controller replays the current catalog and the
+latest amount/capacity pairs that have both been received. If no vessel
+catalog is available, it replies with an empty catalog.
+
 ## Controller status
 
 The controller sends a status frame periodically so modules can tell a live
