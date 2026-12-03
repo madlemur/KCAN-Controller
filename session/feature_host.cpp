@@ -15,19 +15,17 @@
 
 namespace kcan {
 
-FeatureKind FeatureHost::route(
-    std::uint64_t stream_id,
-    const VesselSession& session) const {
-    FeatureKind kind = session.session_streams.route(stream_id);
-    if (kind != FeatureKind::Unknown) return kind;
-    kind = session.navball_streams.route(stream_id);
-    if (kind != FeatureKind::Unknown) return kind;
-    kind = session.resource_streams.route(stream_id);
-    if (kind != FeatureKind::Unknown) return kind;
-    return session.flight_streams.route(stream_id);
-}
-
 namespace {
+
+// Registries searched when routing a stream. Flight telemetry and maneuver
+// features share flight_streams; a compiled-out feature leaves its registry
+// empty, so listing it is harmless.
+constexpr StreamRegistry VesselSession::* kRegistries[] = {
+    &VesselSession::session_streams,
+    &VesselSession::navball_streams,
+    &VesselSession::resource_streams,
+    &VesselSession::flight_streams,
+};
 
 using OwnsFn = bool (*)(FeatureKind);
 using DispatchFn = bool (*)(FeatureKind, std::uint64_t,
@@ -57,6 +55,16 @@ const FeatureEntry kFeatures[] = {
 };
 
 }  // namespace
+
+FeatureKind FeatureHost::route(
+    std::uint64_t stream_id,
+    const VesselSession& session) const {
+    for (StreamRegistry VesselSession::* registry : kRegistries) {
+        const FeatureKind kind = (session.*registry).route(stream_id);
+        if (kind != FeatureKind::Unknown) return kind;
+    }
+    return FeatureKind::Unknown;
+}
 
 bool FeatureHost::handle(
     std::uint64_t stream_id,
