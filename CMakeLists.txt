@@ -127,6 +127,8 @@ target_link_libraries(kcan_can PUBLIC
 add_library(kcan_krpc STATIC
     krpc_stream.cpp
     app/wifi_link.cpp
+    app/krpc_stream_operations.cpp
+    app/resource_catalog_publisher.cpp
     session/stream_registry.cpp
     session/feature_host.cpp
     session/krpc_session.cpp

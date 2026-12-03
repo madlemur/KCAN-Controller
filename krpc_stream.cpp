@@ -26,6 +26,8 @@
 #include "status_display.h"
 #include "config/runtime_config.h"
 #include "app/wifi_link.h"
+#include "app/krpc_stream_operations.h"
+#include "app/resource_catalog_publisher.h"
 
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
@@ -80,6 +82,7 @@ constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
 PicoClock clock;
+kcan::app::ResourceCatalogPublisher resource_catalog_publisher(clock);
 PicoLock receive_lock;
 krpc::LwipTcpBackend tcp_backend;
 krpc::Transport transport(tcp_backend, receive_lock);
@@ -113,23 +116,6 @@ void update_traffic_display(std::uint32_t now_ms,
     status_display_set_traffic(
         rate_per_second(network_bytes, elapsed_ms),
         rate_per_second(can_frames, elapsed_ms));
-}
-
-bool encode_procedure_call(const char* service, const char* procedure,
-                           const std::vector<std::vector<std::uint8_t>>&
-                               arguments,
-                           std::vector<std::uint8_t>& call) {
-    call.clear();
-    krpc::append_string(call, 1, service);
-    krpc::append_string(call, 2, procedure);
-    for (std::size_t i = 0; i < arguments.size(); ++i) {
-        std::vector<std::uint8_t> argument;
-        krpc::append_u32_field(argument, 1, static_cast<std::uint32_t>(i));
-        krpc::append_bytes(argument, 2, arguments[i]);
-
-        krpc::append_bytes(call, 3, argument);
-    }
-    return true;
 }
 
 void abort_tcp() {
@@ -216,35 +202,15 @@ bool invoke_rpc(const char* service,
                 const char* procedure,
                 const std::vector<std::vector<std::uint8_t>>& arguments,
                 std::vector<std::uint8_t>& result) {
-    std::vector<std::uint8_t> call;
-    if (!encode_procedure_call(service, procedure, arguments, call)) {
-        return false;
-    }
+    const std::vector<std::uint8_t> call =
+        krpc::RpcClient::encode_procedure_call(
+            service, procedure, arguments);
     std::vector<std::uint8_t> response;
     if (!invoke_rpc_calls({call}, response)) {
         return false;
     }
     bool is_null = false;
     return parse_rpc_result(response, result, is_null) && !is_null;
-}
-
-bool decode_stream_id(const std::vector<std::uint8_t>& value,
-                      std::uint64_t& stream_id) {
-    return krpc::decode_stream_id(value, stream_id);
-}
-
-std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, value);
-    return argument;
-}
-
-std::vector<std::uint8_t> encode_float_argument(float value) {
-    std::vector<std::uint8_t> argument;
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    krpc::append_u32(argument, bits);
-    return argument;
 }
 
 template <typename Publisher, typename Message>
@@ -260,49 +226,6 @@ void enqueue_can_message(Publisher publisher, const Message& message) {
     }
 }
 
-bool send_resource_catalog(const std::vector<std::string>& names,
-                           std::uint16_t generation) {
-    if (names.size() > std::numeric_limits<std::uint16_t>::max()) {
-        return false;
-    }
-    for (const std::string& name : names) {
-        if (name.empty() ||
-            name.size() > std::numeric_limits<std::uint8_t>::max()) {
-            return false;
-        }
-    }
-
-    const kcan::ResourceCatalogBegin begin = {
-        generation,
-        static_cast<std::uint16_t>(names.size()),
-    };
-    enqueue_can_message(can_publish_resource_catalog, begin);
-
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        const std::uint16_t resource_id =
-            static_cast<std::uint16_t>(i + 1);
-        const std::string& name = names[i];
-        for (std::size_t offset = 0; offset < name.size();) {
-            kcan::ResourceNameFragment fragment = {};
-            fragment.generation = generation;
-            fragment.resource_id = resource_id;
-            fragment.total_length = static_cast<std::uint8_t>(name.size());
-            fragment.offset = static_cast<std::uint8_t>(offset);
-            fragment.length = static_cast<std::uint8_t>(
-                std::min<std::size_t>(
-                    kcan::kResourceNameFragmentBytes,
-                    name.size() - offset));
-            for (std::uint8_t j = 0; j < fragment.length; ++j) {
-                fragment.bytes[j] =
-                    static_cast<std::uint8_t>(name[offset + j]);
-            }
-            enqueue_can_message(can_publish_resource_name, fragment);
-            offset += fragment.length;
-        }
-    }
-    return true;
-}
-
 class PicoVesselConfigurationOperations final
     : public kcan::VesselConfigurationOperations {
 public:
@@ -316,7 +239,7 @@ public:
     bool publish_resource_catalog(
         const std::vector<std::string>& names,
         std::uint16_t generation) override {
-        return send_resource_catalog(names, generation);
+        return resource_catalog_publisher.publish(names, generation);
     }
 };
 
@@ -336,60 +259,6 @@ bool send_scene_change(std::uint32_t scene) {
                         static_cast<kcan::Scene>(scene));
     return true;
 }
-
-class KrpcStreamOperations final : public kcan::StreamOperations {
-public:
-    bool add_stream(
-        const char* service, const char* procedure,
-        const std::vector<std::vector<std::uint8_t>>& arguments,
-        std::uint64_t& stream_id) override {
-        std::vector<std::uint8_t> nested_call;
-        if (!encode_procedure_call(
-                service, procedure, arguments, nested_call)) {
-            return false;
-        }
-
-        std::vector<std::uint8_t> result;
-        if (!invoke_rpc("KRPC", "AddStream", {nested_call}, result)) {
-            std::printf("Failed to add stream for %s.%s\n",
-                        service, procedure);
-            return false;
-        }
-        if (!decode_stream_id(result, stream_id)) {
-            constexpr std::size_t kMaxLoggedResultBytes = 16;
-            const std::size_t logged_result_bytes =
-                std::min(result.size(), kMaxLoggedResultBytes);
-            std::printf(
-                "Invalid stream ID payload for %s.%s (%u bytes):",
-                service, procedure, static_cast<unsigned>(result.size()));
-            for (std::size_t index = 0;
-                 index < logged_result_bytes; ++index) {
-                std::printf(" %02x", static_cast<unsigned>(result[index]));
-            }
-            if (logged_result_bytes < result.size()) {
-                std::printf(" ...");
-            }
-            std::printf("\n");
-            return false;
-        }
-        return true;
-    }
-
-    bool remove_stream(std::uint64_t stream_id) override {
-        std::vector<std::uint8_t> result;
-        return invoke_rpc("KRPC", "RemoveStream",
-                          {encode_u64_argument(stream_id)}, result);
-    }
-
-    bool set_stream_rate(
-        std::uint64_t stream_id, float rate) override {
-        std::vector<std::uint8_t> result;
-        return invoke_rpc("KRPC", "SetStreamRate",
-                          {encode_u64_argument(stream_id),
-                           encode_float_argument(rate)},
-                          result);
-    }
-};
 
 void service_control_inputs(kcan::VesselSession& session) {
     kcan::JoystickEvent joystick_event{};
@@ -510,7 +379,7 @@ bool perform_handshake(
 
 bool add_session_streams(
     kcan::VesselSession& session,
-    KrpcStreamOperations& stream_operations) {
+    kcan::app::KrpcStreamOperations& stream_operations) {
     if (!session.session_streams.add(
             {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
              "KRPC", "get_GameScene", 0.0f, false},
@@ -534,7 +403,7 @@ bool add_session_streams(
 void run_connected_session(
     kcan::KrpcSession& session_state,
     kcan::VesselSession& session,
-    KrpcStreamOperations& stream_operations,
+    kcan::app::KrpcStreamOperations& stream_operations,
     kcan::VesselStreamManager& stream_manager,
     kcan::FeatureHost& feature_host,
     std::uint32_t& last_traffic_update_ms) {
@@ -605,7 +474,7 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         }
 
         kcan::VesselSession session;
-        KrpcStreamOperations stream_operations;
+        kcan::app::KrpcStreamOperations stream_operations(invoke_rpc);
         kcan::VesselStreamManager stream_manager;
         kcan::FeatureHost feature_host;
         if (!add_session_streams(session, stream_operations)) {

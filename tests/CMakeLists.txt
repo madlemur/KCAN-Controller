@@ -79,6 +79,29 @@ target_include_directories(kcan_transport_backend_test PRIVATE
 )
 add_test(NAME kcan_transport_backend_test COMMAND kcan_transport_backend_test)
 
+add_executable(kcan_stream_operations_test
+    krpc_stream_operations_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../app/krpc_stream_operations.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+)
+target_include_directories(kcan_stream_operations_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+add_test(NAME kcan_stream_operations_test
+    COMMAND kcan_stream_operations_test)
+
+add_executable(kcan_resource_catalog_publisher_test
+    resource_catalog_publisher_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../app/resource_catalog_publisher.cpp
+)
+target_include_directories(kcan_resource_catalog_publisher_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/..
+)
+add_test(NAME kcan_resource_catalog_publisher_test
+    COMMAND kcan_resource_catalog_publisher_test)
+
 add_executable(kcan_control_bridge_test
     control_bridge_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/control_bridge.cpp
