@@ -69,11 +69,11 @@ the lower left.
 
 The warning pill covers only the navball's own link: `NO CAN` (no bus traffic
 for 500 ms) or `NO DATA` (in Flight, no navball status or marker for 3 s).
-Wi-Fi, kRPC and silent-controller problems are shown by the controller's own
-status display, not here. Markers and status badges are hidden once their data
-is older than 3 s. While the scene or flight data is missing and the controller
-is still sending status, the module re-requests snapshots with a back-off from
-2 s up to 30 s.
+The module does not read ControllerStatus; Wi-Fi, kRPC and silent-controller
+problems are shown by the controller's own status display. Markers and status
+badges are hidden once their data
+is older than 3 s. While the scene or flight data is missing, the module
+re-requests snapshots with a back-off from 2 s up to 30 s.
 The shared timing helpers are in `include/kcan/freshness.h`.
 
 The controller's `KCAN_FEATURE_NAVBALL` CMake option controls whether navball

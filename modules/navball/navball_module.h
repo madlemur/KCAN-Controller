@@ -101,7 +101,7 @@ public:
     Link link() const;
 
     // True while a snapshot request would help: scene unknown, or in Flight
-    // with no usable navball data while the controller is reachable.
+    // with no usable navball data.
     bool needs_snapshot() const;
 
 private:
@@ -109,9 +109,6 @@ private:
     // The controller sends navball data every 250 ms while it is fresh.
     static constexpr std::uint32_t kNavballFreshMs = 1000;
     static constexpr std::uint32_t kNavballAlarmMs = 3000;
-    // ControllerStatus arrives once per second.
-    static constexpr std::uint32_t kControllerFreshMs = 2500;
-    static constexpr std::uint32_t kControllerAlarmMs = 5000;
 
     struct MarkerState {
         kcan::NormalizedVector3 direction;
@@ -157,9 +154,6 @@ private:
     bool flight_active_ = false;
     bool timing_enabled_ = false;
     std::uint32_t now_ms_ = 0;
-    kcan::SignalFreshness controller_age_{kControllerFreshMs,
-                                          kControllerAlarmMs};
-    kcan::ControllerStatus controller_status_{};
 };
 
 }  // namespace kcan::modules

@@ -134,7 +134,7 @@ int main() {
     assert(kcan::encode_navball_status({true, false, true}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_controller_status({true, true, true}, frame));
-    assert(module.on_frame(frame));
+    assert(!module.on_frame(frame));  // controller status is not used
     assert(kcan::encode_navball_flight_readout({234567, -1234}, frame));
     assert(!module.on_frame(frame));  // not used
     assert(kcan::encode_navball_maneuver_delta_v({123.6f}, frame));
@@ -200,7 +200,7 @@ int main() {
     assert(kcan::encode_navball_status({true, true, false}, frame));
     assert(uses(frame));
     assert(kcan::encode_controller_status({true, true, true}, frame));
-    assert(uses(frame));
+    assert(!uses(frame));
     assert(kcan::encode_vector3(kcan::kNavballManeuverSignalId,
                                 {0.0f, 1.0f, 0.0f}, frame));
     assert(uses(frame));
@@ -228,14 +228,6 @@ int main() {
         assert(kcan::encode_scene_change({kcan::Scene::Flight}, f));
         assert(m.on_frame(f));
         assert(m.link() == Link::NoData);
-        assert(!m.needs_snapshot());  // controller unreachable
-
-        assert(kcan::encode_controller_status({true, false, true}, f));
-        assert(m.on_frame(f));
-        assert(m.link() == Link::NoData);  // controller flags are not shown
-        assert(kcan::encode_controller_status({true, true, true}, f));
-        assert(m.on_frame(f));
-        assert(m.link() == Link::NoData);
         assert(m.needs_snapshot());
 
         assert(kcan::encode_vector3(
@@ -248,23 +240,16 @@ int main() {
 
         // Markers survive a stale period but not an alarm.
         m.tick(1000 + 2000);
-        assert(kcan::encode_controller_status({true, true, true}, f));
-        assert(m.on_frame(f));
         d.marker_count = 0;
         m.render();
         assert(d.marker_count == 1);
         m.tick(1000 + 3500);
-        assert(m.on_frame(f));
         d.marker_count = 0;
         d.pill_count = 0;
         m.render();
         assert(d.marker_count == 0);
         assert(d.last_pill_text == "NO DATA");
         assert(m.needs_snapshot());
-
-        m.tick(1000 + 9000);  // controller silent as well
-        assert(m.link() == Link::NoData);
-        assert(!m.needs_snapshot());
 
         m.set_can_link_stale(true);
         assert(m.link() == Link::NoBus);

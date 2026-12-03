@@ -59,8 +59,7 @@ bool NavballModule::uses_identifier(const kcan::Identifier& identifier) {
         case kcan::MessageType::SceneChange:
             return true;
         case kcan::MessageType::Telemetry:
-            return identifier.signal_id == kcan::kNavballStatusSignalId ||
-                   identifier.signal_id == kcan::kControllerStatusSignalId;
+            return identifier.signal_id == kcan::kNavballStatusSignalId;
         case kcan::MessageType::Vector3: {
             NavballMarker marker{};
             return find_marker(identifier.signal_id, marker);
@@ -85,17 +84,6 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         scene_known_ = true;
         flight_active_ = kcan::is_flight_scene(change.scene);
         flight_ = FlightData{};
-        return true;
-    }
-
-    if (identifier.type == kcan::MessageType::Telemetry &&
-        identifier.signal_id == kcan::kControllerStatusSignalId) {
-        kcan::ControllerStatus status{};
-        if (!kcan::decode_controller_status(frame, status)) {
-            return false;
-        }
-        controller_status_ = status;
-        controller_age_.mark(now_ms_);
         return true;
     }
 
@@ -172,8 +160,7 @@ bool NavballModule::needs_snapshot() const {
     if (!scene_known_) {
         return true;
     }
-    return timing_enabled_ && flight_active_ && !has_usable_data() &&
-           is_usable(controller_age_);
+    return timing_enabled_ && flight_active_ && !has_usable_data();
 }
 
 bool NavballModule::scene_received() const {
