@@ -52,7 +52,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config libusb-1.0-0-dev gcc-arm-none-eabi \
+            cmake ninja-build gcc-arm-none-eabi \
             libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
       - name: Cache the Pico SDK
         id: pico-sdk-cache
@@ -75,15 +75,8 @@ jobs:
               -DKCAN_FEATURE_RESOURCE_STREAMS=OFF \
               -DKCAN_FEATURE_NAVBALL=OFF"
           fi
-          # The SDK fetches and builds picotool, which makes the .uf2 image.
-          cmake -S . -B build-firmware -G Ninja -DPICO_BOARD=pico_w $flags
+          # picotool is only needed to make the .uf2 image, not to compile.
+          cmake -S . -B build-firmware -G Ninja -DPICO_BOARD=pico_w \
+            -DPICO_NO_PICOTOOL=1 $flags
       - name: Build firmware
         run: cmake --build build-firmware
-      - name: Upload firmware image
-        uses: actions/upload-artifact@v4
-        with:
-          name: KCAN-Controller-${{ matrix.features }}-features
-          path: |
-            build-firmware/KCAN-Controller.uf2
-            build-firmware/KCAN-Controller.elf
-          if-no-files-found: error
