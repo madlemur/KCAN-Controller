@@ -341,7 +341,9 @@ void run_connected_session(
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
         if (!wifi_link_is_up()) {
+            can_set_controller_status(false, false);
             ensure_wifi_connected();
+            can_set_controller_status(true, false);
             abort_tcp();
             std::printf("Wi-Fi link lost; reconnecting kRPC\n");
             status_display_set_krpc_status("OFFLINE");
@@ -352,6 +354,7 @@ void run_connected_session(
         }
         if (transport.is_closed()) {
             std::printf("kRPC link closed; reconnecting\n");
+            can_set_controller_status(wifi_link_is_up(), false);
             status_display_set_krpc_status("OFFLINE");
             advance_session(
                 session_state, kcan::KrpcSessionEvent::LinkLost,
@@ -393,6 +396,7 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
             }
         }
         ensure_wifi_connected();
+        can_set_controller_status(true, false);
         rpc_client.reset();
         update_traffic_display(to_ms_since_boot(get_absolute_time()),
                                last_traffic_update_ms);
@@ -419,6 +423,7 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
             abort_tcp();
             continue;
         }
+        can_set_controller_status(true, true);
 
         run_connected_session(
             session_state, session, stream_operations, stream_manager,

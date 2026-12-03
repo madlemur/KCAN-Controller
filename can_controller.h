@@ -30,6 +30,8 @@ bool can_publish_resource_catalog(
 bool can_publish_resource_name(
     const kcan::ResourceNameFragment& fragment);
 bool can_publish_resource_value(const kcan::ResourceValue& value);
+void can_set_controller_status(bool wifi_connected, bool krpc_connected);
+void can_clear_flight_state();
 void can_set_flight_altitude(std::uint32_t altitude_cm);
 void can_set_flight_speed(std::uint32_t speed_cm_per_s);
 void can_set_navball_status(const kcan::NavballStatus& status);

@@ -33,6 +33,8 @@ kcan::FlightState flight_state;
 kcan::CanEventHub event_hub;
 std::atomic<std::uint32_t> can_rx_frames{0};
 std::atomic<std::uint32_t> can_tx_frames{0};
+std::atomic<bool> controller_wifi_connected{false};
+std::atomic<bool> controller_krpc_connected{false};
 
 [[noreturn]] void stop_on_can_error(const char* message) {
     std::printf("%s\n", message);
@@ -126,6 +128,8 @@ void transmit_periodic_telemetry(MCP2515& can) {
 
 void can_controller_init() {
     can_message_queue_ready.store(false, std::memory_order_release);
+    controller_wifi_connected.store(false, std::memory_order_release);
+    controller_krpc_connected.store(false, std::memory_order_release);
     queue_init(&can_message_queue, sizeof(kcan::QueuedTx), 32);
     can_message_queue_ready.store(true, std::memory_order_release);
 }
@@ -175,6 +179,23 @@ bool can_publish_resource_value(const kcan::ResourceValue& value) {
     return enqueue_message(message);
 }
 
+void can_set_controller_status(bool wifi_connected, bool krpc_connected) {
+    controller_wifi_connected.store(wifi_connected,
+                                   std::memory_order_release);
+    controller_krpc_connected.store(krpc_connected,
+                                    std::memory_order_release);
+    if (!wifi_connected || !krpc_connected) {
+        flight_state.clear();
+        event_hub.clear_scene_state();
+        can_publish_resource_catalog(
+            kcan::ResourceCatalogBegin{0, 0});
+    }
+}
+
+void can_clear_flight_state() {
+    flight_state.clear();
+}
+
 void can_set_flight_altitude(std::uint32_t altitude_cm) {
     flight_state.set_altitude(altitude_cm);
 }
@@ -221,6 +242,7 @@ void can_core_task() {
 
     struct can_frame rx_frame{};
     std::uint32_t last_telemetry_ms = 0;
+    std::uint32_t last_status_ms = 0;
     std::uint32_t last_unsupported_log_ms = 0;
 
     while (true) {
@@ -228,8 +250,12 @@ void can_core_task() {
         while (queue_try_remove(&can_message_queue, &message)) {
             kcan::Frame frame = {};
             if (message.type == kcan::QueuedTxType::SceneChange) {
-                set_flight_scene_active(
-                    kcan::is_flight_scene(message.payload.scene));
+                const bool flight_active =
+                    kcan::is_flight_scene(message.payload.scene);
+                set_flight_scene_active(flight_active);
+                if (!flight_active) {
+                    flight_state.clear();
+                }
             }
             const bool encoded =
                 kcan::encode_queued_tx(message, frame);
@@ -242,7 +268,24 @@ void can_core_task() {
         }
 
         const std::uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+        if (now_ms - last_status_ms >= 1000) {
+            last_status_ms = now_ms;
+            const kcan::ControllerStatus status = {
+                controller_wifi_connected.load(std::memory_order_acquire),
+                controller_krpc_connected.load(std::memory_order_acquire),
+                event_hub.scene_known(),
+            };
+            kcan::Frame status_frame = {};
+            if (!kcan::encode_controller_status(status, status_frame)) {
+                stop_on_can_error("Failed to encode controller status");
+            }
+            transmit_protocol_frame(
+                can0, status_frame, "Failed to send controller status");
+        }
+
         if (event_hub.scene_active() &&
+            controller_wifi_connected.load(std::memory_order_acquire) &&
+            controller_krpc_connected.load(std::memory_order_acquire) &&
             now_ms - last_telemetry_ms >= 250) {
             last_telemetry_ms = now_ms;
             transmit_periodic_telemetry(can0);
@@ -269,8 +312,12 @@ void can_core_task() {
             const kcan::RxDispatch dispatch =
                 kcan::dispatch_rx(protocol_rx);
             if (dispatch.kind == kcan::RxKind::SceneChange) {
-                set_flight_scene_active(kcan::is_flight_scene(
-                    dispatch.payload.scene_change.scene));
+                const bool flight_active = kcan::is_flight_scene(
+                    dispatch.payload.scene_change.scene);
+                set_flight_scene_active(flight_active);
+                if (!flight_active) {
+                    flight_state.clear();
+                }
                 std::printf("Scene changed: %u, flight active: %s\n",
                             static_cast<unsigned>(
                                 dispatch.payload.scene_change.scene),

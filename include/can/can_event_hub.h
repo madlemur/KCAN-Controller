@@ -29,10 +29,23 @@ class CanEventHub {
 public:
     void set_scene_active(bool active) {
         flight_scene_active = active;
+        flight_scene_known = true;
         if (!active) {
             for (JoystickSlot& slot : joystick_mailbox) {
                 slot.pending = false;
             }
+        }
+    }
+
+    bool scene_known() const {
+        return flight_scene_known;
+    }
+
+    void clear_scene_state() {
+        flight_scene_active = false;
+        flight_scene_known = false;
+        for (JoystickSlot& slot : joystick_mailbox) {
+            slot.pending = false;
         }
     }
 
@@ -111,6 +124,7 @@ private:
     };
 
     bool flight_scene_active = false;
+    bool flight_scene_known = false;
     std::array<JoystickSlot, 2> joystick_mailbox{};
     SmallQueue<32> control_event_queue;
 };

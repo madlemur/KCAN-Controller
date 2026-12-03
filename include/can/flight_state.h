@@ -22,6 +22,17 @@ struct FlightSnapshot {
 
 class FlightState {
 public:
+    void clear() {
+        snapshot_.altitude_cm.store(0, std::memory_order_release);
+        snapshot_.speed_cm_per_s.store(0, std::memory_order_release);
+        snapshot_.vertical_speed_cm_per_s.store(
+            0, std::memory_order_release);
+        snapshot_.maneuver_delta_v_cm_per_s.store(
+            0, std::memory_order_release);
+        snapshot_.navball_flags.store(0, std::memory_order_release);
+        snapshot_.stage.store(0, std::memory_order_release);
+    }
+
     void set_altitude(std::uint32_t altitude_cm) {
         snapshot_.altitude_cm.store(altitude_cm,
                                     std::memory_order_release);

@@ -168,6 +168,14 @@ int main() {
         assert(snapshot.maneuver_delta_v_cm_per_s == 12345);
         assert(snapshot.navball_flags == 0x05);
         assert(snapshot.stage == 7);
+        state.clear();
+        const kcan::FlightSnapshot cleared = state.load();
+        assert(cleared.altitude_cm == 0);
+        assert(cleared.speed_cm_per_s == 0);
+        assert(cleared.vertical_speed_cm_per_s == 0);
+        assert(cleared.maneuver_delta_v_cm_per_s == 0);
+        assert(cleared.navball_flags == 0);
+        assert(cleared.stage == 0);
     }
     {
         kcan::VesselSession session;

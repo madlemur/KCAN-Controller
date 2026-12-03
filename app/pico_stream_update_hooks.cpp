@@ -56,6 +56,7 @@ void PicoStreamUpdateHooks::clear_vessel_streams(
     if (!session.remove_vessel_streams(operations)) {
         std::printf("Failed to remove one or more vessel streams\n");
     }
+    can_clear_flight_state();
     can_set_navball_status({false, false, false});
     can_set_flight_vertical_speed(0);
     can_set_maneuver_delta_v_cm_per_s(0);

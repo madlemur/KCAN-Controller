@@ -39,7 +39,7 @@ int main() {
 
     cyw43_arch_enable_sta_mode();
     std::printf("Connecting to Wi-Fi: %s...\n", KCAN_WIFI_SSID);
-    ensure_wifi_connected();
+    can_set_controller_status(ensure_wifi_connected(), false);
 
     while (true) {
         ensure_wifi_connected();
