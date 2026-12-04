@@ -5,6 +5,8 @@
  */
 #include "status_screen.h"
 
+#include "kcan/bitmap_font.h"
+
 #include <cstdio>
 #include <cstring>
 
@@ -14,16 +16,17 @@ namespace {
 
 constexpr int kBigScale = 2;
 constexpr int kSmallScale = 1;
-constexpr int kLineBig = 12;
-constexpr int kLineSmall = 8;
+constexpr int kHeaderHeight = 16;
+constexpr int kLineSmall = 10;
 
-// Draws at double size when the text fits, otherwise at normal size.
+// Center each fitted line in its 16-pixel band.
 void draw_fitting(MonoCanvas& canvas, int y, const char* text) {
     const int scale =
         MonoCanvas::text_width(std::strlen(text), kBigScale) <= canvas.width()
             ? kBigScale
             : kSmallScale;
-    canvas.draw_text(0, y, text, scale);
+    canvas.draw_text(0, y + (kHeaderHeight - kGlyphHeight * scale) / 2,
+                     text, scale);
 }
 
 void heartbeat_text(const StatusSnapshot& snapshot, char* out,
@@ -57,9 +60,9 @@ void render_status(const StatusSnapshot& snapshot, MonoCanvas& canvas) {
                                       : "SCENE ?");
 
     heartbeat_text(snapshot, line, sizeof(line));
-    draw_fitting(canvas, kLineBig + 2, line);
+    draw_fitting(canvas, kHeaderHeight, line);
 
-    int y = 2 * kLineBig + 6;
+    int y = 2 * kHeaderHeight + 2;
     std::snprintf(line, sizeof(line), "BUS %s",
                   bus_state_name(snapshot.bus.state));
     canvas.draw_text(0, y, line, kSmallScale);

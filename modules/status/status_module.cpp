@@ -46,8 +46,9 @@ bool StatusModule::on_frame(const kcan::Frame& frame) {
     if (kcan::decode_controller_status(frame, status)) {
         heartbeat_.mark(now_ms_);
         last_heartbeat_ms_ = now_ms_;
-        // The heartbeat also says whether the controller knows the scene; it
-        // cannot tell us which one, so only a scene change sets it.
+        if (!status.scene_known) {
+            scene_known_ = false;
+        }
         return true;
     }
     return false;

@@ -79,15 +79,15 @@ void scene_is_drawn_large_when_it_fits_and_small_otherwise() {
     Surface expected;
     snapshot.scene = kcan::Scene::Flight;
     kcan::modules::render_status(snapshot, actual.canvas);
-    expected.canvas.draw_text(0, 0, "Flight", 2);
-    assert(same_rows(actual.canvas, expected.canvas, 0, 11));
+    expected.canvas.draw_text(0, 3, "Flight", 2);
+    assert(same_rows(actual.canvas, expected.canvas, 0, 16));
 
     Surface long_name;
     Surface long_expected;
     snapshot.scene = kcan::Scene::AstronautComplex;
     kcan::modules::render_status(snapshot, long_name.canvas);
-    long_expected.canvas.draw_text(0, 0, "Astronaut Complex", 1);
-    assert(same_rows(long_name.canvas, long_expected.canvas, 0, 11));
+    long_expected.canvas.draw_text(0, 5, "Astronaut Complex", 1);
+    assert(same_rows(long_name.canvas, long_expected.canvas, 0, 16));
 }
 
 void unknown_scene_shows_a_placeholder() {
@@ -95,8 +95,8 @@ void unknown_scene_shows_a_placeholder() {
     Surface actual;
     Surface expected;
     kcan::modules::render_status(snapshot, actual.canvas);
-    expected.canvas.draw_text(0, 0, "SCENE ?", 2);
-    assert(same_rows(actual.canvas, expected.canvas, 0, 11));
+    expected.canvas.draw_text(0, 3, "SCENE ?", 2);
+    assert(same_rows(actual.canvas, expected.canvas, 0, 16));
 }
 
 void heartbeat_line_reflects_state() {
@@ -121,8 +121,8 @@ void heartbeat_line_reflects_state() {
         Surface actual;
         Surface expected;
         kcan::modules::render_status(snapshot, actual.canvas);
-        expected.canvas.draw_text(0, 14, c.text, 2);
-        assert(same_rows(actual.canvas, expected.canvas, 14, 11));
+        expected.canvas.draw_text(0, 19, c.text, 2);
+        assert(same_rows(actual.canvas, expected.canvas, 16, 16));
     }
 }
 
@@ -137,10 +137,10 @@ void bus_lines_show_counters_and_clamp_missed_frames() {
     Surface actual;
     Surface expected;
     kcan::modules::render_status(snapshot, actual.canvas);
-    expected.canvas.draw_text(0, 30, "BUS Error passive", 1);
-    expected.canvas.draw_text(0, 38, "FRAMES/S 123", 1);
-    expected.canvas.draw_text(0, 46, "ERR TX 130 RX 7 MISS 9999", 1);
-    assert(same_rows(actual.canvas, expected.canvas, 30, 21));
+    expected.canvas.draw_text(0, 34, "BUS Error passive", 1);
+    expected.canvas.draw_text(0, 44, "FRAMES/S 123", 1);
+    expected.canvas.draw_text(0, 54, "ERR TX 130 RX 7 MISS 9999", 1);
+    assert(same_rows(actual.canvas, expected.canvas, 32, 32));
 }
 
 }  // namespace

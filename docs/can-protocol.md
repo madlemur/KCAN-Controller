@@ -451,7 +451,8 @@ type     = 6 (SceneChange)
 signal   = 1
 ```
 
-The payload is one byte containing the kRPC game scene:
+The payload is one byte containing the decoded kRPC game scene value (not
+the zigzag-encoded kRPC stream value):
 
 | Value | Scene |
 |---:|---|
@@ -500,7 +501,7 @@ length   = 0
 
 | Group | Signal | Frames the controller sends again |
 |---|---:|---|
-| Scene | 1 | SceneChange and ControllerStatus |
+| Scene | 1 | SceneChange when known, and ControllerStatus |
 | Navball | 2 | Navball status and direction markers, when `KCAN_FEATURE_NAVBALL=ON` |
 | Flight | 3 | Altitude, speed and vertical speed |
 | Maneuver | 4 | Stage and maneuver delta-v, when maneuver telemetry is enabled |
@@ -546,7 +547,8 @@ length   = 1
 A frame with a reserved bit set is invalid. Modules should still decide for
 themselves how old a frame can be before treating its data as stale: when all
 updates for a signal stop, the controller stops sending that signal and does
-not send a separate expiry frame.
+not send a separate expiry frame. A cleared Scene known bit indicates that
+the controller has no current scene; a set bit alone does not identify it.
 
 ## Vessel resource catalog
 

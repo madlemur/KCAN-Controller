@@ -55,8 +55,12 @@ public:
         return flight_scene_known;
     }
 
-    kcan::Scene scene() const {
-        return known_scene;
+    bool scene(kcan::Scene& scene) const {
+        if (!flight_scene_known) {
+            return false;
+        }
+        scene = known_scene;
+        return true;
     }
 
     void clear_scene_state() {

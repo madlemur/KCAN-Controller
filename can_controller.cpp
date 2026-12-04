@@ -96,10 +96,14 @@ constexpr std::uint32_t group_bit(kcan::SnapshotGroup group) {
 }
 
 kcan::ControllerStatus current_controller_status() {
+    const bool wifi_connected =
+        controller_wifi_connected.load(std::memory_order_acquire);
+    const bool krpc_connected =
+        controller_krpc_connected.load(std::memory_order_acquire);
     return {
-        controller_wifi_connected.load(std::memory_order_acquire),
-        controller_krpc_connected.load(std::memory_order_acquire),
-        event_hub.scene_known(),
+        wifi_connected,
+        krpc_connected,
+        wifi_connected && krpc_connected && event_hub.scene_known(),
     };
 }
 
@@ -141,6 +145,10 @@ private:
         while (queue_try_remove(&can_message_queue, &message)) {
             kcan::Frame frame = {};
             if (message.type == kcan::QueuedTxType::SceneChange) {
+                if (!controller_wifi_connected.load(std::memory_order_acquire) ||
+                    !controller_krpc_connected.load(std::memory_order_acquire)) {
+                    continue;
+                }
                 event_hub.set_scene(message.payload.scene);
                 if (!kcan::is_flight_scene(message.payload.scene)) {
                     flight_state.clear();
@@ -206,13 +214,16 @@ private:
 
         if ((groups & group_bit(kcan::SnapshotGroup::Scene)) != 0) {
             kcan::Frame frame = {};
+            const kcan::ControllerStatus status = current_controller_status();
+            kcan::Scene scene;
+            if (status.scene_known && event_hub.scene(scene)) {
+                send_or_stop(
+                    kcan::encode_scene_change({scene}, frame), frame,
+                    "Failed to encode snapshot scene",
+                    "Failed to send snapshot scene");
+            }
             send_or_stop(
-                kcan::encode_scene_change({event_hub.scene()}, frame), frame,
-                "Failed to encode snapshot scene",
-                "Failed to send snapshot scene");
-            send_or_stop(
-                kcan::encode_controller_status(
-                    current_controller_status(), frame),
+                kcan::encode_controller_status(status, frame),
                 frame, "Failed to encode snapshot status",
                 "Failed to send snapshot status");
         }

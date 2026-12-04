@@ -2,7 +2,8 @@
 
 A receive-only module that shows system information and no flight data: the
 current scene and the health of the CAN bus. It never transmits, so it does not
-request snapshots; the scene reads as unknown until the next scene change.
+request snapshots; the scene reads as unknown until a scene change or a
+periodic scene rebroadcast arrives.
 
 ## Source layout
 
@@ -22,7 +23,9 @@ a `StatusSnapshot`:
 
 - `on_frame()`: every received frame counts toward the bus rate. Scene changes
   set the scene; the controller's status frame (sent once per second) is the
-  heartbeat. Its Wi-Fi and kRPC bits are deliberately ignored.
+  heartbeat. A status frame reporting an unknown scene clears the displayed
+  scene; a later scene-change frame is needed to show it again. Its Wi-Fi and
+  kRPC bits are deliberately ignored.
   `on_ignored_frame()` counts frames the module cannot decode.
 - `tick(now_ms)`: call before `on_frame()` and `snapshot()`. Heartbeat age is
   `Fresh` under 2.5 s, `Stale` under 5 s, then `Alarm`.
@@ -33,10 +36,11 @@ a `StatusSnapshot`:
 
 ## Display
 
-The 128x64 screen shows, top to bottom: the scene, the controller heartbeat
-(`CTRL OK 0.4S`, `CTRL STALE 3.2S`, `CTRL LOST`, or `CTRL NONE` before the first
-one), the bus state, frames per second, and TX/RX error counters with missed
-frames.
+The 128x64 screen places the scene (`SCENE ?` when unknown) in the top 16 rows,
+the yellow band on a two-color OLED. The blue region below shows the controller
+heartbeat (`CTRL OK 0.4S`, `CTRL STALE 3.2S`, `CTRL LOST`, or `CTRL NONE` before
+the first one), the bus state, frames per second, and TX/RX error counters with
+missed frames.
 
 ## ESP32 target
 

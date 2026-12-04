@@ -34,13 +34,24 @@ void dispatch_stream_value(
     }
 
     if (feature == FeatureKind::Scene) {
-        std::uint64_t scene_value = 0;
-        if (stream_is_null || stream_value.empty() ||
-            !krpc::decode_u64(stream_value, scene_value)) {
+        if (stream_is_null || stream_value.empty()) {
             return;
         }
+        std::size_t position = 0;
+        std::uint64_t encoded_scene = 0;
+        if (stream_value.size() > 5 ||
+            !krpc::read_varint(
+                stream_value.data(), stream_value.size(), position,
+                encoded_scene) ||
+            position != stream_value.size() || (encoded_scene & 1U) != 0 ||
+            encoded_scene > 2U * static_cast<std::uint32_t>(
+                                     Scene::Administration)) {
+            std::printf("Received invalid kRPC scene encoding\n");
+            return;
+        }
+        // kRPC enum values use protobuf sint32 zigzag encoding.
         const std::uint32_t scene =
-            static_cast<std::uint32_t>(scene_value);
+            static_cast<std::uint32_t>(encoded_scene >> 1);
         const SceneTransition transition = session.update_scene(scene);
         if (transition.changed) {
             hooks.publish_scene_change(scene);

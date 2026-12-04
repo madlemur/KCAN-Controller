@@ -24,9 +24,9 @@ kcan::Frame scene_frame(kcan::Scene scene) {
     return frame;
 }
 
-kcan::Frame heartbeat_frame() {
+kcan::Frame heartbeat_frame(bool scene_known = true) {
     kcan::Frame frame = {};
-    bool ok = kcan::encode_controller_status({true, true, true}, frame);
+    bool ok = kcan::encode_controller_status({true, true, scene_known}, frame);
     assert(ok);
     (void)ok;
     return frame;
@@ -69,6 +69,21 @@ void heartbeat_does_not_set_the_scene() {
     module.tick(0);
     assert(module.on_frame(heartbeat_frame()));
     assert(!module.snapshot().scene_known);
+}
+
+void unknown_scene_heartbeat_clears_the_previous_scene() {
+    StatusModule module;
+    module.tick(0);
+    assert(module.on_frame(scene_frame(kcan::Scene::SpaceCenter)));
+    assert(module.snapshot().scene_known);
+    assert(module.on_frame(heartbeat_frame(false)));
+    assert(!module.snapshot().scene_known);
+
+    assert(module.on_frame(heartbeat_frame(true)));
+    assert(!module.snapshot().scene_known);
+    assert(module.on_frame(scene_frame(kcan::Scene::Flight)));
+    assert(module.snapshot().scene_known);
+    assert(module.snapshot().scene == kcan::Scene::Flight);
 }
 
 void frame_rate_counts_every_frame_per_window() {
@@ -153,6 +168,7 @@ int main() {
     scene_is_unknown_until_a_scene_change();
     heartbeat_ages_from_fresh_to_alarm();
     heartbeat_does_not_set_the_scene();
+    unknown_scene_heartbeat_clears_the_previous_scene();
     frame_rate_counts_every_frame_per_window();
     ignored_frames_count_toward_the_rate();
     frame_rate_scales_when_ticks_are_slow();

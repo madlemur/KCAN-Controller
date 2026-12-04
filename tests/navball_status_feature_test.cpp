@@ -117,9 +117,7 @@ void test_session_stream_update_processing() {
          "SpaceCenter", "get_ActiveVessel", 0.0f, false},
         {}, operations));
 
-    std::vector<std::uint8_t> flight_scene;
-    krpc::append_varint(
-        flight_scene, static_cast<std::uint32_t>(kcan::Scene::Flight));
+    const std::vector<std::uint8_t> flight_scene = {2};
     kcan::process_stream_update(
         make_stream_update(200, flight_scene), session, operations,
         stream_manager, feature_host, hooks);
@@ -140,15 +138,68 @@ void test_session_stream_update_processing() {
     assert((hooks.configured_vessels == std::vector<std::uint64_t>{42}));
     assert(hooks.clear_count == 1);
 
-    std::vector<std::uint8_t> space_center_scene;
-    krpc::append_varint(
-        space_center_scene,
-        static_cast<std::uint32_t>(kcan::Scene::SpaceCenter));
+    const std::vector<std::uint8_t> space_center_scene = {0};
     kcan::process_stream_update(
         make_stream_update(200, space_center_scene), session, operations,
         stream_manager, feature_host, hooks);
     assert(!session.is_flight_scene());
     assert(hooks.clear_count == 2);
+}
+
+void test_scene_enum_wire_values() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager stream_manager;
+    kcan::FeatureHost feature_host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
+         "KRPC", "get_GameScene", 0.0f, false},
+        {}, operations));
+
+    struct SceneCase {
+        std::uint8_t wire_value;
+        kcan::Scene scene;
+    };
+    const SceneCase cases[] = {
+        {0, kcan::Scene::SpaceCenter},
+        {2, kcan::Scene::Flight},
+        {4, kcan::Scene::TrackingStation},
+        {6, kcan::Scene::EditorVAB},
+        {8, kcan::Scene::EditorSPH},
+        {10, kcan::Scene::MissionBuilder},
+        {12, kcan::Scene::AstronautComplex},
+        {14, kcan::Scene::MissionControl},
+        {16, kcan::Scene::ResearchAndDevelopment},
+        {18, kcan::Scene::Administration},
+    };
+    for (const SceneCase& c : cases) {
+        kcan::process_stream_update(
+            make_stream_update(200, {c.wire_value}), session, operations,
+            stream_manager, feature_host, hooks);
+        assert(session.last_scene == static_cast<std::uint32_t>(c.scene));
+        assert(hooks.published_scenes.back() ==
+               static_cast<std::uint32_t>(c.scene));
+        assert(session.is_flight_scene() == (c.scene == kcan::Scene::Flight));
+    }
+    assert(hooks.published_scenes.size() == 10);
+
+    kcan::process_stream_update(
+        make_stream_update(200, {2}), session, operations,
+        stream_manager, feature_host, hooks);
+    session.flight_streams_added = true;
+    const std::vector<std::vector<std::uint8_t>> invalid_values = {
+        {1}, {20}, {0x80}, {2, 0}, {0x80, 0x80, 0x80, 0x80, 0x80, 0x00},
+    };
+    for (const auto& value : invalid_values) {
+        kcan::process_stream_update(
+            make_stream_update(200, value), session, operations,
+            stream_manager, feature_host, hooks);
+        assert(session.is_flight_scene());
+        assert(session.flight_streams_added);
+        assert(hooks.clear_count == 0);
+        assert(hooks.published_scenes.size() == 11);
+    }
 }
 
 void test_configuration_and_routing() {
@@ -352,6 +403,7 @@ bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
     test_session_stream_update_processing();
+    test_scene_enum_wire_values();
     test_configuration_and_routing();
     test_decoding();
     test_registry_rollback();

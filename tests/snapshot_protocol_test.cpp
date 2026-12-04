@@ -130,6 +130,23 @@ void test_resource_snapshot_requests_are_coalesced() {
     assert(!event_hub.receive_resource_snapshot_request());
 }
 
+void test_scene_snapshot_requires_a_known_scene() {
+    kcan::CanEventHub event_hub;
+    kcan::Scene scene = kcan::Scene::Flight;
+    assert(!event_hub.scene(scene));
+    assert(scene == kcan::Scene::Flight);
+
+    event_hub.set_scene(kcan::Scene::SpaceCenter);
+    assert(event_hub.scene(scene));
+    assert(scene == kcan::Scene::SpaceCenter);
+    event_hub.set_scene(kcan::Scene::Flight);
+    assert(event_hub.scene(scene));
+    assert(scene == kcan::Scene::Flight);
+
+    event_hub.clear_scene_state();
+    assert(!event_hub.scene(scene));
+}
+
 }  // namespace
 
 int main() {
@@ -139,5 +156,6 @@ int main() {
     test_controller_status();
     test_navball_ignores_new_frames();
     test_resource_snapshot_requests_are_coalesced();
+    test_scene_snapshot_requires_a_known_scene();
     return 0;
 }
