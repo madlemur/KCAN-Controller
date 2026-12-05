@@ -87,6 +87,41 @@ int main() {
     assert(receiver.row(0, 100, row));
     assert(row.unit == ReadoutUnit::Kilometres);
     assert(std::strcmp(row.digits, "     123") == 0);
+    for (std::size_t i = 0; i < kcan::kReadoutValueCount; ++i) {
+        const auto value = static_cast<ReadoutValue>(i);
+        const double measurement = value == ReadoutValue::Periapsis ? -42.5 : 42.5;
+        assert(kcan::encode_readout_telemetry({value, measurement, true}, frame));
+        kcan::ReadoutTelemetry decoded{};
+        assert(kcan::decode_readout_telemetry(frame, decoded));
+        assert(decoded.value == value && decoded.available &&
+               decoded.measurement == measurement);
+        assert(receiver.select(0, value));
+        assert(receiver.on_frame(frame, 110));
+        assert(receiver.row(0, 110, row));
+        assert(row.state == ReadoutState::Available);
+        assert(kcan::encode_readout_telemetry({value, 0, false}, frame));
+        assert(receiver.on_frame(frame, 120));
+        assert(receiver.row(0, 120, row));
+        assert(row.state == ReadoutState::Unavailable);
+    }
+    assert(receiver.select(0, ReadoutValue::SeaLevelAltitude));
+    assert(kcan::encode_telemetry({123450, 2500}, frame));
+    assert(receiver.on_frame(frame, 130));
+    assert(receiver.row(0, 130, row));
+    assert(row.state == ReadoutState::Unavailable);
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::SeaLevelAltitude, -20.0, true}, frame));
+    assert(receiver.on_frame(frame, 150));
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::Periapsis, -1.0, true}, frame));
+    const std::uint8_t expected[] = {0, 0, 0, 0, 0, 0, 0xf0, 0xbf};
+    assert(std::memcmp(frame.data, expected, sizeof(expected)) == 0);
+    kcan::ReadoutTelemetry decoded{};
+    frame.length = 7;
+    assert(!kcan::decode_readout_telemetry(frame, decoded));
+    assert(!kcan::encode_readout_telemetry(
+        {ReadoutValue::Periapsis, std::numeric_limits<double>::quiet_NaN(), true},
+        frame));
     assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
     assert(receiver.on_frame(frame, 200));
     assert(receiver.row(0, 200, row));

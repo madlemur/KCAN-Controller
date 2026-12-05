@@ -12,6 +12,9 @@
 #include "features/resource_stream.h"
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
+#ifdef KCAN_FEATURE_READOUT
+#include "features/readout_telemetry.h"
+#endif
 
 namespace kcan {
 
@@ -25,6 +28,7 @@ constexpr StreamRegistry VesselSession::* kRegistries[] = {
     &VesselSession::navball_streams,
     &VesselSession::resource_streams,
     &VesselSession::flight_streams,
+    &VesselSession::readout_streams,
 };
 
 using OwnsFn = bool (*)(FeatureKind);
@@ -52,6 +56,10 @@ const FeatureEntry kFeatures[] = {
      features::FlightTelemetryFeature::dispatch},
     {features::ManeuverFeature::owns,
      features::ManeuverFeature::dispatch},
+#ifdef KCAN_FEATURE_READOUT
+    {features::ReadoutTelemetryFeature::owns,
+     features::ReadoutTelemetryFeature::dispatch},
+#endif
 };
 
 }  // namespace

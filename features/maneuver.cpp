@@ -43,6 +43,9 @@ bool ManeuverFeature::configure(
 #ifdef KCAN_FEATURE_NAVBALL
     needs_node_stream = true;
 #endif
+#ifdef KCAN_FEATURE_READOUT
+    needs_node_stream = true;
+#endif
     if (needs_node_stream) {
         success = session.flight_streams.add(
             {FeatureKind::ControlNodes, StreamScope::Vessel,
@@ -105,6 +108,13 @@ bool ManeuverFeature::handle(
             return false;
         }
         if (session.set_maneuver_node(new_node_id)) {
+#ifdef KCAN_FEATURE_READOUT
+            can_clear_readout_value(ReadoutValue::ManeuverTime);
+            if (!session.flight_streams.remove_feature(
+                    FeatureKind::ReadoutManeuverTime, operations)) {
+                std::printf("Failed to replace maneuver time stream\n");
+            }
+#endif
             if (!session.flight_streams.remove_feature(
                     FeatureKind::ManeuverDeltaV, operations) &&
                 session.maneuver_telemetry_enabled) {
@@ -155,6 +165,18 @@ bool ManeuverFeature::handle(
             }
 #endif
         }
+#ifdef KCAN_FEATURE_READOUT
+        if (session.maneuver_node_id != 0 &&
+            session.flight_streams.find(FeatureKind::ReadoutManeuverTime) ==
+                kInvalidStreamId &&
+            !session.flight_streams.add(
+                {FeatureKind::ReadoutManeuverTime, StreamScope::Vessel,
+                 "SpaceCenter", "Node_get_TimeTo", 0.0f, false},
+                {encode_object_argument(session.maneuver_node_id)},
+                operations)) {
+            std::printf("Maneuver time stream unavailable\n");
+        }
+#endif
         return true;
     }
     if (feature == FeatureKind::ManeuverDeltaV) {

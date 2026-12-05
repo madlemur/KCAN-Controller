@@ -33,6 +33,7 @@ struct FlightSnapshot {
     bool stage_fresh = false;
     bool navball_status_fresh = false;
     NavballMarkerSnapshot navball_markers[kNavballMarkerCount]{};
+    ReadoutTelemetry readout[kReadoutValueCount]{};
 };
 
 // Latest flight values published by Core 0 and read by Core 1.
@@ -47,6 +48,23 @@ public:
 
     void clear() {
         update([](Data& data) { data = Data{}; });
+    }
+
+    bool set_readout(ReadoutValue value, double measurement,
+                     std::uint32_t now_ms) {
+        const auto index = static_cast<std::size_t>(value);
+        if (index >= kReadoutValueCount || !std::isfinite(measurement)) {
+            return false;
+        }
+        update([&](Data& data) { data.readout[index].set(measurement, now_ms); });
+        return true;
+    }
+
+    bool clear_readout(ReadoutValue value) {
+        const auto index = static_cast<std::size_t>(value);
+        if (index >= kReadoutValueCount) return false;
+        update([&](Data& data) { data.readout[index].clear(); });
+        return true;
     }
 
     bool set_navball_direction(std::uint16_t signal_id,
@@ -219,6 +237,12 @@ public:
                 out.direction = marker.direction;
             }
         }
+        for (std::size_t index = 0; index < kReadoutValueCount; ++index) {
+            state.readout[index] = {
+                static_cast<ReadoutValue>(index),
+                data.readout[index].value,
+                data.readout[index].is_fresh(now_ms, freshness_timeout_ms)};
+        }
         return state;
     }
 
@@ -276,6 +300,7 @@ private:
         TimedValue<std::uint8_t> stage;
         StatusField status[kStatusFieldCount];
         Marker markers[kNavballMarkerCount];
+        TimedValue<double> readout[kReadoutValueCount];
     };
     static_assert(std::is_trivially_copyable<Data>::value,
                   "Data is copied byte-wise by the seqlock reader");

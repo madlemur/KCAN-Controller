@@ -449,6 +449,14 @@ void can_clear_flight_state() {
     flight_state.clear();
 }
 
+bool can_set_readout_value(kcan::ReadoutValue value, double measurement) {
+    return flight_state.set_readout(value, measurement, current_time_ms());
+}
+
+bool can_clear_readout_value(kcan::ReadoutValue value) {
+    return flight_state.clear_readout(value);
+}
+
 void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
     const std::uint32_t now_ms = current_time_ms();
     switch (value) {

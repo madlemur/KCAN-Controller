@@ -9,10 +9,11 @@ firmware build time if extra traffic or processing becomes a concern. With
 are emitted; `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` enables stage and maneuver
 delta-v frames; `KCAN_FEATURE_RESOURCE_STREAMS=ON` enables resource catalog
 and resource value frames; `KCAN_FEATURE_NAVBALL=ON` enables navball status and
-direction markers. The latter is enabled by default and does not change the
-flight and maneuver readout options.
+direction markers; `KCAN_FEATURE_READOUT=ON` enables the independent
+four-row readout telemetry below.
 The controller still watches the maneuver-node list when maneuver telemetry is
-disabled so it can provide the Navball Maneuver direction marker.
+disabled if navball or readout is enabled, for the Maneuver direction marker
+or time-to-node value.
 
 For example, the vessel telemetry frame uses identifier `08010001` and eight
 bytes of little-endian payload:
@@ -161,6 +162,34 @@ changes clear the cached flight state.
 The speed uses a hybrid reference frame with the vessel's position and
 orientation and the surface-speed frame's velocity. This remains defined at
 zero surface speed and follows the vessel across sphere-of-influence changes.
+
+### Four-row readout telemetry
+
+With `KCAN_FEATURE_READOUT=ON`, the controller sends each value separately
+every 250 ms in Flight and in Flight snapshot replies. The priority is 8,
+message type is Telemetry (1), and the signal IDs are:
+
+| Signal ID | Value | Unit |
+|---|---|---|
+| `0201` | Ground altitude (minimum of terrain and sea-level altitude) | m |
+| `0202` | Orbital speed | m/s |
+| `0203` | Surface speed | m/s |
+| `0204` | Mission elapsed time | s |
+| `0205` | Apoapsis altitude | m |
+| `0206` | Periapsis altitude | m |
+| `0207` | Target-relative speed | m/s |
+| `0208` | Time to next maneuver node | s |
+| `0209` | Sea-level altitude | m |
+| `020A` | Target distance | m |
+
+An available value is an eight-byte little-endian IEEE-754 binary64; a
+zero-length payload means unavailable. Altitudes and maneuver time may be
+negative. Values expire after two seconds without a successful stream update
+or the controller's once-per-second validation query. Target and node values
+are invalidated when their source disappears or changes. The module also
+expires readings after three seconds without CAN updates. Target speed uses
+a hybrid frame whose velocity follows the target-speed frame without its
+singular rotation.
 
 ### Navball edge-readout telemetry
 

@@ -6,10 +6,12 @@ is altitude above ground, orbital speed, surface speed, and mission elapsed
 time. `select()` changes a row at runtime. Rows may share a selection.
 Ground altitude means height above terrain or sea level, whichever is closer.
 
-`on_frame()` accepts scene changes and existing vessel telemetry frames. It
-updates sea-level altitude and surface speed while in Flight. Frames received
-before the Flight scene are ignored. Both readings depend on the controller's
-flight telemetry feature and on both values being available.
+`on_frame()` accepts scene changes and dedicated readout telemetry frames in
+Flight. The controller supplies all ten selectable values when
+`KCAN_FEATURE_READOUT` is enabled. Missing targets, maneuver nodes, or stale
+data are reported as unavailable. For older controllers, the existing vessel
+telemetry frame supplies sea-level altitude and surface speed until a dedicated
+frame for that value is received in the current scene.
 
 An adapter can supply other measurements with `update()` in metres, metres per
 second, or seconds. It must use the named reference frame and call `invalidate()` when
@@ -24,8 +26,5 @@ megaseconds, not a calendar or clock format.
 
 ## Integration still required
 
-This is not yet a complete CAN module: only surface speed and sea-level
-altitude are received from CAN. Controller streams and a CAN representation
-are needed for the other measurements. Hardware-specific CAN transport,
-segment wiring, unit indicators, and selection controls also remain to be
-implemented.
+Hardware-specific CAN transport, segment wiring, unit indicators, and
+selection controls remain to be implemented.

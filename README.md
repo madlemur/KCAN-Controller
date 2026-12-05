@@ -14,8 +14,8 @@ The first example, a navball module with an ESP-IDF hardware target, is in
 The hardware-independent joystick input module is in
 [modules/joystick/README.md](modules/joystick/README.md).
 The hardware-independent four-row readout core is in
-[modules/readout/README.md](modules/readout/README.md); live telemetry and
-hardware integration remain to be added.
+[modules/readout/README.md](modules/readout/README.md); hardware integration
+remains to be added.
 
 ## Requirements
 
@@ -71,11 +71,13 @@ The options remain available if extra traffic or processing becomes a concern:
 - `KCAN_FEATURE_FLIGHT_TELEMETRY=ON` (default): altitude, speed, and vertical
   speed streams.
 - `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` (default): stage and maneuver delta-v
-  streams; the node list remains subscribed for the Navball Maneuver marker.
+  streams; the node list remains subscribed when navball or readout is enabled.
 - `KCAN_FEATURE_RESOURCE_STREAMS=ON` (default): resource amount/capacity
   streams and the published resource catalog.
 - `KCAN_FEATURE_NAVBALL=ON` (default): navball status and direction streams
   and their CAN frames.
+- `KCAN_FEATURE_READOUT=ON` (default): dedicated four-row readout streams and
+  CAN frames, including target and maneuver-node values.
 
 For example, disable resource and maneuver telemetry while configuring:
 
@@ -119,7 +121,7 @@ The tests use the same `KCAN_FEATURE_*` options as the firmware, all on by
 default. CI also runs the suite with every feature off; to do the same
 locally, pass `-DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF
 -DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF -DKCAN_FEATURE_RESOURCE_STREAMS=OFF
--DKCAN_FEATURE_NAVBALL=OFF` when configuring `tests/`. Tests that only make
+-DKCAN_FEATURE_NAVBALL=OFF -DKCAN_FEATURE_READOUT=OFF` when configuring `tests/`. Tests that only make
 sense with a feature are skipped or reduced when it is off.
 
 A separate CI job builds the Pico firmware with the Pico SDK and the ARM

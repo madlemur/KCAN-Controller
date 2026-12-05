@@ -47,6 +47,7 @@ std::vector<std::uint8_t> encode_double(double value) {
 
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
 void can_clear_flight_value(CanFlightValue) {}
+bool can_clear_readout_value(kcan::ReadoutValue) { return true; }
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
@@ -98,11 +99,17 @@ int main() {
     const std::uint64_t maneuver_direction_stream =
         vessel.flight_streams.find(
             kcan::FeatureKind::NavballManeuverDirection);
-    assert(maneuver_direction_stream == 307);
+    assert(maneuver_direction_stream != kcan::kInvalidStreamId);
     assert(vessel.flight_streams.route(maneuver_direction_stream) ==
            kcan::FeatureKind::NavballManeuverDirection);
-    assert(operations.procedures.back() == "Node_Direction");
-    assert((operations.arguments_by_stream.back() ==
+    const std::size_t direction_index =
+#ifdef KCAN_FEATURE_READOUT
+        operations.procedures.size() - 2;
+#else
+        operations.procedures.size() - 1;
+#endif
+    assert(operations.procedures[direction_index] == "Node_Direction");
+    assert((operations.arguments_by_stream[direction_index] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{123},
                 std::vector<std::uint8_t>{77}}));
@@ -121,10 +128,37 @@ int main() {
     assert(readouts_disabled.flight_streams.find(
                kcan::FeatureKind::ManeuverDeltaV) ==
            kcan::kInvalidStreamId);
+#ifdef KCAN_FEATURE_READOUT
+    assert(readouts_disabled.flight_streams.find(
+               kcan::FeatureKind::ReadoutManeuverTime) !=
+           kcan::kInvalidStreamId);
+#endif
     assert(readouts_disabled.flight_streams.find(
                kcan::FeatureKind::NavballManeuverDirection) !=
            kcan::kInvalidStreamId);
+#ifdef KCAN_FEATURE_READOUT
+    assert(operations.procedures[operations.procedures.size() - 2] ==
+           "Node_Direction");
+#else
     assert(operations.procedures.back() == "Node_Direction");
+#endif
+#endif
+#ifdef KCAN_FEATURE_READOUT
+    {
+        kcan::VesselSession readout_only;
+        assert(maneuver.configure(90, readout_only, operations, false));
+        assert(maneuver.handle(kcan::FeatureKind::ControlNodes, node_list,
+                               false, readout_only, operations));
+        assert(readout_only.flight_streams.find(
+                   kcan::FeatureKind::ReadoutManeuverTime) !=
+               kcan::kInvalidStreamId);
+        assert(operations.procedures.back() == "Node_get_TimeTo");
+        assert(maneuver.handle(kcan::FeatureKind::ControlNodes, {}, true,
+                               readout_only, operations));
+        assert(readout_only.flight_streams.find(
+                   kcan::FeatureKind::ReadoutManeuverTime) ==
+               kcan::kInvalidStreamId);
+    }
 #endif
 
     std::vector<std::uint8_t> stage;

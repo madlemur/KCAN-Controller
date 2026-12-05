@@ -69,8 +69,18 @@ public:
             krpc::append_varint(result, 90);
             return true;
         }
+        if (std::string(procedure) == "Vessel_get_TargetSpeedReferenceFrame") {
+            krpc::append_varint(result, 93);
+            return true;
+        }
+        if (std::string(procedure) == "Vessel_get_Orbit") {
+            krpc::append_varint(result, 94);
+            return true;
+        }
         if (std::string(procedure) == "ReferenceFrame_static_CreateHybrid") {
-            krpc::append_varint(result, 92);
+            krpc::append_varint(result, arguments[2] ==
+                                            std::vector<std::uint8_t>{93}
+                                        ? 95 : 92);
             return true;
         }
         if (std::string(procedure) == "ReferenceFrame_Remove") {
@@ -80,7 +90,11 @@ public:
             krpc::append_varint(result, arguments.size() == 2 &&
                                             arguments[1] ==
                                                 std::vector<std::uint8_t>{92}
-                                        ? 91 : 89);
+                                        ? 91
+                                        : arguments.size() == 2 &&
+                                                  arguments[1] ==
+                                                      std::vector<std::uint8_t>{95}
+                                              ? 96 : 89);
             return true;
         }
         if (std::string(procedure) == "Vessel_get_Control") {
@@ -242,7 +256,7 @@ void test_vessel_stream_configuration() {
 #endif
     // Steps run in list order; each one invokes only its own procedures.
     std::vector<std::string> expected_procedures;
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || defined(KCAN_FEATURE_READOUT)
     expected_procedures.push_back("Vessel_Flight");
     expected_procedures.push_back("Vessel_get_SurfaceSpeedReferenceFrame");
     expected_procedures.push_back("Vessel_get_ReferenceFrame");
@@ -250,6 +264,16 @@ void test_vessel_stream_configuration() {
     const std::size_t hybrid_call = expected_procedures.size() - 1;
     expected_procedures.push_back("Vessel_Flight");
     const std::size_t surface_flight_call = expected_procedures.size() - 1;
+#endif
+#ifdef KCAN_FEATURE_READOUT
+    expected_procedures.push_back("Vessel_get_Orbit");
+    expected_procedures.push_back("Vessel_get_TargetSpeedReferenceFrame");
+    expected_procedures.push_back("ReferenceFrame_static_CreateHybrid");
+    const std::size_t target_hybrid_call = expected_procedures.size() - 1;
+    expected_procedures.push_back("Vessel_Flight");
+    assert(session.readout_hybrid_frame_id == 95);
+    assert(session.readout_target_flight_id == 96);
+    assert(session.readout_streams.size() == 10);
 #endif
     expected_procedures.push_back("Vessel_get_Control");
     expected_procedures.push_back("Control_GetActionGroup");
@@ -278,6 +302,10 @@ void test_vessel_stream_configuration() {
     assert((stream_operations.arguments_by_stream[1] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{91}}));
+#endif
+#ifdef KCAN_FEATURE_READOUT
+    assert((configuration_operations.invoked_arguments[target_hybrid_call] ==
+            std::vector<std::vector<std::uint8_t>>{{88}, {88}, {93}}));
 #endif
 #ifdef KCAN_FEATURE_NAVBALL
     assert((configuration_operations.invoked_arguments[navball_flight_call] ==
@@ -309,6 +337,8 @@ void test_hybrid_frame_cleanup_on_setup_failure() {
 
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
 void can_clear_flight_value(CanFlightValue) {}
+bool can_set_readout_value(kcan::ReadoutValue, double) { return true; }
+bool can_clear_readout_value(kcan::ReadoutValue) { return true; }
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
 void can_set_navball_status(
     const kcan::NavballStatus&, kcan::NavballStatusField) {}

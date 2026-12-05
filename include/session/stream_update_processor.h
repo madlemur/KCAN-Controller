@@ -27,7 +27,8 @@ public:
                                   StreamOperations& operations,
                                   VesselStreamManager& manager) = 0;
     virtual void invalidate_feature(FeatureKind feature,
-                                    VesselSession& session) = 0;
+                                    VesselSession& session,
+                                    StreamOperations& operations) = 0;
 };
 
 std::vector<StreamBinding> telemetry_refresh_bindings(

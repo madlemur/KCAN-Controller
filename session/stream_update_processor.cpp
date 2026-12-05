@@ -34,11 +34,13 @@ bool dispatch_stream_value(
             session, stream_operations)) {
             std::printf("Invalid or unhandled value for kRPC stream %llu\n",
                         static_cast<unsigned long long>(stream_id));
-            hooks.invalidate_feature(feature, session);
+            if (feature == FeatureKind::ControlNodes) {
+                feature_host.handle(stream_id, {}, true, session, stream_operations);
+            }
+            hooks.invalidate_feature(feature, session, stream_operations);
         }
         return true;
     }
-
     if (feature == FeatureKind::Scene) {
         if (stream_is_null || stream_value.empty()) {
             return true;
@@ -206,6 +208,31 @@ bool dispatch_stream_update_result(
                     static_cast<unsigned long long>(stream_id),
                     error.service.c_str(), error.exception.c_str(),
                     error.description.c_str());
+#ifdef KCAN_FEATURE_READOUT
+        const FeatureKind feature = feature_host.route(stream_id, session);
+        if (feature == FeatureKind::ControlNodes) {
+            feature_host.handle(stream_id, {}, true, session, stream_operations);
+            hooks.invalidate_feature(feature, session, stream_operations);
+            // The server ends failed streams; the refresh poll can still
+            // query the node list and recover when nodes become available.
+            return true;
+        }
+        if (feature == FeatureKind::ReadoutManeuverTime) {
+            const auto nodes = session.flight_streams.find(
+                FeatureKind::ControlNodes);
+            if (nodes != kInvalidStreamId) {
+                feature_host.handle(nodes, {}, true, session, stream_operations);
+            }
+            hooks.invalidate_feature(feature, session, stream_operations);
+            return true;
+        }
+        if (feature == FeatureKind::ReadoutTargetSpeed ||
+            feature == FeatureKind::ReadoutTargetDistance) {
+            hooks.invalidate_feature(FeatureKind::ReadoutTargetVessel,
+                                     session, stream_operations);
+            return true;
+        }
+#endif
         return feature_host.route(stream_id, session) == FeatureKind::Unknown;
     }
     return dispatch_stream_value(
@@ -220,6 +247,7 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
     std::vector<StreamBinding> result;
     const StreamRegistry* registries[] = {
         &session.flight_streams, &session.navball_streams,
+        &session.readout_streams,
     };
     for (const StreamRegistry* registry : registries) {
         for (const StreamBinding& binding : registry->bindings()) {
@@ -238,6 +266,22 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
             case FeatureKind::NavballRetrogradeDirection:
             case FeatureKind::NavballTargetDirection:
             case FeatureKind::NavballManeuverDirection:
+#ifdef KCAN_FEATURE_READOUT
+            case FeatureKind::ControlNodes:
+            case FeatureKind::ReadoutGroundAltitude:
+            case FeatureKind::ReadoutOrbitalSpeed:
+            case FeatureKind::ReadoutSurfaceSpeed:
+            case FeatureKind::ReadoutMissionTime:
+            case FeatureKind::ReadoutApoapsis:
+            case FeatureKind::ReadoutPeriapsis:
+            case FeatureKind::ReadoutTargetSpeed:
+            case FeatureKind::ReadoutManeuverTime:
+            case FeatureKind::ReadoutSeaLevelAltitude:
+            case FeatureKind::ReadoutTargetDistance:
+            case FeatureKind::ReadoutTargetVessel:
+            case FeatureKind::ReadoutTargetBody:
+            case FeatureKind::ReadoutTargetDockingPort:
+#endif
                 result.push_back(binding);
                 break;
             default:
@@ -322,13 +366,21 @@ bool process_telemetry_refresh(
                         result.error.service.c_str(),
                         result.error.exception.c_str(),
                         result.error.description.c_str());
-            hooks.invalidate_feature(binding.spec.feature, session);
+            if (binding.spec.feature == FeatureKind::ControlNodes) {
+                feature_host.handle(binding.stream_id, {}, true,
+                                    session, stream_operations);
+            }
+            hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         } else if (!feature_host.handle(
                        binding.stream_id, result.value.value,
                        result.value.is_null, session, stream_operations)) {
             std::printf("Invalid telemetry refresh value for stream %llu\n",
                         static_cast<unsigned long long>(binding.stream_id));
-            hooks.invalidate_feature(binding.spec.feature, session);
+            if (binding.spec.feature == FeatureKind::ControlNodes) {
+                feature_host.handle(binding.stream_id, {}, true,
+                                    session, stream_operations);
+            }
+            hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         }
     }
     return true;

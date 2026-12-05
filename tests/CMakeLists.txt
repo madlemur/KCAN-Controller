@@ -9,7 +9,7 @@ include(CTest)
 
 # The same optional features as the firmware build. CI runs the suite with
 # every feature on and with every feature off.
-foreach(feature FLIGHT_TELEMETRY MANEUVER_TELEMETRY RESOURCE_STREAMS NAVBALL)
+foreach(feature FLIGHT_TELEMETRY MANEUVER_TELEMETRY RESOURCE_STREAMS NAVBALL READOUT)
     option(KCAN_FEATURE_${feature} "Build tests with ${feature}" ON)
     if(KCAN_FEATURE_${feature})
         add_compile_definitions(KCAN_FEATURE_${feature}=1)
@@ -182,6 +182,7 @@ set(kcan_vessel_stream_manager_test_sources
     ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
 add_executable(kcan_vessel_stream_manager_test
@@ -218,6 +219,7 @@ if(KCAN_FEATURE_NAVBALL)
         ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
     )

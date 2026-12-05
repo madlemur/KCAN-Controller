@@ -6,6 +6,9 @@
 
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
+#ifdef KCAN_FEATURE_READOUT
+#include "features/readout_telemetry.h"
+#endif
 #ifdef KCAN_FEATURE_NAVBALL
 #include "features/navball_direction.h"
 #include "features/navball_status.h"
@@ -69,7 +72,7 @@ struct SetupStep {
     bool (*run)(SetupContext& context);
 };
 
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || defined(KCAN_FEATURE_READOUT)
 bool setup_flight(SetupContext& context) {
     std::vector<std::uint8_t> flight_result;
     std::uint64_t flight_object_id = 0;
@@ -134,6 +137,7 @@ bool setup_flight(SetupContext& context) {
         remove_hybrid_on_failure();
         return false;
     }
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     features::FlightTelemetryFeature flight_feature;
     bool rollback_succeeded = true;
     if (!flight_feature.configure(
@@ -145,6 +149,13 @@ bool setup_flight(SetupContext& context) {
         remove_hybrid_on_failure();
         return false;
     }
+#else
+    context.session.active_vessel_id = context.vessel_id;
+    context.session.flight_streams_added = true;
+#endif
+    context.session.flight_object_id = flight_object_id;
+    context.session.surface_flight_object_id = surface_flight_object_id;
+    context.session.vessel_reference_frame_id = vessel_frame_id;
     return true;
 }
 #else
@@ -152,6 +163,54 @@ bool setup_flight(SetupContext& context) {
     context.session.active_vessel_id = context.vessel_id;
     context.session.flight_streams_added = true;
     return true;
+}
+#endif
+
+#ifdef KCAN_FEATURE_READOUT
+bool setup_readout(SetupContext& context) {
+    VesselSession& session = context.session;
+    const auto vessel = encode_object_argument(context.vessel_id);
+    std::vector<std::uint8_t> result;
+    std::uint64_t orbit_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_Orbit", {vessel}, result) ||
+        !krpc::decode_u64(result, orbit_id) || orbit_id == 0) {
+        std::printf("Vessel orbit unavailable for readout\n");
+        orbit_id = 0;
+    }
+
+    result.clear();
+    std::uint64_t target_frame = 0;
+    if (context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_TargetSpeedReferenceFrame",
+            {vessel}, result) &&
+        krpc::decode_u64(result, target_frame) && target_frame != 0) {
+        result.clear();
+        const auto frame = encode_object_argument(session.vessel_reference_frame_id);
+        if (context.configuration_operations.invoke(
+                "SpaceCenter", "ReferenceFrame_static_CreateHybrid",
+                {frame, frame, encode_object_argument(target_frame)}, result) &&
+            krpc::decode_u64(result, session.readout_hybrid_frame_id) &&
+            session.readout_hybrid_frame_id != 0) {
+            result.clear();
+            if (!context.configuration_operations.invoke(
+                    "SpaceCenter", "Vessel_Flight",
+                    {vessel, encode_object_argument(session.readout_hybrid_frame_id)},
+                    result) ||
+                !krpc::decode_u64(result, session.readout_target_flight_id) ||
+                session.readout_target_flight_id == 0) {
+                std::printf("Target speed flight reference unavailable\n");
+                session.readout_target_flight_id = 0;
+            }
+        } else {
+            session.readout_hybrid_frame_id = 0;
+        }
+    }
+    if (session.readout_target_flight_id == 0) {
+        std::printf("Target speed readout unavailable\n");
+    }
+    features::ReadoutTelemetryFeature feature;
+    return feature.configure(orbit_id, session, context.stream_operations);
 }
 #endif
 
@@ -301,6 +360,9 @@ bool setup_resources(SetupContext& context) {
 // absent from the list.
 const SetupStep kSetupSteps[] = {
     {true, setup_flight},
+#ifdef KCAN_FEATURE_READOUT
+    {false, setup_readout},
+#endif
     {false, setup_control},
     {false, setup_maneuver},
 #ifdef KCAN_FEATURE_NAVBALL

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace kcan {
 
@@ -36,6 +37,7 @@ constexpr std::uint16_t kNavballVesselAttitudeSignalId = 1;
 constexpr std::uint16_t kSceneChangeSignalId = 1;
 constexpr std::uint16_t kResourceCatalogSignalId = 0;
 constexpr std::uint16_t kControllerStatusSignalId = 0x0200;
+constexpr std::uint16_t kReadoutFirstSignalId = 0x0201;
 constexpr std::uint8_t kResourceNameFragmentBytes = 3;
 
 enum class Priority : std::uint8_t {
@@ -116,6 +118,29 @@ struct Identifier {
 struct Telemetry {
     std::uint32_t altitude_cm;
     std::uint32_t speed_cm_per_s;
+};
+
+enum class ReadoutValue : std::uint8_t {
+    GroundAltitude,
+    OrbitalSpeed,
+    SurfaceSpeed,
+    MissionTime,
+    Apoapsis,
+    Periapsis,
+    TargetSpeed,
+    ManeuverTime,
+    SeaLevelAltitude,
+    TargetDistance,
+    Count,
+};
+
+constexpr std::size_t kReadoutValueCount =
+    static_cast<std::size_t>(ReadoutValue::Count);
+
+struct ReadoutTelemetry {
+    ReadoutValue value;
+    double measurement;
+    bool available;
 };
 
 struct NavballStatus {
@@ -368,6 +393,59 @@ inline bool decode_telemetry(const Frame& frame, Telemetry& telemetry) {
         read_u32_le(&frame.data[4]),
     };
     telemetry = decoded;
+    return true;
+}
+
+inline bool encode_readout_telemetry(const ReadoutTelemetry& value,
+                                     Frame& frame) {
+    static_assert(sizeof(double) == 8 &&
+                  std::numeric_limits<double>::is_iec559,
+                  "Readout telemetry requires IEEE-754 binary64");
+    const auto index = static_cast<std::uint16_t>(value.value);
+    if (index >= kReadoutValueCount ||
+        (value.available && !std::isfinite(value.measurement))) {
+        return false;
+    }
+    Frame encoded{};
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry,
+                         kReadoutFirstSignalId + index, encoded.id)) {
+        return false;
+    }
+    if (value.available) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &value.measurement, sizeof(bits));
+        encoded.length = 8;
+        for (std::size_t i = 0; i < 8; ++i) {
+            encoded.data[i] = static_cast<std::uint8_t>(bits >> (8 * i));
+        }
+    }
+    frame = encoded;
+    return true;
+}
+
+inline bool decode_readout_telemetry(const Frame& frame,
+                                     ReadoutTelemetry& value) {
+    Identifier identifier{};
+    if (!decode_identifier(frame.id, identifier) ||
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id < kReadoutFirstSignalId ||
+        identifier.signal_id >= kReadoutFirstSignalId + kReadoutValueCount ||
+        (frame.length != 0 && frame.length != 8)) {
+        return false;
+    }
+    ReadoutTelemetry decoded{
+        static_cast<ReadoutValue>(identifier.signal_id - kReadoutFirstSignalId),
+        0.0, frame.length == 8};
+    if (decoded.available) {
+        std::uint64_t bits = 0;
+        for (std::size_t i = 0; i < 8; ++i) {
+            bits |= static_cast<std::uint64_t>(frame.data[i]) << (8 * i);
+        }
+        std::memcpy(&decoded.measurement, &bits, sizeof(bits));
+        if (!std::isfinite(decoded.measurement)) return false;
+    }
+    value = decoded;
     return true;
 }
 

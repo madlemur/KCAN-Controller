@@ -91,6 +91,13 @@ public:
         active_vessel_id = 0;
         navball_reference_frame_id = 0;
         surface_hybrid_frame_id = 0;
+        readout_hybrid_frame_id = 0;
+        vessel_reference_frame_id = 0;
+        flight_object_id = 0;
+        surface_flight_object_id = 0;
+        readout_target_flight_id = 0;
+        readout_target_id = 0;
+        readout_target_source = FeatureKind::Unknown;
         navball_target_id = 0;
         navball_target_reference_frame_id = 0;
         navball_target_source = FeatureKind::Unknown;
@@ -111,6 +118,7 @@ public:
         navball_streams.reset();
         resource_streams.reset();
         flight_streams.reset();
+        readout_streams.reset();
     }
 
     bool remove_vessel_streams(StreamOperations& operations) {
@@ -118,6 +126,7 @@ public:
         success = resource_streams.remove_all(operations) && success;
         success = navball_streams.remove_all(operations) && success;
         success = flight_streams.remove_all(operations) && success;
+        success = readout_streams.remove_all(operations) && success;
         reset_vessel();
         return success;
     }
@@ -126,12 +135,20 @@ public:
     StreamRegistry navball_streams;
     StreamRegistry resource_streams;
     StreamRegistry flight_streams;
+    StreamRegistry readout_streams;
     ResourceCatalog resource_catalog;
     ControlBridge control_bridge;
     std::uint64_t maneuver_node_id = 0;
     std::uint64_t active_vessel_id = 0;
     std::uint64_t navball_reference_frame_id = 0;
     std::uint64_t surface_hybrid_frame_id = 0;
+    std::uint64_t readout_hybrid_frame_id = 0;
+    std::uint64_t vessel_reference_frame_id = 0;
+    std::uint64_t flight_object_id = 0;
+    std::uint64_t surface_flight_object_id = 0;
+    std::uint64_t readout_target_flight_id = 0;
+    std::uint64_t readout_target_id = 0;
+    FeatureKind readout_target_source = FeatureKind::Unknown;
     std::uint64_t navball_target_id = 0;
     std::uint64_t navball_target_reference_frame_id = 0;
     FeatureKind navball_target_source = FeatureKind::Unknown;

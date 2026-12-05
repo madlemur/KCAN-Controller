@@ -46,6 +46,19 @@ enum class FeatureKind : std::uint8_t {
     ControlStage,
     ControlNodes,
     ManeuverDeltaV,
+    ReadoutGroundAltitude,
+    ReadoutOrbitalSpeed,
+    ReadoutSurfaceSpeed,
+    ReadoutMissionTime,
+    ReadoutApoapsis,
+    ReadoutPeriapsis,
+    ReadoutTargetSpeed,
+    ReadoutManeuverTime,
+    ReadoutSeaLevelAltitude,
+    ReadoutTargetDistance,
+    ReadoutTargetVessel,
+    ReadoutTargetBody,
+    ReadoutTargetDockingPort,
 };
 
 struct StreamSpec {

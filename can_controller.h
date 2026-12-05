@@ -33,6 +33,8 @@ bool can_publish_resource_name(
 bool can_publish_resource_value(const kcan::ResourceValue& value);
 void can_set_controller_status(bool wifi_connected, bool krpc_connected);
 void can_clear_flight_state();
+bool can_set_readout_value(kcan::ReadoutValue value, double measurement);
+bool can_clear_readout_value(kcan::ReadoutValue value);
 
 // Scalar flight values published from Core 0. Units: altitude, speed and
 // vertical speed in cm or cm/s, delta-v in cm/s, stage as the stage number.

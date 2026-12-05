@@ -106,6 +106,14 @@ inline EncodeResult encode_stage_row(const FlightSnapshot& snapshot,
     return result(encode_navball_stage({snapshot.stage}, frame));
 }
 
+inline EncodeResult encode_readout_row(const FlightSnapshot& snapshot,
+                                       std::size_t instance, Frame& frame) {
+    if (instance >= kReadoutValueCount) return EncodeResult::Error;
+    ReadoutTelemetry value = snapshot.readout[instance];
+    value.value = static_cast<ReadoutValue>(instance);
+    return result(encode_readout_telemetry(value, frame));
+}
+
 }  // namespace periodic_signals_detail
 
 // Ends with a row whose encoder is nullptr so the table is never empty, even
@@ -130,6 +138,10 @@ inline const PeriodicSignal* periodic_signal_table() {
          kFlightPeriodMs, 1, encode_maneuver_delta_v_row},
         {"Failed to send current stage", SnapshotGroup::Maneuver,
          kFlightPeriodMs, 1, encode_stage_row},
+#endif
+#ifdef KCAN_FEATURE_READOUT
+        {"Failed to send readout telemetry", SnapshotGroup::Flight,
+         kFlightPeriodMs, kReadoutValueCount, encode_readout_row},
 #endif
         {nullptr, SnapshotGroup::Scene, 0, 0, nullptr},
     };

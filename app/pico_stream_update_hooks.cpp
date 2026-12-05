@@ -7,6 +7,9 @@
 #include "can_controller.h"
 #include "krpc/wire.h"
 #include "session/vessel_stream_configurator.h"
+#ifdef KCAN_FEATURE_READOUT
+#include "features/readout_telemetry.h"
+#endif
 
 #include <cstdio>
 
@@ -54,13 +57,16 @@ bool PicoStreamUpdateHooks::publish_scene_change(std::uint32_t scene) {
 void PicoStreamUpdateHooks::clear_vessel_streams(
     VesselSession& session,
     StreamOperations& operations) {
-    const std::uint64_t hybrid_frame_id = session.surface_hybrid_frame_id;
+    const std::uint64_t hybrid_frames[] = {
+        session.surface_hybrid_frame_id, session.readout_hybrid_frame_id,
+    };
     can_clear_flight_state();
     session.control_bridge.reset();
     if (!session.remove_vessel_streams(operations)) {
         std::printf("Failed to remove one or more vessel streams\n");
     }
-    if (hybrid_frame_id != 0) {
+    for (const std::uint64_t hybrid_frame_id : hybrid_frames) {
+        if (hybrid_frame_id == 0) continue;
         std::vector<std::uint8_t> argument;
         std::vector<std::uint8_t> result;
         krpc::append_varint(argument, hybrid_frame_id);
@@ -84,7 +90,8 @@ bool PicoStreamUpdateHooks::configure_vessel(
 }
 
 void PicoStreamUpdateHooks::invalidate_feature(
-    FeatureKind feature, VesselSession& session) {
+    FeatureKind feature, VesselSession& session,
+    StreamOperations& operations) {
     switch (feature) {
     case FeatureKind::FlightAltitude:
         can_clear_flight_value(CanFlightValue::Altitude); break;
@@ -118,6 +125,33 @@ void PicoStreamUpdateHooks::invalidate_feature(
         can_clear_navball_direction(kNavballAntiTargetSignalId); break;
     case FeatureKind::NavballManeuverDirection:
         can_clear_navball_direction(kNavballManeuverSignalId); break;
+#ifdef KCAN_FEATURE_READOUT
+    case FeatureKind::ReadoutGroundAltitude:
+        can_clear_readout_value(ReadoutValue::GroundAltitude); break;
+    case FeatureKind::ReadoutOrbitalSpeed:
+        can_clear_readout_value(ReadoutValue::OrbitalSpeed); break;
+    case FeatureKind::ReadoutSurfaceSpeed:
+        can_clear_readout_value(ReadoutValue::SurfaceSpeed); break;
+    case FeatureKind::ReadoutMissionTime:
+        can_clear_readout_value(ReadoutValue::MissionTime); break;
+    case FeatureKind::ReadoutApoapsis:
+        can_clear_readout_value(ReadoutValue::Apoapsis); break;
+    case FeatureKind::ReadoutPeriapsis:
+        can_clear_readout_value(ReadoutValue::Periapsis); break;
+    case FeatureKind::ReadoutTargetSpeed:
+        can_clear_readout_value(ReadoutValue::TargetSpeed); break;
+    case FeatureKind::ReadoutManeuverTime:
+        can_clear_readout_value(ReadoutValue::ManeuverTime); break;
+    case FeatureKind::ReadoutSeaLevelAltitude:
+        can_clear_readout_value(ReadoutValue::SeaLevelAltitude); break;
+    case FeatureKind::ReadoutTargetDistance:
+        can_clear_readout_value(ReadoutValue::TargetDistance); break;
+    case FeatureKind::ReadoutTargetVessel:
+    case FeatureKind::ReadoutTargetBody:
+    case FeatureKind::ReadoutTargetDockingPort:
+        features::ReadoutTelemetryFeature::clear_target(session, operations);
+        break;
+#endif
     default: break;
     }
 }

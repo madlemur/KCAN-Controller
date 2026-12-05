@@ -57,7 +57,9 @@ group, period and encoder. The encoder returns `Skip` while any source value
 is missing or older than the 2 s freshness window, so a combined frame is
 never sent half-filled. Add the value to `FlightState` if it is new. Snapshot
 replies and periodic sending both walk the table, so no other change is
-needed. For values sourced from change-only kRPC streams, add their feature
+needed. Some independent signals, such as readout telemetry, encode an
+explicit unavailable frame instead of skipping. For values sourced from
+change-only kRPC streams, add their feature
 kind to `telemetry_refresh_bindings` and implement its invalidation in
 `PicoStreamUpdateHooks::invalidate_feature`, so unchanged values are
 revalidated and failed queries cannot refresh stale data. Document the frame

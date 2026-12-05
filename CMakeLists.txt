@@ -54,11 +54,14 @@ option(KCAN_FEATURE_RESOURCE_STREAMS
     "Subscribe to vessel resource amount and capacity kRPC streams" ON)
 option(KCAN_FEATURE_NAVBALL
     "Subscribe to navball status and direction kRPC streams" ON)
+option(KCAN_FEATURE_READOUT
+    "Subscribe to four-row readout telemetry" ON)
 
 message(STATUS "KCAN flight telemetry: ${KCAN_FEATURE_FLIGHT_TELEMETRY}")
 message(STATUS "KCAN maneuver telemetry: ${KCAN_FEATURE_MANEUVER_TELEMETRY}")
 message(STATUS "KCAN resource streams: ${KCAN_FEATURE_RESOURCE_STREAMS}")
 message(STATUS "KCAN navball: ${KCAN_FEATURE_NAVBALL}")
+message(STATUS "KCAN readout: ${KCAN_FEATURE_READOUT}")
 
 if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
    JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
@@ -117,6 +120,9 @@ endif()
 if(KCAN_FEATURE_NAVBALL)
     target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_NAVBALL=1)
 endif()
+if(KCAN_FEATURE_READOUT)
+    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_READOUT=1)
+endif()
 target_include_directories(kcan_can PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -161,6 +167,9 @@ if(KCAN_FEATURE_NAVBALL)
         features/navball_direction.cpp
     )
 endif()
+if(KCAN_FEATURE_READOUT)
+    target_sources(kcan_krpc PRIVATE features/readout_telemetry.cpp)
+endif()
 target_include_directories(kcan_krpc PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -178,6 +187,9 @@ if(KCAN_FEATURE_RESOURCE_STREAMS)
 endif()
 if(KCAN_FEATURE_NAVBALL)
     target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_NAVBALL=1)
+endif()
+if(KCAN_FEATURE_READOUT)
+    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_READOUT=1)
 endif()
 target_link_libraries(kcan_krpc PUBLIC
     pico_stdlib
