@@ -33,7 +33,7 @@ StreamSetupResult VesselStreamManager::add_required_flight_streams(
 
     if (!session.flight_streams.add(
             {kcan::FeatureKind::FlightAltitude, kcan::StreamScope::Vessel,
-             "SpaceCenter", "Flight_get_Altitude", 0.0f, true},
+             "SpaceCenter", "Flight_get_MeanAltitude", 0.0f, true},
             {encode_object_argument(flight_object_id)},
             operations, &altitude_stream)) {
         return {false, true};

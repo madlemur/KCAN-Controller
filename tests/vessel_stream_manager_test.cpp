@@ -65,11 +65,18 @@ public:
             krpc::append_varint(result, 88);
             return true;
         }
-        if (std::string(procedure) == "Vessel_Flight") {
-            krpc::append_varint(result, 89);
+        if (std::string(procedure) == "Vessel_get_SurfaceSpeedReferenceFrame") {
+            krpc::append_varint(result, 90);
             return true;
         }
-        if (std::string(procedure) == "Vessel_Control") {
+        if (std::string(procedure) == "Vessel_Flight") {
+            krpc::append_varint(result, arguments.size() == 2 &&
+                                            arguments[1] ==
+                                                std::vector<std::uint8_t>{90}
+                                        ? 91 : 89);
+            return true;
+        }
+        if (std::string(procedure) == "Vessel_get_Control") {
             krpc::append_varint(result, 77);
             return true;
         }
@@ -230,8 +237,11 @@ void test_vessel_stream_configuration() {
     std::vector<std::string> expected_procedures;
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     expected_procedures.push_back("Vessel_Flight");
+    expected_procedures.push_back("Vessel_get_SurfaceSpeedReferenceFrame");
+    expected_procedures.push_back("Vessel_Flight");
+    const std::size_t surface_flight_call = expected_procedures.size() - 1;
 #endif
-    expected_procedures.push_back("Vessel_Control");
+    expected_procedures.push_back("Vessel_get_Control");
     expected_procedures.push_back("Control_GetActionGroup");
 #ifdef KCAN_FEATURE_NAVBALL
     expected_procedures.push_back("Vessel_get_ReferenceFrame");
@@ -244,6 +254,18 @@ void test_vessel_stream_configuration() {
 #endif
     assert(configuration_operations.invoked_procedures ==
            expected_procedures);
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    assert((configuration_operations.invoked_arguments[surface_flight_call] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{42},
+                std::vector<std::uint8_t>{90}}));
+    assert((stream_operations.arguments_by_stream[0] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{89}}));
+    assert((stream_operations.arguments_by_stream[1] ==
+            std::vector<std::vector<std::uint8_t>>{
+                std::vector<std::uint8_t>{91}}));
+#endif
 #ifdef KCAN_FEATURE_NAVBALL
     assert((configuration_operations.invoked_arguments[navball_flight_call] ==
             std::vector<std::vector<std::uint8_t>>{

@@ -99,6 +99,16 @@ target_include_directories(kcan_joystick_test PRIVATE
 )
 add_test(NAME kcan_joystick_test COMMAND kcan_joystick_test)
 
+add_executable(kcan_readout_test
+    readout_module_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/readout_module.cpp
+)
+target_include_directories(kcan_readout_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/readout
+)
+add_test(NAME kcan_readout_test COMMAND kcan_readout_test)
+
 add_executable(kcan_byte_stream_test
     byte_stream_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp

@@ -1,0 +1,98 @@
+/*
+ * Tests for the hardware-independent telemetry readout.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "readout_module.h"
+
+#include <cassert>
+#include <cstring>
+#include <limits>
+
+using namespace kcan::modules;
+
+int main() {
+    ReadoutModule module;
+    ReadoutRow row;
+    assert(module.selection(0) == ReadoutValue::GroundAltitude);
+    assert(module.selection(1) == ReadoutValue::OrbitalSpeed);
+    assert(module.selection(2) == ReadoutValue::SurfaceSpeed);
+    assert(module.selection(3) == ReadoutValue::MissionTime);
+    assert(module.row(0, 0, row));
+    assert(row.state == ReadoutState::Unavailable);
+    assert(std::strcmp(row.label, "AGL ") == 0);
+
+    assert(module.update(ReadoutValue::GroundAltitude, 1234.5, 100));
+    assert(module.row(0, 100, row));
+    assert(row.state == ReadoutState::Available);
+    assert(row.unit == ReadoutUnit::Kilometres);
+    assert(std::strcmp(row.digits, "     123") == 0);
+    assert(row.decimal_after == 5);
+    assert(module.row(0, 3100, row));
+    assert(row.state == ReadoutState::Unavailable);
+
+    assert(module.select(0, ReadoutValue::Periapsis));
+    assert(module.update(ReadoutValue::Periapsis, -125.25, 0xfffffff0U));
+    assert(module.row(0, 10, row));
+    assert(std::strcmp(row.digits, "  -12525") == 0);
+    assert(row.decimal_after == 5);
+
+    assert(module.select(3, ReadoutValue::Periapsis));
+    assert(module.row(3, 10, row));
+    assert(std::strcmp(row.label, "PE  ") == 0);
+    assert(std::strcmp(row.digits, "  -12525") == 0);
+
+    assert(module.select(1, ReadoutValue::ManeuverTime));
+    assert(module.update(ReadoutValue::ManeuverTime, -1500, 50));
+    assert(module.row(1, 50, row));
+    assert(row.unit == ReadoutUnit::Kiloseconds);
+    assert(std::strcmp(row.digits, "    -150") == 0);
+
+    assert(module.select(3, ReadoutValue::OrbitalSpeed));
+    assert(module.update(ReadoutValue::OrbitalSpeed, 2500, 50));
+    assert(module.row(3, 50, row));
+    assert(row.unit == ReadoutUnit::KilometresPerSecond);
+    assert(std::strcmp(row.digits, "     250") == 0);
+
+    assert(module.select(2, ReadoutValue::TargetDistance));
+    assert(!module.update(ReadoutValue::TargetDistance, -1, 50));
+    assert(!module.update(ReadoutValue::TargetDistance,
+                          std::numeric_limits<double>::quiet_NaN(), 50));
+    assert(module.update(ReadoutValue::TargetDistance, 1e15, 50));
+    assert(module.row(2, 50, row));
+    assert(row.state == ReadoutState::Overflow);
+    assert(module.invalidate(ReadoutValue::TargetDistance));
+    assert(module.row(2, 50, row));
+    assert(row.state == ReadoutState::Unavailable);
+
+    assert(!module.select(4, ReadoutValue::MissionTime));
+    assert(!module.select(0, ReadoutValue::Count));
+    assert(!module.row(4, 50, row));
+    assert(module.selection(4) == ReadoutValue::Count);
+    module.clear();
+    assert(module.row(1, 50, row));
+    assert(row.state == ReadoutState::Unavailable);
+
+    ReadoutModule receiver;
+    kcan::Frame frame{};
+    assert(kcan::encode_telemetry({123450, 2500}, frame));
+    assert(!receiver.on_frame(frame, 100));
+    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(receiver.on_frame(frame, 100));
+    assert(kcan::encode_telemetry({123450, 2500}, frame));
+    assert(receiver.on_frame(frame, 100));
+    assert(receiver.row(2, 100, row));
+    assert(row.unit == ReadoutUnit::MetresPerSecond);
+    assert(std::strcmp(row.digits, "    2500") == 0);
+    assert(receiver.select(0, ReadoutValue::SeaLevelAltitude));
+    assert(receiver.row(0, 100, row));
+    assert(row.unit == ReadoutUnit::Kilometres);
+    assert(std::strcmp(row.digits, "     123") == 0);
+    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(receiver.on_frame(frame, 200));
+    assert(receiver.row(0, 200, row));
+    assert(row.state == ReadoutState::Available);
+    assert(kcan::encode_scene_change({kcan::Scene::SpaceCenter}, frame));
+    assert(receiver.on_frame(frame, 200));
+    assert(receiver.row(0, 200, row));
+    assert(row.state == ReadoutState::Unavailable);
+}

@@ -131,8 +131,8 @@ Payload, in little-endian order:
 
 | Offset | Size | Type | Field |
 |---:|---:|---|---|
-| 0 | 4 | uint32 | Altitude in centimeters |
-| 4 | 4 | uint32 | Speed in centimeters per second |
+| 0 | 4 | uint32 | Altitude above sea level in centimeters |
+| 4 | 4 | uint32 | Surface speed in centimeters per second |
 
 ```text
 8 bytes:
@@ -154,6 +154,9 @@ Data: 15 CD 5B 07 06 12 0F 00
 
 While in Flight, vessel telemetry is checked every 250 ms and sent only while
 both altitude and speed have updated within the 2-second freshness window.
+The speed comes from the kRPC surface-speed reference frame, which is
+undefined when the vessel is stationary relative to the surface. In that case
+the controller stops publishing this combined frame until both values update.
 
 ### Navball edge-readout telemetry
 

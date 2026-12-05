@@ -13,6 +13,9 @@ The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
 The hardware-independent joystick input module is in
 [modules/joystick/README.md](modules/joystick/README.md).
+The hardware-independent four-row readout core is in
+[modules/readout/README.md](modules/readout/README.md); live telemetry and
+hardware integration remain to be added.
 
 ## Requirements
 

@@ -80,11 +80,32 @@ bool setup_flight(SetupContext& context) {
         flight_object_id == 0) {
         return false;
     }
+    std::vector<std::uint8_t> frame_result;
+    std::uint64_t surface_frame_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_SurfaceSpeedReferenceFrame",
+            {encode_object_argument(context.vessel_id)}, frame_result) ||
+        !krpc::decode_u64(frame_result, surface_frame_id) ||
+        surface_frame_id == 0) {
+        std::printf("Surface speed reference frame unavailable\n");
+        return false;
+    }
+    flight_result.clear();
+    std::uint64_t surface_flight_object_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_Flight",
+            {encode_object_argument(context.vessel_id),
+             encode_object_argument(surface_frame_id)}, flight_result) ||
+        !krpc::decode_u64(flight_result, surface_flight_object_id) ||
+        surface_flight_object_id == 0) {
+        std::printf("Surface speed flight reference unavailable\n");
+        return false;
+    }
     features::FlightTelemetryFeature flight_feature;
     bool rollback_succeeded = true;
     if (!flight_feature.configure(
-            flight_object_id, context.vessel_id, context.session,
-            context.stream_operations, &rollback_succeeded)) {
+            flight_object_id, surface_flight_object_id, context.vessel_id,
+            context.session, context.stream_operations, &rollback_succeeded)) {
         if (!rollback_succeeded) {
             std::printf("Failed to roll back required flight streams\n");
         }
@@ -105,7 +126,7 @@ bool setup_control(SetupContext& context) {
     std::vector<std::uint8_t> control_result;
     std::uint64_t control_object_id = 0;
     if (context.configuration_operations.invoke(
-            "SpaceCenter", "Vessel_Control",
+            "SpaceCenter", "Vessel_get_Control",
             {encode_object_argument(context.vessel_id)}, control_result)) {
         krpc::decode_u64(control_result, control_object_id);
     }

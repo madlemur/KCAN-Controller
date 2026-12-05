@@ -40,6 +40,7 @@ public:
     }
 
     bool configure(std::uint64_t flight_object_id,
+                   std::uint64_t surface_flight_object_id,
                    std::uint64_t vessel_id,
                    VesselSession& session,
                    StreamOperations& operations,

@@ -56,9 +56,14 @@ int main() {
     kcan::features::FlightTelemetryFeature flight;
 
     bool rollback = true;
-    assert(flight.configure(100, 42, vessel, operations, &rollback));
+    assert(flight.configure(100, 101, 42, vessel, operations, &rollback));
     assert(rollback);
     assert(operations.add_count == 3);
+    assert(operations.procedures[0] == "Flight_get_MeanAltitude");
+    assert(operations.arguments_by_stream[0][0] ==
+           std::vector<std::uint8_t>{100});
+    assert(operations.arguments_by_stream[1][0] ==
+           std::vector<std::uint8_t>{101});
     assert(vessel.flight_streams_added);
     assert(vessel.active_vessel_id == 42);
 
@@ -84,6 +89,11 @@ int main() {
     assert(maneuver.handle(
         kcan::FeatureKind::ControlNodes, node_list, false,
         vessel, operations));
+    assert(operations.procedures[5] == "Node_get_DeltaV");
+    const kcan::features::ManeuverUpdate delta_v =
+        maneuver.decode(kcan::FeatureKind::ManeuverDeltaV,
+                        encode_double(123.5), false);
+    assert(delta_v.valid && delta_v.delta_v == 123.5);
 #ifdef KCAN_FEATURE_NAVBALL
     const std::uint64_t maneuver_direction_stream =
         vessel.flight_streams.find(
@@ -91,7 +101,7 @@ int main() {
     assert(maneuver_direction_stream == 307);
     assert(vessel.flight_streams.route(maneuver_direction_stream) ==
            kcan::FeatureKind::NavballManeuverDirection);
-    assert(operations.procedures.back() == "ManeuverNode_Direction");
+    assert(operations.procedures.back() == "Node_Direction");
     assert((operations.arguments_by_stream.back() ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{123},
@@ -114,7 +124,7 @@ int main() {
     assert(readouts_disabled.flight_streams.find(
                kcan::FeatureKind::NavballManeuverDirection) !=
            kcan::kInvalidStreamId);
-    assert(operations.procedures.back() == "ManeuverNode_Direction");
+    assert(operations.procedures.back() == "Node_Direction");
 #endif
 
     std::vector<std::uint8_t> stage;

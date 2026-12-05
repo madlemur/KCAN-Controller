@@ -56,7 +56,7 @@ void test_add_remove_and_rate() {
     std::uint64_t stream_id = kcan::kInvalidStreamId;
     const std::vector<std::vector<std::uint8_t>> arguments{{1, 2}};
     assert(operations.add_stream(
-        "SpaceCenter", "Flight_get_Altitude", arguments, stream_id));
+        "SpaceCenter", "Flight_get_MeanAltitude", arguments, stream_id));
     assert(stream_id == 123);
     assert(calls.size() == 1);
     assert(calls[0].service == "KRPC");
@@ -64,7 +64,7 @@ void test_add_remove_and_rate() {
     assert((calls[0].arguments ==
             std::vector<std::vector<std::uint8_t>>{
                 krpc::RpcClient::encode_procedure_call(
-                    "SpaceCenter", "Flight_get_Altitude", arguments)}));
+                    "SpaceCenter", "Flight_get_MeanAltitude", arguments)}));
 
     assert(operations.remove_stream(123));
     assert(calls.back().procedure == "RemoveStream");

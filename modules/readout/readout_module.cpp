@@ -1,0 +1,158 @@
+/*
+ * Hardware-independent four-row telemetry readout.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "readout_module.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace kcan::modules {
+namespace {
+
+enum class Dimension { Distance, Speed, Time };
+
+struct ValueInfo {
+    const char* label;
+    Dimension dimension;
+    bool signed_value;
+};
+
+constexpr ValueInfo kValues[] = {
+    {"AGL ", Dimension::Distance, true},
+    {"ORBT", Dimension::Speed, false},
+    {"SURF", Dimension::Speed, false},
+    {"MET ", Dimension::Time, false},
+    {"AP  ", Dimension::Distance, true},
+    {"PE  ", Dimension::Distance, true},
+    {"TSPD", Dimension::Speed, false},
+    {"NODE", Dimension::Time, true},
+    {"ASL ", Dimension::Distance, true},
+    {"DIST", Dimension::Distance, false},
+};
+
+bool valid_value(ReadoutValue value) {
+    return static_cast<std::size_t>(value) <
+           static_cast<std::size_t>(ReadoutValue::Count);
+}
+
+bool format_value(double value, Dimension dimension, ReadoutRow& out) {
+    double scaled = value;
+    const double magnitude = std::fabs(value);
+    if (dimension == Dimension::Time) {
+        if (magnitude >= 1000000.0) {
+            scaled /= 1000000.0;
+            out.unit = ReadoutUnit::Megaseconds;
+        } else if (magnitude >= 1000.0) {
+            scaled /= 1000.0;
+            out.unit = ReadoutUnit::Kiloseconds;
+        } else {
+            out.unit = ReadoutUnit::Seconds;
+        }
+    } else {
+        const bool kilo = magnitude >= 1000.0;
+        if (kilo) scaled /= 1000.0;
+        out.unit = dimension == Dimension::Speed
+                       ? (kilo ? ReadoutUnit::KilometresPerSecond
+                               : ReadoutUnit::MetresPerSecond)
+                       : (kilo ? ReadoutUnit::Kilometres
+                               : ReadoutUnit::Metres);
+    }
+
+    // Reject very large values before formatting into a fixed-size buffer.
+    if (std::fabs(scaled) >= 100000000.0) return false;
+    char formatted[32];
+    for (int decimals = 2; decimals >= 0; --decimals) {
+        const int length = std::snprintf(
+            formatted, sizeof(formatted), "%.*f", decimals, scaled);
+        if (length < 0 || static_cast<std::size_t>(length) >= sizeof(formatted)) {
+            return false;
+        }
+        const int glyphs = length - (decimals > 0 ? 1 : 0);
+        if (glyphs > 8) continue;
+
+        std::memset(out.digits, ' ', 8);
+        out.digits[8] = '\0';
+        int position = 8 - glyphs;
+        for (int i = 0; i < length; ++i) {
+            if (formatted[i] == '.') {
+                out.decimal_after = position - 1;
+            } else {
+                out.digits[position++] = formatted[i];
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool ReadoutModule::select(std::size_t row, ReadoutValue value) {
+    if (row >= kRows || !valid_value(value)) return false;
+    selected_[row] = value;
+    return true;
+}
+
+ReadoutValue ReadoutModule::selection(std::size_t row) const {
+    return row < kRows ? selected_[row] : ReadoutValue::Count;
+}
+
+bool ReadoutModule::update(ReadoutValue value, double measurement,
+                           std::uint32_t now_ms) {
+    if (!valid_value(value) || !std::isfinite(measurement)) return false;
+    const std::size_t index = static_cast<std::size_t>(value);
+    if (!kValues[index].signed_value && measurement < 0.0) return false;
+    measurements_[index].value = measurement;
+    measurements_[index].age.mark(now_ms);
+    return true;
+}
+
+bool ReadoutModule::on_frame(const kcan::Frame& frame, std::uint32_t now_ms) {
+    kcan::SceneChange change{};
+    if (kcan::decode_scene_change(frame, change)) {
+        if (!scene_known_ || scene_ != change.scene) clear();
+        scene_known_ = true;
+        scene_ = change.scene;
+        return true;
+    }
+
+    kcan::Telemetry telemetry{};
+    if (!scene_known_ || !kcan::is_flight_scene(scene_) ||
+        !kcan::decode_telemetry(frame, telemetry)) {
+        return false;
+    }
+    return update(ReadoutValue::SeaLevelAltitude,
+                  telemetry.altitude_cm / 100.0, now_ms) &&
+           update(ReadoutValue::SurfaceSpeed,
+                  telemetry.speed_cm_per_s / 100.0, now_ms);
+}
+
+bool ReadoutModule::invalidate(ReadoutValue value) {
+    if (!valid_value(value)) return false;
+    measurements_[static_cast<std::size_t>(value)].age.reset();
+    return true;
+}
+
+void ReadoutModule::clear() {
+    for (Measurement& measurement : measurements_) measurement.age.reset();
+}
+
+bool ReadoutModule::row(std::size_t index, std::uint32_t now_ms,
+                        ReadoutRow& out) const {
+    if (index >= kRows) return false;
+    out = {};
+    std::memset(out.digits, ' ', 8);
+    out.digits[8] = '\0';
+    const std::size_t value_index = static_cast<std::size_t>(selected_[index]);
+    const ValueInfo& info = kValues[value_index];
+    std::memcpy(out.label, info.label, 4);
+    const Measurement& measurement = measurements_[value_index];
+    if (measurement.age.state(now_ms) == kcan::Freshness::Alarm) return true;
+    out.state = format_value(measurement.value, info.dimension, out)
+                    ? ReadoutState::Available : ReadoutState::Overflow;
+    return true;
+}
+
+}  // namespace kcan::modules

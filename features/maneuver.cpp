@@ -74,7 +74,7 @@ ManeuverUpdate ManeuverFeature::decode(
         }
     } else if (feature == FeatureKind::ManeuverDeltaV) {
         double magnitude = 0.0;
-        if (krpc::decode_vector_magnitude(value, magnitude)) {
+        if (krpc::decode_double(value, magnitude)) {
             update.valid = true;
             update.delta_v = magnitude;
         }
@@ -129,7 +129,7 @@ bool ManeuverFeature::handle(
                         {FeatureKind::ManeuverDeltaV,
                          StreamScope::Vessel,
                          "SpaceCenter",
-                         "ManeuverNode_get_DeltaV",
+                         "Node_get_DeltaV",
                          0.0f, false},
                         {argument}, operations, &delta_v_stream)) {
                     std::printf("Maneuver delta-v stream unavailable\n");
@@ -146,7 +146,7 @@ bool ManeuverFeature::handle(
                 if (!session.flight_streams.add(
                         {FeatureKind::NavballManeuverDirection,
                          StreamScope::Vessel,
-                         "SpaceCenter", "ManeuverNode_Direction",
+                         "SpaceCenter", "Node_Direction",
                          0.0f, false},
                         {node_argument, frame_argument}, operations)) {
                     std::printf("Maneuver direction stream unavailable\n");
