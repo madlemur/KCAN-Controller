@@ -90,6 +90,7 @@ public:
         maneuver_node_id = 0;
         active_vessel_id = 0;
         navball_reference_frame_id = 0;
+        surface_hybrid_frame_id = 0;
         navball_target_id = 0;
         navball_target_reference_frame_id = 0;
         navball_target_source = FeatureKind::Unknown;
@@ -98,6 +99,12 @@ public:
         sas_active = false;
         rcs_active = false;
         has_target = false;
+        status_target_vessel = false;
+        status_target_body = false;
+        status_target_port = false;
+        status_target_vessel_valid = false;
+        status_target_body_valid = false;
+        status_target_port_valid = false;
         resource_catalog.reset();
         control_bridge.reset();
 
@@ -124,6 +131,7 @@ public:
     std::uint64_t maneuver_node_id = 0;
     std::uint64_t active_vessel_id = 0;
     std::uint64_t navball_reference_frame_id = 0;
+    std::uint64_t surface_hybrid_frame_id = 0;
     std::uint64_t navball_target_id = 0;
     std::uint64_t navball_target_reference_frame_id = 0;
     FeatureKind navball_target_source = FeatureKind::Unknown;
@@ -134,6 +142,12 @@ public:
     bool sas_active = false;
     bool rcs_active = false;
     bool has_target = false;
+    bool status_target_vessel = false;
+    bool status_target_body = false;
+    bool status_target_port = false;
+    bool status_target_vessel_valid = false;
+    bool status_target_body_valid = false;
+    bool status_target_port_valid = false;
 };
 
 }  // namespace kcan

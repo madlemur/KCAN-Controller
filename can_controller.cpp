@@ -485,8 +485,12 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
 }
 
 void can_clear_flight_value(CanFlightValue value) {
-    if (value == CanFlightValue::ManeuverDeltaV) {
-        flight_state.clear_maneuver_delta_v();
+    switch (value) {
+    case CanFlightValue::Altitude: flight_state.clear_altitude(); break;
+    case CanFlightValue::Speed: flight_state.clear_speed(); break;
+    case CanFlightValue::VerticalSpeed: flight_state.clear_vertical_speed(); break;
+    case CanFlightValue::ManeuverDeltaV: flight_state.clear_maneuver_delta_v(); break;
+    case CanFlightValue::Stage: flight_state.clear_stage(); break;
     }
 }
 
@@ -494,6 +498,10 @@ void can_set_navball_status(const kcan::NavballStatus& status,
                             kcan::NavballStatusField updated_field) {
     flight_state.set_navball_status(
         status, updated_field, current_time_ms());
+}
+
+void can_clear_navball_status(kcan::NavballStatusField field) {
+    flight_state.clear_navball_status(field);
 }
 
 bool can_set_navball_direction(

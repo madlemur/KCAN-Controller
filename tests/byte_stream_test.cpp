@@ -170,6 +170,31 @@ void test_pending_invoke(FakeByteStream& stream, FakeClock& clock,
     assert(clock.now == start_ms);
 }
 
+void test_unsolicited_response_and_timeout() {
+    FakeByteStream stream;
+    FakeClock clock;
+    krpc::RpcClient client(stream, clock);
+    std::vector<std::uint8_t> error;
+    krpc::append_string(error, 1, "SpaceCenter");
+    krpc::append_string(error, 2, "InvalidOperationException");
+    krpc::append_string(error, 3, "control failed");
+    std::vector<std::uint8_t> result;
+    krpc::append_bytes(result, 1, error);
+    std::vector<std::uint8_t> envelope;
+    krpc::append_bytes(envelope, 2, result);
+    krpc::append_u64_field(envelope, 3, 99);
+    std::vector<std::uint8_t> response;
+    krpc::append_bytes(response, 2, envelope);
+    assert(client.report_unsolicited_response(response));
+    assert(!client.report_unsolicited_response({}));
+    assert(client.begin_invoke_calls({{1}}, 5));
+    stream.incoming.push_back(response);
+    clock.now = 5;
+    std::vector<std::uint8_t> ignored;
+    assert(client.poll_invoke_calls(ignored) ==
+           krpc::RpcClient::InvokeStatus::Failed);
+}
+
 }  // namespace
 
 int main() {
@@ -182,4 +207,5 @@ int main() {
     test_reconnect(stream, client);
     test_server_disconnect(stream, clock, client);
     test_pending_invoke(stream, clock, client);
+    test_unsolicited_response_and_timeout();
 }

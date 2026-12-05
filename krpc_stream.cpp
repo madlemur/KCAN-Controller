@@ -6,6 +6,7 @@
 #include "krpc_stream.h"
 
 #include "can_controller.h"
+#include "can/flight_state.h"
 #include "kcan/protocol.h"
 #include "krpc/connection_handshake.h"
 #include "krpc/wire.h"
@@ -82,6 +83,7 @@ constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
+constexpr std::uint32_t kTelemetryRefreshIntervalMs = 1000;
 static_assert(kJoystickTimeoutMs > 0);
 PicoClock clock;
 kcan::app::ResourceCatalogPublisher resource_catalog_publisher(clock);
@@ -152,6 +154,9 @@ bool receive_message_available(std::vector<std::uint8_t>& message) {
     if (pop_framed_message(message)) {
         if (log_server_disconnect(message)) {
             abort_tcp();
+            return false;
+        }
+        if (rpc_client.report_unsolicited_response(message)) {
             return false;
         }
         return true;
@@ -335,6 +340,51 @@ bool add_session_streams(
     return true;
 }
 
+bool refresh_telemetry(
+    kcan::VesselSession& session,
+    kcan::app::KrpcStreamOperations& stream_operations,
+    kcan::VesselStreamManager& stream_manager,
+    kcan::FeatureHost& feature_host,
+    kcan::StreamUpdateHooks& hooks) {
+    const std::vector<kcan::StreamBinding> bindings =
+        kcan::telemetry_refresh_bindings(session);
+    if (bindings.empty()) {
+        return true;
+    }
+    std::vector<std::vector<std::uint8_t>> calls;
+    calls.reserve(bindings.size());
+    for (const kcan::StreamBinding& binding : bindings) {
+        calls.push_back(krpc::RpcClient::encode_procedure_call(
+            binding.spec.service, binding.spec.procedure, binding.arguments));
+    }
+    std::vector<std::uint8_t> response;
+    const std::uint32_t started_ms = clock.now_ms();
+    if (!invoke_rpc_calls(calls, response)) {
+        std::printf("Telemetry refresh request failed\n");
+        return false;
+    }
+    if (clock.now_ms() - started_ms >=
+        kcan::FlightState::kFreshnessTimeoutMs) {
+        std::printf("Telemetry refresh response arrived too late\n");
+        return false;
+    }
+    std::vector<std::uint8_t> update;
+    while (rpc_client.receive_update(update)) {
+        if (!kcan::process_stream_update(
+                update, session, stream_operations, stream_manager,
+                feature_host, hooks)) {
+            return false;
+        }
+    }
+    if (clock.now_ms() - started_ms >=
+        kcan::FlightState::kFreshnessTimeoutMs) {
+        std::printf("Telemetry refresh became stale while processing updates\n");
+        return false;
+    }
+    return kcan::process_telemetry_refresh(
+        response, bindings, session, stream_operations, feature_host, hooks);
+}
+
 void run_connected_session(
     kcan::KrpcSession& session_state,
     kcan::VesselSession& session,
@@ -344,6 +394,7 @@ void run_connected_session(
     std::uint32_t& last_traffic_update_ms) {
     kcan::app::PicoStreamUpdateHooks update_hooks(
         clock, vessel_configuration_operations);
+    std::uint32_t last_refresh_ms = clock.now_ms();
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
@@ -374,13 +425,37 @@ void run_connected_session(
         service_control_inputs(session);
         service_resource_snapshot_requests(session);
 
+        const std::uint32_t now_ms = clock.now_ms();
+        if (session.should_process_flight_streams() &&
+            now_ms - last_refresh_ms >= kTelemetryRefreshIntervalMs) {
+            last_refresh_ms = now_ms;
+            if (!refresh_telemetry(session, stream_operations, stream_manager,
+                                   feature_host, update_hooks)) {
+                std::printf("Reconnecting after telemetry refresh failure\n");
+                abort_tcp();
+                can_set_controller_status(wifi_link_is_up(), false);
+                status_display_set_krpc_status("OFFLINE");
+                advance_session(session_state, kcan::KrpcSessionEvent::LinkLost,
+                                clock.now_ms());
+                break;
+            }
+        }
+
         std::vector<std::uint8_t> update;
         if (!receive_message_available(update)) {
             continue;
         }
-        kcan::process_stream_update(
+        if (!kcan::process_stream_update(
             update, session, stream_operations, stream_manager,
-            feature_host, update_hooks);
+            feature_host, update_hooks)) {
+            std::printf("Reconnecting after kRPC stream failure\n");
+            abort_tcp();
+            can_set_controller_status(wifi_link_is_up(), false);
+            status_display_set_krpc_status("OFFLINE");
+            advance_session(session_state, kcan::KrpcSessionEvent::LinkLost,
+                            to_ms_since_boot(get_absolute_time()));
+            break;
+        }
     }
     rpc_client.set_invoke_poll_callback(nullptr);
 }

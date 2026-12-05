@@ -62,13 +62,14 @@ ManeuverUpdate ManeuverFeature::decode(
 
     if (feature == FeatureKind::ControlStage) {
         std::uint64_t stage = 0;
-        if (krpc::decode_u64(value, stage)) {
+        if (krpc::decode_u64(value, stage) &&
+            (stage & 1U) == 0 && stage <= 2U * UINT8_MAX) {
             update.valid = true;
-            update.stage = stage;
+            update.stage = stage >> 1;
         }
     } else if (feature == FeatureKind::ControlNodes) {
         std::uint64_t node = 0;
-        if (value.empty() || krpc::decode_u64(value, node)) {
+        if (value.empty() || krpc::decode_first_object_id(value, node)) {
             update.valid = true;
             update.node_id = node;
         }

@@ -29,7 +29,7 @@ bool StreamRegistry::add(
         }
         return false;
     }
-    bindings_.push_back({spec, stream_id});
+    bindings_.push_back({spec, stream_id, arguments});
     if (stream_id_out != nullptr) {
         *stream_id_out = stream_id;
     }

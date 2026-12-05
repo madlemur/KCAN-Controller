@@ -23,9 +23,8 @@ std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
 
 std::vector<std::uint8_t> encode_origin_argument() {
     std::vector<std::uint8_t> argument;
-    for (std::uint32_t field = 1; field <= 3; ++field) {
-        krpc::append_key(argument, field, 1);
-        argument.insert(argument.end(), 8, 0);
+    for (int index = 0; index < 3; ++index) {
+        krpc::append_bytes(argument, 1, std::vector<std::uint8_t>(8, 0));
     }
     return argument;
 }

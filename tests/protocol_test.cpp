@@ -202,7 +202,7 @@ int main() {
         assert(!partially_stale.altitude_fresh);
         assert(partially_stale.altitude_cm == 0);
         assert(partially_stale.speed_fresh);
-        assert(partially_stale.navball_status_fresh);
+        assert(!partially_stale.navball_status_fresh);
         assert(partially_stale.navball_flags == 0x04);
         assert(!partially_stale.navball_markers[0].available);
         assert(state.clear_navball_direction(
@@ -508,9 +508,24 @@ int main() {
     }
 
     {
+        std::vector<std::uint8_t> rpc_response;
+        krpc::append_bytes(rpc_response, 2, {});
+        std::vector<std::uint8_t> response;
+        krpc::append_bytes(response, 2, rpc_response);
+        krpc::RpcResult result;
+        assert(krpc::parse_rpc_result(response, result));
+        assert(result.value.empty() && !result.is_null);
+    }
+    {
+        std::uint64_t decoded = 0;
+        const std::vector<std::uint8_t> overflow{
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02};
+        assert(!krpc::decode_u64(overflow, decoded));
+        assert(!krpc::decode_u64({1, 0}, decoded));
+    }
+    {
         std::vector<std::uint8_t> fixed;
         for (std::size_t i = 0; i < 3; ++i) {
-            krpc::append_key(fixed, i + 1, 1);
             std::uint64_t bits = 0;
             if (i == 0) {
                 double value = 3.0;
@@ -522,13 +537,16 @@ int main() {
                 double value = 0.0;
                 std::memcpy(&bits, &value, sizeof(bits));
             }
-            for (std::uint8_t byte = 0; byte < 8; ++byte) {
-                fixed.push_back(static_cast<std::uint8_t>(bits >> (byte * 8)));
-            }
+            std::vector<std::uint8_t> component;
+            for (std::uint8_t byte = 0; byte < 8; ++byte)
+                component.push_back(static_cast<std::uint8_t>(bits >> (byte * 8)));
+            krpc::append_bytes(fixed, 1, component);
         }
         double magnitude = 0.0;
         assert(krpc::decode_vector_magnitude(fixed, magnitude));
         assert(std::fabs(magnitude - 5.0) < 0.0001);
+        fixed.pop_back();
+        assert(!krpc::decode_vector_magnitude(fixed, magnitude));
 
         std::vector<std::uint8_t> floating;
         std::uint32_t bits = 0;

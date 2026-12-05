@@ -48,6 +48,7 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount);
 void can_clear_flight_value(CanFlightValue value);
 void can_set_navball_status(const kcan::NavballStatus& status,
                             kcan::NavballStatusField updated_field);
+void can_clear_navball_status(kcan::NavballStatusField field);
 bool can_set_navball_direction(
     std::uint16_t signal_id,
     const kcan::NormalizedVector3& direction);

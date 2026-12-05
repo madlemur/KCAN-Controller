@@ -55,6 +55,9 @@ bool parse_disconnect(const std::vector<std::uint8_t>& message,
                       DisconnectInfo& disconnect);
 bool parse_rpc_error(const std::vector<std::uint8_t>& message,
                      RpcErrorInfo& error);
+bool parse_procedure_error(const std::uint8_t* result,
+                           std::size_t result_length,
+                           RpcErrorInfo& error);
 bool parse_response_id(const std::vector<std::uint8_t>& envelope,
                        std::uint64_t& response_id);
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,

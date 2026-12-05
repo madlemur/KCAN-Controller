@@ -8,6 +8,7 @@
 #include "krpc/wire.h"
 
 #include <cstring>
+#include <cstdio>
 #include <limits>
 #include <utility>
 
@@ -104,11 +105,12 @@ RpcClient::InvokeStatus RpcClient::poll_invoke_calls(
                                                nested + nested_length),
                     response_id) ||
                 response_id != pending_request_id_) {
-                return InvokeStatus::Pending;
+                report_unsolicited_response(received);
+            } else {
+                response = std::move(received);
+                invoke_pending_ = false;
+                return InvokeStatus::Complete;
             }
-            response = std::move(received);
-            invoke_pending_ = false;
-            return InvokeStatus::Complete;
         }
 
         if (find_nested_field(received, 3, nested, nested_length)) {
@@ -208,6 +210,52 @@ bool RpcClient::receive_update(std::vector<std::uint8_t>& update) {
     }
     update = std::move(stream_updates_.front());
     stream_updates_.pop_front();
+    return true;
+}
+
+bool RpcClient::report_unsolicited_response(
+    const std::vector<std::uint8_t>& message) {
+    const std::uint8_t* response = nullptr;
+    std::size_t response_length = 0;
+    if (!find_nested_field(message, 2, response, response_length)) {
+        return false;
+    }
+    FieldReader reader(response, response_length);
+    std::uint32_t field = 0;
+    std::uint32_t wire = 0;
+    while (reader.next(field, wire)) {
+        if (field == 1 && wire == 2) {
+            RpcErrorInfo error;
+            if (parse_rpc_error(message, error)) {
+                std::printf("Asynchronous kRPC error in %s.%s: %s\n",
+                            error.service.c_str(), error.exception.c_str(),
+                            error.description.c_str());
+            }
+            if (!reader.skip(wire)) break;
+        } else if (field == 2 && wire == 2) {
+            const std::uint8_t* result = nullptr;
+            std::size_t result_length = 0;
+            if (!reader.read_bytes(result, result_length)) break;
+            RpcErrorInfo error;
+            if (parse_procedure_error(result, result_length, error)) {
+                std::printf("Asynchronous kRPC error in %s.%s: %s\n",
+                            error.service.c_str(), error.exception.c_str(),
+                            error.description.c_str());
+            } else {
+                const std::uint8_t* encoded_error = nullptr;
+                std::size_t encoded_error_length = 0;
+                if (find_nested_field(result, result_length, 1,
+                                      encoded_error, encoded_error_length)) {
+                    std::printf("Malformed asynchronous kRPC error\n");
+                }
+            }
+        } else if (!reader.skip(wire)) {
+            break;
+        }
+    }
+    if (!reader.done()) {
+        std::printf("Malformed asynchronous kRPC response\n");
+    }
     return true;
 }
 

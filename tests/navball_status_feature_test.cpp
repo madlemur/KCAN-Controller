@@ -10,6 +10,7 @@
 
 #include "krpc/wire.h"
 #include "can_controller.h"
+#include "can/flight_state.h"
 
 #include <algorithm>
 #include <cassert>
@@ -22,6 +23,9 @@
 
 std::vector<std::pair<std::uint16_t, kcan::NormalizedVector3>>
     captured_directions;
+kcan::FlightState captured_flight_state;
+std::uint32_t captured_now_ms = 0;
+std::size_t published_target_status_count = 0;
 
 namespace {
 
@@ -79,9 +83,20 @@ public:
         return true;
     }
 
+    void invalidate_feature(kcan::FeatureKind feature,
+                            kcan::VesselSession&) override {
+        invalidated.push_back(feature);
+        if (feature == kcan::FeatureKind::FlightAltitude) {
+            captured_flight_state.clear_altitude();
+        } else if (feature == kcan::FeatureKind::FlightSpeed) {
+            captured_flight_state.clear_speed();
+        }
+    }
+
     std::vector<std::uint32_t> published_scenes;
     std::vector<std::uint64_t> configured_vessels;
     std::size_t clear_count = 0;
+    std::vector<kcan::FeatureKind> invalidated;
 };
 
 std::vector<std::uint8_t> make_stream_update(
@@ -99,6 +114,140 @@ std::vector<std::uint8_t> make_stream_update(
     std::vector<std::uint8_t> update;
     krpc::append_bytes(update, 3, stream_update);
     return update;
+}
+
+void test_stream_error() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
+         "KRPC", "get_GameScene", 0.0f, false}, {}, operations));
+
+    std::vector<std::uint8_t> error;
+    krpc::append_string(error, 1, "KRPC");
+    krpc::append_string(error, 2, "InvalidOperationException");
+    krpc::append_string(error, 3, "stream ended");
+    std::vector<std::uint8_t> procedure_result;
+    krpc::append_bytes(procedure_result, 1, error);
+    std::vector<std::uint8_t> result;
+    krpc::append_u64_field(result, 1, 200);
+    krpc::append_bytes(result, 2, procedure_result);
+    std::vector<std::uint8_t> stream_update;
+    krpc::append_bytes(stream_update, 1, result);
+    std::vector<std::uint8_t> update;
+    krpc::append_bytes(update, 3, stream_update);
+    assert(!kcan::process_stream_update(
+        update, session, operations, manager, host, hooks));
+    assert(hooks.published_scenes.empty());
+}
+
+void test_multiple_stream_results() {
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
+         "KRPC", "get_GameScene", 0.0f, false}, {}, operations));
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::ActiveVessel, kcan::StreamScope::Scene,
+         "SpaceCenter", "get_ActiveVessel", 0.0f, false}, {}, operations));
+    const auto scene = make_stream_update(200, {2});
+    const auto vessel = make_stream_update(201, {42});
+    const std::uint8_t* bytes = nullptr;
+    std::size_t length = 0;
+    std::vector<std::uint8_t> batch;
+    assert(krpc::find_nested_field(scene, 3, bytes, length));
+    batch.insert(batch.end(), bytes, bytes + length);
+    assert(krpc::find_nested_field(vessel, 3, bytes, length));
+    batch.insert(batch.end(), bytes, bytes + length);
+    std::vector<std::uint8_t> update;
+    krpc::append_bytes(update, 3, batch);
+    assert(kcan::process_stream_update(
+        update, session, operations, manager, host, hooks));
+    assert(session.is_flight_scene());
+    assert(session.active_vessel_id == 42);
+}
+
+void test_telemetry_refresh() {
+    kcan::VesselSession session;
+    session.last_scene = static_cast<std::uint32_t>(kcan::Scene::Flight);
+    session.flight_streams_added = true;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.flight_streams.add(
+        {kcan::FeatureKind::FlightAltitude, kcan::StreamScope::Vessel,
+         "SpaceCenter", "Flight_get_MeanAltitude", 0.0f, true},
+        {{42}}, operations));
+    assert(session.flight_streams.add(
+        {kcan::FeatureKind::FlightSpeed, kcan::StreamScope::Vessel,
+         "SpaceCenter", "Flight_get_Speed", 0.0f, true},
+        {{43}}, operations));
+    assert(session.flight_streams.add(
+        {kcan::FeatureKind::ControlNodes, kcan::StreamScope::Vessel,
+         "SpaceCenter", "Control_get_Nodes", 0.0f, false},
+        {{44}}, operations));
+    const auto bindings = kcan::telemetry_refresh_bindings(session);
+    assert(bindings.size() == 2);
+    assert(bindings[0].arguments == std::vector<std::vector<std::uint8_t>>{{42}});
+
+    auto procedure_value = [](double number) {
+        std::vector<std::uint8_t> bytes(sizeof(number));
+        std::memcpy(bytes.data(), &number, sizeof(number));
+        std::vector<std::uint8_t> result;
+        krpc::append_bytes(result, 2, bytes);
+        return result;
+    };
+    auto response_with = [&](const std::vector<std::uint8_t>& altitude) {
+        std::vector<std::uint8_t> rpc;
+        krpc::append_bytes(rpc, 2, altitude);
+        krpc::append_bytes(rpc, 2, procedure_value(5.0));
+        std::vector<std::uint8_t> response;
+        krpc::append_bytes(response, 2, rpc);
+        return response;
+    };
+    const auto response = response_with(procedure_value(100.0));
+    captured_flight_state.clear();
+    captured_now_ms = 100;
+    assert(kcan::process_telemetry_refresh(
+        response, bindings, session, operations, host, hooks));
+    captured_now_ms = 1600;
+    assert(kcan::process_telemetry_refresh(
+        response, bindings, session, operations, host, hooks));
+    const auto fresh = captured_flight_state.load(3000);
+    assert(fresh.altitude_fresh && fresh.speed_fresh);
+    assert(fresh.altitude_cm == 10000 && fresh.speed_cm_per_s == 500);
+
+    std::vector<std::uint8_t> error;
+    krpc::append_string(error, 1, "KRPC");
+    krpc::append_string(error, 2, "ObjectNotLoadedException");
+    std::vector<std::uint8_t> failed_result;
+    krpc::append_bytes(failed_result, 1, error);
+    captured_now_ms = 3100;
+    assert(kcan::process_telemetry_refresh(
+        response_with(failed_result), bindings, session, operations, host, hooks));
+    const auto unavailable = captured_flight_state.load(3100);
+    assert(!unavailable.altitude_fresh && unavailable.speed_fresh);
+    assert(hooks.invalidated.back() == kcan::FeatureKind::FlightAltitude);
+    captured_now_ms = 3150;
+    assert(kcan::process_telemetry_refresh(
+        response, bindings, session, operations, host, hooks));
+    assert(captured_flight_state.load(3150).altitude_fresh);
+
+    assert(!kcan::process_telemetry_refresh(
+        {0x12, 0x02, 0x12, 0x80}, bindings, session, operations, host, hooks));
+    assert(session.flight_streams.remove_feature(
+        kcan::FeatureKind::FlightAltitude, operations));
+    captured_flight_state.clear_altitude();
+    captured_now_ms = 3200;
+    assert(kcan::process_telemetry_refresh(
+        response, bindings, session, operations, host, hooks));
+    assert(!captured_flight_state.load(3200).altitude_fresh);
 }
 
 void test_session_stream_update_processing() {
@@ -209,20 +358,22 @@ void test_configuration_and_routing() {
     kcan::VesselSession session;
     kcan::FeatureHost host;
 
-    assert(feature.configure(88, 42, registry, operations));
-    assert(registry.size() == 3);
+    assert(feature.configure(88, registry, operations));
+    assert(registry.size() == 5);
     assert(registry.route(200) == kcan::FeatureKind::NavballSAS);
     assert(registry.route(201) == kcan::FeatureKind::NavballRCS);
-    assert(registry.route(202) == kcan::FeatureKind::NavballTarget);
+    assert(registry.route(202) == kcan::FeatureKind::NavballStatusTargetVessel);
     assert(registry.route(999) == kcan::FeatureKind::Unknown);
-    const std::vector<std::size_t> expected_counts{1, 1, 1};
+    const std::vector<std::size_t> expected_counts{1, 1, 0, 0, 0};
     assert(operations.argument_counts == expected_counts);
     assert(operations.added[0].second == "Control_get_SAS");
     assert(operations.added[1].second == "Control_get_RCS");
-    assert(operations.added[2].second == "Vessel_get_Target");
+    assert(operations.added[2].second == "get_TargetVessel");
+    assert(operations.added[3].second == "get_TargetBody");
+    assert(operations.added[4].second == "get_TargetDockingPort");
 
     assert(registry.remove_all(operations));
-    const std::vector<std::uint64_t> expected_removed{200, 201, 202};
+    const std::vector<std::uint64_t> expected_removed{200, 201, 202, 203, 204};
     assert(operations.removed == expected_removed);
     assert(registry.size() == 0);
 
@@ -252,8 +403,34 @@ void test_decoding() {
     assert(disabled.valid && !disabled.active);
 
     const kcan::features::NavballStatusUpdate nulled =
-        feature.decode(kcan::FeatureKind::NavballTarget, {}, true);
+        feature.decode(kcan::FeatureKind::NavballStatusTargetVessel, {}, true);
     assert(nulled.valid && !nulled.active);
+    assert(!feature.decode(kcan::FeatureKind::NavballSAS, {2}, false).valid);
+    assert(!feature.decode(kcan::FeatureKind::NavballSAS, {}, true).valid);
+    assert(!feature.decode(kcan::FeatureKind::NavballStatusTargetVessel,
+                           {0x80}, false).valid);
+
+    kcan::VesselSession session;
+    published_target_status_count = 0;
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetVessel,
+                          {123}, false, session));
+    assert(session.has_target);
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetBody,
+                          {4}, false, session));
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetVessel,
+                          {}, true, session));
+    assert(session.has_target);
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetBody,
+                          {}, true, session));
+    assert(!session.has_target);
+    assert(published_target_status_count == 0);
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetDockingPort,
+                          {3}, false, session));
+    assert(session.has_target);
+    assert(published_target_status_count == 1);
+    assert(feature.handle(kcan::FeatureKind::NavballStatusTargetDockingPort,
+                          {}, true, session));
+    assert(!session.has_target);
 }
 
 void test_registry_rollback() {
@@ -295,11 +472,12 @@ std::vector<std::uint8_t> encode_vector3(
         std::uint64_t bits = 0;
         static_assert(sizeof(bits) == sizeof(components[index]));
         std::memcpy(&bits, &components[index], sizeof(bits));
-        krpc::append_key(value, index + 1, 1);
+        std::vector<std::uint8_t> component;
         for (unsigned int byte = 0; byte < sizeof(bits); ++byte) {
-            value.push_back(
+            component.push_back(
                 static_cast<std::uint8_t>(bits >> (byte * 8)));
         }
+        krpc::append_bytes(value, 1, component);
     }
     return value;
 }
@@ -368,7 +546,8 @@ void test_direction_feature_routing_and_targets() {
     assert(session.navball_streams.route(transformed_position_stream) ==
            kcan::FeatureKind::NavballTargetDirection);
     assert(operations.arguments_by_stream.back().size() == 3);
-    assert(operations.arguments_by_stream.back()[0].size() == 27);
+    assert(operations.arguments_by_stream.back()[0] ==
+           encode_vector3(0.0, 0.0, 0.0));
     std::vector<std::uint8_t> expected_body_frame;
     krpc::append_varint(expected_body_frame, 789);
     assert(operations.arguments_by_stream.back()[1] ==
@@ -389,10 +568,23 @@ void test_direction_feature_routing_and_targets() {
 
 }  // namespace
 
-void can_set_flight_value(CanFlightValue, std::int64_t) {}
+void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
+    if (value == CanFlightValue::Altitude) {
+        captured_flight_state.set_altitude(
+            static_cast<std::uint32_t>(amount), captured_now_ms);
+    } else if (value == CanFlightValue::Speed) {
+        captured_flight_state.set_speed(
+            static_cast<std::uint32_t>(amount), captured_now_ms);
+    }
+}
 void can_clear_flight_value(CanFlightValue) {}
 void can_set_navball_status(
-    const kcan::NavballStatus&, kcan::NavballStatusField) {}
+    const kcan::NavballStatus&, kcan::NavballStatusField field) {
+    if (field == kcan::NavballStatusField::Target) {
+        ++published_target_status_count;
+    }
+}
+void can_clear_navball_status(kcan::NavballStatusField) {}
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
 bool can_set_navball_direction(
     std::uint16_t signal_id, const kcan::NormalizedVector3& direction) {
@@ -402,6 +594,9 @@ bool can_set_navball_direction(
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
+    test_stream_error();
+    test_multiple_stream_results();
+    test_telemetry_refresh();
     test_session_stream_update_processing();
     test_scene_enum_wire_values();
     test_configuration_and_routing();

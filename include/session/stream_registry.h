@@ -15,6 +15,7 @@ namespace kcan {
 struct StreamBinding {
     StreamSpec spec;
     std::uint64_t stream_id;
+    std::vector<std::vector<std::uint8_t>> arguments;
 };
 
 class StreamRegistry {
@@ -36,6 +37,7 @@ public:
     bool remove_feature(FeatureKind feature,
                         StreamOperations& operations);
     std::size_t size() const { return bindings_.size(); }
+    const std::vector<StreamBinding>& bindings() const { return bindings_; }
 
 private:
     std::vector<StreamBinding> bindings_;

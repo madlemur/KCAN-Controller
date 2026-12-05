@@ -107,6 +107,12 @@ bool parse_procedure_result_error(const std::uint8_t* data,
 
 }  // namespace
 
+bool parse_procedure_error(const std::uint8_t* result,
+                           std::size_t result_length,
+                           RpcErrorInfo& error) {
+    return parse_procedure_result_error(result, result_length, error);
+}
+
 bool parse_connection_response(const std::vector<std::uint8_t>& message,
                                unsigned int expected_protocol) {
     ConnectionResponseInfo response;
@@ -298,8 +304,6 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
         return false;
     }
 
-    bool saw_value = false;
-    bool saw_null = false;
     FieldReader rpc_reader(rpc_response, rpc_response_length);
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
@@ -332,14 +336,12 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                     return false;
                 }
                 result.value.assign(value, value + value_length);
-                saw_value = true;
             } else if (field == 3 && wire_type == 0) {
                 std::uint64_t is_null = 0;
                 if (!result_reader.read_varint(is_null)) {
                     return false;
                 }
                 result.is_null = is_null != 0;
-                saw_null = true;
             } else if (!result_reader.skip(wire_type)) {
                 return false;
             }
@@ -347,7 +349,7 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
         if (!result_reader.done()) {
             return false;
         }
-        return saw_value || saw_null;
+        return true;
     }
     return false;
 }
@@ -418,7 +420,8 @@ bool parse_rpc_batch_result(const std::vector<std::uint8_t>& response,
 bool decode_u64(const std::vector<std::uint8_t>& value,
                 std::uint64_t& decoded) {
     std::size_t position = 0;
-    return read_varint(value.data(), value.size(), position, decoded);
+    return read_varint(value.data(), value.size(), position, decoded) &&
+           position == value.size();
 }
 
 bool decode_stream_id(const std::vector<std::uint8_t>& value,
@@ -481,31 +484,28 @@ bool decode_double(const std::vector<std::uint8_t>& value,
 bool decode_vector3(const std::vector<std::uint8_t>& value,
                     double& x, double& y, double& z) {
     double components[3] = {};
-    bool found[3] = {};
+    std::size_t count = 0;
     FieldReader reader(value.data(), value.size());
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
     while (reader.next(field, wire_type)) {
-        if (field >= 1 && field <= 3 && wire_type == 1) {
+        if (field == 1 && wire_type == 2) {
+            const std::uint8_t* bytes = nullptr;
+            std::size_t length = 0;
+            if (count == 3 || !reader.read_bytes(bytes, length) ||
+                length != sizeof(double)) {
+                return false;
+            }
             std::uint64_t raw = 0;
-            const std::size_t position = reader.position();
-            if (position + sizeof(raw) > value.size()) {
-                return false;
-            }
             for (std::size_t i = 0; i < sizeof(raw); ++i) {
-                raw |= static_cast<std::uint64_t>(value[position + i])
-                       << (i * 8);
+                raw |= static_cast<std::uint64_t>(bytes[i]) << (i * 8);
             }
-            std::memcpy(&components[field - 1], &raw, sizeof(raw));
-            found[field - 1] = true;
-            if (!reader.skip(wire_type)) {
-                return false;
-            }
+            std::memcpy(&components[count++], &raw, sizeof(raw));
         } else if (!reader.skip(wire_type)) {
             return false;
         }
     }
-    if (!reader.done() || !found[0] || !found[1] || !found[2] ||
+    if (!reader.done() || count != 3 ||
         !std::isfinite(components[0]) ||
         !std::isfinite(components[1]) ||
         !std::isfinite(components[2])) {
@@ -519,64 +519,36 @@ bool decode_vector3(const std::vector<std::uint8_t>& value,
 
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
                              double& magnitude) {
-    double components[3] = {};
-    bool found[3] = {};
-    FieldReader reader(value.data(), value.size());
-    std::uint32_t field = 0;
-    std::uint32_t wire_type = 0;
-    while (reader.next(field, wire_type)) {
-        if (field >= 1 && field <= 3 && wire_type == 1) {
-            std::uint64_t raw = 0;
-            std::size_t position = reader.position();
-            if (position + sizeof(raw) > value.size()) {
-                return false;
-            }
-            for (std::size_t i = 0; i < sizeof(raw); ++i) {
-                raw |= static_cast<std::uint64_t>(value[position + i])
-                       << (i * 8);
-            }
-            std::memcpy(&components[field - 1], &raw, sizeof(raw));
-            found[field - 1] = true;
-            if (!reader.skip(wire_type)) {
-                return false;
-            }
-        } else if (!reader.skip(wire_type)) {
-            return false;
-        }
-    }
-    if (!found[0] || !found[1] || !found[2]) {
-        return false;
-    }
-    if (!std::isfinite(components[0]) ||
-        !std::isfinite(components[1]) ||
-        !std::isfinite(components[2])) {
-        return false;
-    }
-    magnitude = std::sqrt(components[0] * components[0] +
-                          components[1] * components[1] +
-                          components[2] * components[2]);
+    double x = 0.0, y = 0.0, z = 0.0;
+    if (!decode_vector3(value, x, y, z)) return false;
+    magnitude = std::hypot(x, y, z);
     return std::isfinite(magnitude);
 }
 
 bool decode_first_object_id(const std::vector<std::uint8_t>& value,
                             std::uint64_t& object_id) {
-    const std::uint8_t* item = nullptr;
-    std::size_t item_length = 0;
-    if (!find_nested_field(value, 1, item, item_length)) {
-        return false;
-    }
-    FieldReader reader(item, item_length);
+    FieldReader reader(value.data(), value.size());
     std::uint32_t field = 0;
-    std::uint32_t wire_type = 0;
-    while (reader.next(field, wire_type)) {
-        if (field == 1 && wire_type == 0) {
-            return reader.read_varint(object_id);
-        }
-        if (!reader.skip(wire_type)) {
+    std::uint32_t wire = 0;
+    bool found = false;
+    while (reader.next(field, wire)) {
+        if (field == 1 && wire == 2) {
+            const std::uint8_t* item = nullptr;
+            std::size_t item_length = 0;
+            std::size_t position = 0;
+            std::uint64_t decoded = 0;
+            if (!reader.read_bytes(item, item_length) ||
+                !read_varint(item, item_length, position, decoded) ||
+                position != item_length || decoded == 0) {
+                return false;
+            }
+            if (!found) object_id = decoded;
+            found = true;
+        } else if (!reader.skip(wire)) {
             return false;
         }
     }
-    return false;
+    return reader.done() && found;
 }
 
 bool parse_resource_names(const std::vector<std::uint8_t>& value,

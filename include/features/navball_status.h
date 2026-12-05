@@ -24,7 +24,9 @@ public:
     static bool owns(FeatureKind feature) {
         return feature == FeatureKind::NavballSAS ||
                feature == FeatureKind::NavballRCS ||
-               feature == FeatureKind::NavballTarget;
+               feature == FeatureKind::NavballStatusTargetVessel ||
+               feature == FeatureKind::NavballStatusTargetBody ||
+               feature == FeatureKind::NavballStatusTargetDockingPort;
     }
     static bool dispatch(FeatureKind feature,
                          std::uint64_t stream_id,
@@ -38,7 +40,6 @@ public:
     }
 
     bool configure(std::uint64_t control_object_id,
-                   std::uint64_t vessel_id,
                    StreamRegistry& registry,
                    StreamOperations& operations);
 

@@ -83,7 +83,7 @@ int main() {
            kcan::FeatureKind::ControlNodes);
 
     std::vector<std::uint8_t> node;
-    krpc::append_u64_field(node, 1, 123);
+    krpc::append_varint(node, 123);
     std::vector<std::uint8_t> node_list;
     krpc::append_bytes(node_list, 1, node);
     assert(maneuver.handle(
@@ -128,8 +128,23 @@ int main() {
 #endif
 
     std::vector<std::uint8_t> stage;
-    krpc::append_varint(stage, 3);
+    krpc::append_varint(stage, 6);
     const kcan::features::ManeuverUpdate stage_update =
         maneuver.decode(kcan::FeatureKind::ControlStage, stage, false);
     assert(stage_update.valid && stage_update.stage == 3);
+    assert(!maneuver.decode(kcan::FeatureKind::ControlStage, {1}, false).valid);
+    assert(maneuver.decode(kcan::FeatureKind::ControlStage, {0xfe, 0x03},
+                           false).stage == 255);
+    assert(!maneuver.decode(kcan::FeatureKind::ControlStage, {0x80, 0x04},
+                            false).valid);
+    assert(!maneuver.decode(kcan::FeatureKind::ControlStage, {6, 0},
+                            false).valid);
+    assert(maneuver.decode(kcan::FeatureKind::ControlNodes, node_list,
+                           false).node_id == 123);
+    assert(!maneuver.decode(kcan::FeatureKind::ControlNodes, {0x0a, 0x01, 0x80},
+                            false).valid);
+    auto invalid_list = node_list;
+    krpc::append_bytes(invalid_list, 1, std::vector<std::uint8_t>{0x80});
+    assert(!maneuver.decode(kcan::FeatureKind::ControlNodes, invalid_list,
+                            false).valid);
 }

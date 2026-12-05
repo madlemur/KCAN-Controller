@@ -24,7 +24,6 @@ std::vector<std::uint8_t> encode_object_argument(
 
 bool NavballStatusFeature::configure(
     std::uint64_t control_object_id,
-    std::uint64_t vessel_id,
     StreamRegistry& registry,
     StreamOperations& operations) {
     const std::size_t checkpoint = registry.checkpoint();
@@ -42,9 +41,19 @@ bool NavballStatusFeature::configure(
             success;
     }
     success = registry.add(
-        {FeatureKind::NavballTarget, StreamScope::Vessel,
-         "SpaceCenter", "Vessel_get_Target", 0.0f, false},
-        {encode_object_argument(vessel_id)}, operations) &&
+        {FeatureKind::NavballStatusTargetVessel, StreamScope::Vessel,
+         "SpaceCenter", "get_TargetVessel", 0.0f, false},
+        {}, operations) &&
+        success;
+    success = registry.add(
+        {FeatureKind::NavballStatusTargetBody, StreamScope::Vessel,
+         "SpaceCenter", "get_TargetBody", 0.0f, false},
+        {}, operations) &&
+        success;
+    success = registry.add(
+        {FeatureKind::NavballStatusTargetDockingPort, StreamScope::Vessel,
+         "SpaceCenter", "get_TargetDockingPort", 0.0f, false},
+        {}, operations) &&
         success;
     if (!success) {
         registry.rollback(checkpoint, operations);
@@ -54,20 +63,22 @@ bool NavballStatusFeature::configure(
 }
 
 NavballStatusUpdate NavballStatusFeature::decode(
-    FeatureKind,
+    FeatureKind feature,
     const std::vector<std::uint8_t>& value,
     bool stream_is_null) const {
-    if (stream_is_null || value.empty()) {
-        return {true, false};
+    if (feature == FeatureKind::NavballSAS ||
+        feature == FeatureKind::NavballRCS) {
+        if (stream_is_null || value.size() != 1 || value[0] > 1) {
+            return {false, false};
+        }
+        return {true, value[0] == 1};
     }
-    if (value.size() == 1) {
-        return {true, value[0] != 0};
-    }
+    if (stream_is_null) return {true, false};
     std::uint64_t decoded = 0;
-    if (!krpc::decode_u64(value, decoded)) {
+    if (!krpc::decode_u64(value, decoded) || decoded == 0) {
         return {false, false};
     }
-    return {true, decoded != 0};
+    return {true, true};
 }
 
 bool NavballStatusFeature::handle(
@@ -82,11 +93,31 @@ bool NavballStatusFeature::handle(
         session.sas_active = update.active;
     } else if (feature == FeatureKind::NavballRCS) {
         session.rcs_active = update.active;
+    } else if (feature == FeatureKind::NavballStatusTargetVessel) {
+        session.status_target_vessel = update.active;
+        session.status_target_vessel_valid = true;
+    } else if (feature == FeatureKind::NavballStatusTargetBody) {
+        session.status_target_body = update.active;
+        session.status_target_body_valid = true;
+    } else if (feature == FeatureKind::NavballStatusTargetDockingPort) {
+        session.status_target_port = update.active;
+        session.status_target_port_valid = true;
     } else {
-        session.has_target = update.active;
+        return false;
     }
+    session.has_target = session.status_target_vessel ||
+                         session.status_target_body ||
+                         session.status_target_port;
     session.set_navball_status(
         session.sas_active, session.rcs_active, session.has_target);
+    if (feature != FeatureKind::NavballSAS &&
+        feature != FeatureKind::NavballRCS &&
+        !(session.status_target_vessel_valid &&
+          session.status_target_body_valid &&
+          session.status_target_port_valid)) {
+        can_clear_navball_status(NavballStatusField::Target);
+        return true;
+    }
     can_set_navball_status(
         {session.sas_active, session.rcs_active, session.has_target},
         feature == FeatureKind::NavballSAS

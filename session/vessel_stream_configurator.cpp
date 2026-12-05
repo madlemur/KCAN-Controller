@@ -39,7 +39,7 @@ bool load_resource_names(
     VesselConfigurationOperations& operations) {
     std::vector<std::uint8_t> resources_result;
     if (!operations.invoke(
-            "SpaceCenter", "Vessel_Resources",
+            "SpaceCenter", "Vessel_get_Resources",
             {encode_object_argument(vessel_id)}, resources_result) ||
         !krpc::decode_u64(resources_result, resources_id) ||
         resources_id == 0) {
@@ -90,15 +90,48 @@ bool setup_flight(SetupContext& context) {
         std::printf("Surface speed reference frame unavailable\n");
         return false;
     }
+    frame_result.clear();
+    std::uint64_t vessel_frame_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "Vessel_get_ReferenceFrame",
+            {encode_object_argument(context.vessel_id)}, frame_result) ||
+        !krpc::decode_u64(frame_result, vessel_frame_id) ||
+        vessel_frame_id == 0) {
+        std::printf("Vessel reference frame unavailable for flight telemetry\n");
+        return false;
+    }
+    frame_result.clear();
+    std::uint64_t hybrid_frame_id = 0;
+    if (!context.configuration_operations.invoke(
+            "SpaceCenter", "ReferenceFrame_static_CreateHybrid",
+            {encode_object_argument(vessel_frame_id),
+             encode_object_argument(vessel_frame_id),
+             encode_object_argument(surface_frame_id)}, frame_result) ||
+        !krpc::decode_u64(frame_result, hybrid_frame_id) ||
+        hybrid_frame_id == 0) {
+        std::printf("Surface velocity hybrid reference frame unavailable\n");
+        return false;
+    }
+    context.session.surface_hybrid_frame_id = hybrid_frame_id;
+    const auto remove_hybrid_on_failure = [&]() {
+        std::vector<std::uint8_t> ignored;
+        if (!context.configuration_operations.invoke(
+                "SpaceCenter", "ReferenceFrame_Remove",
+                {encode_object_argument(hybrid_frame_id)}, ignored)) {
+            std::printf("Failed to remove surface velocity hybrid frame\n");
+        }
+        context.session.surface_hybrid_frame_id = 0;
+    };
     flight_result.clear();
     std::uint64_t surface_flight_object_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_Flight",
             {encode_object_argument(context.vessel_id),
-             encode_object_argument(surface_frame_id)}, flight_result) ||
+             encode_object_argument(hybrid_frame_id)}, flight_result) ||
         !krpc::decode_u64(flight_result, surface_flight_object_id) ||
         surface_flight_object_id == 0) {
         std::printf("Surface speed flight reference unavailable\n");
+        remove_hybrid_on_failure();
         return false;
     }
     features::FlightTelemetryFeature flight_feature;
@@ -109,6 +142,7 @@ bool setup_flight(SetupContext& context) {
         if (!rollback_succeeded) {
             std::printf("Failed to roll back required flight streams\n");
         }
+        remove_hybrid_on_failure();
         return false;
     }
     return true;
@@ -204,7 +238,7 @@ bool setup_navball(SetupContext& context) {
     bool ok = true;
     features::NavballStatusFeature status_feature;
     if (!status_feature.configure(
-            session.control_bridge.control_object_id, context.vessel_id,
+            session.control_bridge.control_object_id,
             session.navball_streams, context.stream_operations)) {
         std::printf("One or more navball status streams unavailable\n");
         ok = false;

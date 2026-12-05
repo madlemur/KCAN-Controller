@@ -48,6 +48,8 @@ public:
     bool invoke_batch(const std::vector<std::vector<std::uint8_t>>& calls,
                       std::uint32_t timeout_ms = 5000);
     bool receive_update(std::vector<std::uint8_t>& update);
+    bool report_unsolicited_response(
+        const std::vector<std::uint8_t>& message);
     bool take_disconnect(DisconnectInfo& disconnect);
 
     static std::vector<std::uint8_t> encode_request(

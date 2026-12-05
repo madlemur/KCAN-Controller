@@ -69,10 +69,17 @@ public:
             krpc::append_varint(result, 90);
             return true;
         }
+        if (std::string(procedure) == "ReferenceFrame_static_CreateHybrid") {
+            krpc::append_varint(result, 92);
+            return true;
+        }
+        if (std::string(procedure) == "ReferenceFrame_Remove") {
+            return true;
+        }
         if (std::string(procedure) == "Vessel_Flight") {
             krpc::append_varint(result, arguments.size() == 2 &&
                                             arguments[1] ==
-                                                std::vector<std::uint8_t>{90}
+                                                std::vector<std::uint8_t>{92}
                                         ? 91 : 89);
             return true;
         }
@@ -228,7 +235,7 @@ void test_vessel_stream_configuration() {
     assert(session.control_bridge.control_object_id == 77);
 #ifdef KCAN_FEATURE_NAVBALL
     assert(session.navball_reference_frame_id == 88);
-    assert(session.navball_streams.size() == 8);
+    assert(session.navball_streams.size() == 10);
 #else
     assert(session.navball_reference_frame_id == 0);
     assert(session.navball_streams.size() == 0);
@@ -238,6 +245,9 @@ void test_vessel_stream_configuration() {
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     expected_procedures.push_back("Vessel_Flight");
     expected_procedures.push_back("Vessel_get_SurfaceSpeedReferenceFrame");
+    expected_procedures.push_back("Vessel_get_ReferenceFrame");
+    expected_procedures.push_back("ReferenceFrame_static_CreateHybrid");
+    const std::size_t hybrid_call = expected_procedures.size() - 1;
     expected_procedures.push_back("Vessel_Flight");
     const std::size_t surface_flight_call = expected_procedures.size() - 1;
 #endif
@@ -250,15 +260,18 @@ void test_vessel_stream_configuration() {
 #endif
 #ifdef KCAN_FEATURE_RESOURCE_STREAMS
     // The fake cannot list resources, so the catalog stays empty.
-    expected_procedures.push_back("Vessel_Resources");
+    expected_procedures.push_back("Vessel_get_Resources");
 #endif
     assert(configuration_operations.invoked_procedures ==
            expected_procedures);
 #ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    assert((configuration_operations.invoked_arguments[hybrid_call] ==
+            std::vector<std::vector<std::uint8_t>>{{88}, {88}, {90}}));
+    assert(session.surface_hybrid_frame_id == 92);
     assert((configuration_operations.invoked_arguments[surface_flight_call] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{42},
-                std::vector<std::uint8_t>{90}}));
+                std::vector<std::uint8_t>{92}}));
     assert((stream_operations.arguments_by_stream[0] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{89}}));
@@ -277,6 +290,21 @@ void test_vessel_stream_configuration() {
     assert(configuration_operations.published_generation == 1);
 }
 
+void test_hybrid_frame_cleanup_on_setup_failure() {
+#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
+    kcan::VesselSession session;
+    kcan::VesselStreamManager manager;
+    FakeStreamOperations streams;
+    FakeVesselConfigurationOperations config;
+    streams.failed_add_procedure = "Flight_get_MeanAltitude";
+    assert(!kcan::configure_vessel(session, 42, streams, manager, config));
+    assert(config.invoked_procedures.back() == "ReferenceFrame_Remove");
+    assert((config.invoked_arguments.back() ==
+            std::vector<std::vector<std::uint8_t>>{{92}}));
+    assert(session.surface_hybrid_frame_id == 0);
+#endif
+}
+
 }  // namespace
 
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
@@ -284,11 +312,13 @@ void can_clear_flight_value(CanFlightValue) {}
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
 void can_set_navball_status(
     const kcan::NavballStatus&, kcan::NavballStatusField) {}
+void can_clear_navball_status(kcan::NavballStatusField) {}
 bool can_set_navball_direction(
     std::uint16_t, const kcan::NormalizedVector3&) { return true; }
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
 int main() {
+    test_hybrid_frame_cleanup_on_setup_failure();
     test_required_and_optional_flight_streams();
     test_resource_stream_rollback();
     test_zero_stream_id_lifecycle();

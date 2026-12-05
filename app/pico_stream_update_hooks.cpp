@@ -5,6 +5,7 @@
 #include "app/pico_stream_update_hooks.h"
 
 #include "can_controller.h"
+#include "krpc/wire.h"
 #include "session/vessel_stream_configurator.h"
 
 #include <cstdio>
@@ -53,10 +54,21 @@ bool PicoStreamUpdateHooks::publish_scene_change(std::uint32_t scene) {
 void PicoStreamUpdateHooks::clear_vessel_streams(
     VesselSession& session,
     StreamOperations& operations) {
+    const std::uint64_t hybrid_frame_id = session.surface_hybrid_frame_id;
+    can_clear_flight_state();
+    session.control_bridge.reset();
     if (!session.remove_vessel_streams(operations)) {
         std::printf("Failed to remove one or more vessel streams\n");
     }
-    can_clear_flight_state();
+    if (hybrid_frame_id != 0) {
+        std::vector<std::uint8_t> argument;
+        std::vector<std::uint8_t> result;
+        krpc::append_varint(argument, hybrid_frame_id);
+        if (!configuration_operations_.invoke(
+                "SpaceCenter", "ReferenceFrame_Remove", {argument}, result)) {
+            std::printf("Failed to remove surface velocity hybrid frame\n");
+        }
+    }
     publish_empty_resource_catalog(
         session.resource_catalog, configuration_operations_);
 }
@@ -69,6 +81,45 @@ bool PicoStreamUpdateHooks::configure_vessel(
     return kcan::configure_vessel(
         session, vessel_id, operations, manager,
         configuration_operations_);
+}
+
+void PicoStreamUpdateHooks::invalidate_feature(
+    FeatureKind feature, VesselSession& session) {
+    switch (feature) {
+    case FeatureKind::FlightAltitude:
+        can_clear_flight_value(CanFlightValue::Altitude); break;
+    case FeatureKind::FlightSpeed:
+        can_clear_flight_value(CanFlightValue::Speed); break;
+    case FeatureKind::FlightVerticalSpeed:
+        can_clear_flight_value(CanFlightValue::VerticalSpeed); break;
+    case FeatureKind::ControlStage:
+        can_clear_flight_value(CanFlightValue::Stage); break;
+    case FeatureKind::ManeuverDeltaV:
+        can_clear_flight_value(CanFlightValue::ManeuverDeltaV); break;
+    case FeatureKind::NavballSAS:
+        can_clear_navball_status(NavballStatusField::Sas); break;
+    case FeatureKind::NavballRCS:
+        can_clear_navball_status(NavballStatusField::Rcs); break;
+    case FeatureKind::NavballStatusTargetVessel:
+        session.status_target_vessel_valid = false;
+        can_clear_navball_status(NavballStatusField::Target); break;
+    case FeatureKind::NavballStatusTargetBody:
+        session.status_target_body_valid = false;
+        can_clear_navball_status(NavballStatusField::Target); break;
+    case FeatureKind::NavballStatusTargetDockingPort:
+        session.status_target_port_valid = false;
+        can_clear_navball_status(NavballStatusField::Target); break;
+    case FeatureKind::NavballProgradeDirection:
+        can_clear_navball_direction(kNavballProgradeSignalId); break;
+    case FeatureKind::NavballRetrogradeDirection:
+        can_clear_navball_direction(kNavballRetrogradeSignalId); break;
+    case FeatureKind::NavballTargetDirection:
+        can_clear_navball_direction(kNavballTargetSignalId);
+        can_clear_navball_direction(kNavballAntiTargetSignalId); break;
+    case FeatureKind::NavballManeuverDirection:
+        can_clear_navball_direction(kNavballManeuverSignalId); break;
+    default: break;
+    }
 }
 
 }  // namespace app

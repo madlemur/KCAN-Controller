@@ -26,9 +26,21 @@ public:
                                   std::uint64_t vessel_id,
                                   StreamOperations& operations,
                                   VesselStreamManager& manager) = 0;
+    virtual void invalidate_feature(FeatureKind feature,
+                                    VesselSession& session) = 0;
 };
 
-void process_stream_update(
+std::vector<StreamBinding> telemetry_refresh_bindings(
+    const VesselSession& session);
+bool process_telemetry_refresh(
+    const std::vector<std::uint8_t>& response,
+    const std::vector<StreamBinding>& bindings,
+    VesselSession& session,
+    StreamOperations& stream_operations,
+    FeatureHost& feature_host,
+    StreamUpdateHooks& hooks);
+
+bool process_stream_update(
     const std::vector<std::uint8_t>& update,
     VesselSession& session,
     StreamOperations& stream_operations,

@@ -26,6 +26,8 @@ public:
         std::uint64_t vessel_id,
         StreamOperations& operations,
         VesselStreamManager& manager) override;
+    void invalidate_feature(FeatureKind feature,
+                            VesselSession& session) override;
 
 private:
     krpc::Clock& clock_;

@@ -91,6 +91,22 @@ public:
         update([&](Data& data) { data.speed.set(speed_cm_per_s, now_ms); });
     }
 
+    void clear_altitude() {
+        update([](Data& data) { data.altitude.clear(); });
+    }
+
+    void clear_speed() {
+        update([](Data& data) { data.speed.clear(); });
+    }
+
+    void clear_vertical_speed() {
+        update([](Data& data) { data.vertical_speed.clear(); });
+    }
+
+    void clear_stage() {
+        update([](Data& data) { data.stage.clear(); });
+    }
+
     void set_vertical_speed(std::int32_t speed_cm_per_s,
                             std::uint32_t now_ms) {
         update([&](Data& data) {
@@ -139,6 +155,17 @@ public:
         update([&](Data& data) { data.stage.set(stage, now_ms); });
     }
 
+    void clear_navball_status(NavballStatusField field) {
+        std::size_t index = 0;
+        switch (field) {
+            case NavballStatusField::Sas: index = 0; break;
+            case NavballStatusField::Rcs: index = 1; break;
+            case NavballStatusField::Target: index = 2; break;
+            default: return;
+        }
+        update([&](Data& data) { data.status[index].valid = false; });
+    }
+
     FlightSnapshot load(
         std::uint32_t now_ms,
         std::uint32_t freshness_timeout_ms = kFreshnessTimeoutMs) const {
@@ -169,15 +196,17 @@ public:
         if (state.stage_fresh) {
             state.stage = data.stage.value;
         }
+        state.navball_status_fresh = true;
         for (std::size_t index = 0; index < kStatusFieldCount; ++index) {
             const StatusField& field = data.status[index];
             if (field.valid &&
                 is_fresh(now_ms, field.updated_ms, freshness_timeout_ms)) {
-                state.navball_status_fresh = true;
                 if (field.active) {
                     state.navball_flags |=
                         static_cast<std::uint8_t>(1U << index);
                 }
+            } else {
+                state.navball_status_fresh = false;
             }
         }
         for (std::size_t index = 0; index < kNavballMarkerCount; ++index) {

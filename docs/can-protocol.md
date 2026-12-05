@@ -153,16 +153,23 @@ Data: 15 CD 5B 07 06 12 0F 00
 ```
 
 While in Flight, vessel telemetry is checked every 250 ms and sent only while
-both altitude and speed have updated within the 2-second freshness window.
-The speed comes from the kRPC surface-speed reference frame, which is
-undefined when the vessel is stationary relative to the surface. In that case
-the controller stops publishing this combined frame until both values update.
+both altitude and speed have been validated within the 2-second freshness
+window. The controller re-queries active flight and navball readouts in a
+batch once per second because kRPC streams send only changed values. A failed
+query invalidates the affected reading; disconnects and vessel or scene
+changes clear the cached flight state.
+The speed uses a hybrid reference frame with the vessel's position and
+orientation and the surface-speed frame's velocity. This remains defined at
+zero surface speed and follows the vessel across sphere-of-influence changes.
 
 ### Navball edge-readout telemetry
 
 These telemetry frames use the indicated signal IDs and are checked every
 250 ms while in Flight. Each value is fresh for 2 seconds after its most recent
-kRPC update, and the controller stops sending a signal when its source expires.
+kRPC stream update or successful validation query, and the controller stops
+sending a signal when its source expires.
+The combined navball status is sent only while all of its status fields are
+fresh.
 The status frame requires `KCAN_FEATURE_NAVBALL=ON`; the flight and maneuver
 readout frames follow their respective feature options.
 

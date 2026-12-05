@@ -82,6 +82,9 @@ inline bool read_varint(const std::uint8_t* data,
     unsigned int shift = 0;
     while (position < length && shift < 64) {
         const std::uint8_t byte = data[position++];
+        if (shift == 63 && byte > 1) {
+            return false;
+        }
         value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
         if ((byte & 0x80) == 0) {
             return true;
@@ -98,7 +101,7 @@ inline bool read_bytes_field(const std::uint8_t* data,
                              std::size_t& value_length) {
     std::uint64_t size = 0;
     if (!read_varint(data, length, position, size) ||
-        position + size > length) {
+        size > length - position) {
         return false;
     }
     value = data + position;
