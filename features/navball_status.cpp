@@ -13,13 +13,6 @@ namespace features {
 
 namespace {
 
-std::vector<std::uint8_t> encode_object_argument(
-    std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
 }  // namespace
 
 bool NavballStatusFeature::configure(
@@ -32,12 +25,12 @@ bool NavballStatusFeature::configure(
         success = registry.add(
             {FeatureKind::NavballSAS, StreamScope::Vessel,
              "SpaceCenter", "Control_get_SAS", 0.0f, false},
-            {encode_object_argument(control_object_id)}, operations) &&
+            {krpc::encode_varint(control_object_id)}, operations) &&
             success;
         success = registry.add(
             {FeatureKind::NavballRCS, StreamScope::Vessel,
              "SpaceCenter", "Control_get_RCS", 0.0f, false},
-            {encode_object_argument(control_object_id)}, operations) &&
+            {krpc::encode_varint(control_object_id)}, operations) &&
             success;
     }
     success = registry.add(

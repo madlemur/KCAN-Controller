@@ -20,7 +20,6 @@
 #include "session/krpc_session.h"
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
-#include "session/vessel_stream_manager.h"
 #include "session/vessel_stream_configurator.h"
 #include "session/stream_update_processor.h"
 #include "session/feature_host.h"
@@ -343,7 +342,6 @@ bool add_session_streams(
 bool refresh_telemetry(
     kcan::VesselSession& session,
     kcan::app::KrpcStreamOperations& stream_operations,
-    kcan::VesselStreamManager& stream_manager,
     kcan::FeatureHost& feature_host,
     kcan::StreamUpdateHooks& hooks) {
     const std::vector<kcan::StreamBinding> bindings =
@@ -371,7 +369,7 @@ bool refresh_telemetry(
     std::vector<std::uint8_t> update;
     while (rpc_client.receive_update(update)) {
         if (!kcan::process_stream_update(
-                update, session, stream_operations, stream_manager,
+                update, session, stream_operations,
                 feature_host, hooks)) {
             return false;
         }
@@ -389,7 +387,6 @@ void run_connected_session(
     kcan::KrpcSession& session_state,
     kcan::VesselSession& session,
     kcan::app::KrpcStreamOperations& stream_operations,
-    kcan::VesselStreamManager& stream_manager,
     kcan::FeatureHost& feature_host,
     std::uint32_t& last_traffic_update_ms) {
     kcan::app::PicoStreamUpdateHooks update_hooks(
@@ -429,7 +426,7 @@ void run_connected_session(
         if (session.should_process_flight_streams() &&
             now_ms - last_refresh_ms >= kTelemetryRefreshIntervalMs) {
             last_refresh_ms = now_ms;
-            if (!refresh_telemetry(session, stream_operations, stream_manager,
+            if (!refresh_telemetry(session, stream_operations,
                                    feature_host, update_hooks)) {
                 std::printf("Reconnecting after telemetry refresh failure\n");
                 abort_tcp();
@@ -446,7 +443,7 @@ void run_connected_session(
             continue;
         }
         if (!kcan::process_stream_update(
-            update, session, stream_operations, stream_manager,
+            update, session, stream_operations,
             feature_host, update_hooks)) {
             std::printf("Reconnecting after kRPC stream failure\n");
             abort_tcp();
@@ -491,7 +488,6 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
 
         kcan::VesselSession session;
         kcan::app::KrpcStreamOperations stream_operations(invoke_rpc);
-        kcan::VesselStreamManager stream_manager;
         kcan::FeatureHost feature_host;
         if (!add_session_streams(session, stream_operations)) {
             abort_tcp();
@@ -511,7 +507,7 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         can_set_controller_status(true, true);
 
         run_connected_session(
-            session_state, session, stream_operations, stream_manager,
+            session_state, session, stream_operations,
             feature_host, last_traffic_update_ms);
     }
 

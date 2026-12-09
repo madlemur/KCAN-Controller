@@ -6,13 +6,10 @@
 
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
-#ifdef KCAN_FEATURE_READOUT
+#include "features/resource_stream.h"
 #include "features/readout_telemetry.h"
-#endif
-#ifdef KCAN_FEATURE_NAVBALL
 #include "features/navball_direction.h"
 #include "features/navball_status.h"
-#endif
 #include "krpc/messages.h"
 #include "krpc/wire.h"
 
@@ -22,19 +19,6 @@ namespace kcan {
 
 namespace {
 
-std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
-std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, value);
-    return argument;
-}
-
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
 bool load_resource_names(
     std::uint64_t vessel_id,
     std::uint64_t& resources_id,
@@ -43,7 +27,7 @@ bool load_resource_names(
     std::vector<std::uint8_t> resources_result;
     if (!operations.invoke(
             "SpaceCenter", "Vessel_get_Resources",
-            {encode_object_argument(vessel_id)}, resources_result) ||
+            {krpc::encode_varint(vessel_id)}, resources_result) ||
         !krpc::decode_u64(resources_result, resources_id) ||
         resources_id == 0) {
         return false;
@@ -52,16 +36,14 @@ bool load_resource_names(
     std::vector<std::uint8_t> names_result;
     return operations.invoke(
                "SpaceCenter", "Resources_get_Names",
-               {encode_object_argument(resources_id)}, names_result) &&
+               {krpc::encode_varint(resources_id)}, names_result) &&
            krpc::parse_resource_names(names_result, names);
 }
-#endif
 
 struct SetupContext {
     VesselSession& session;
     std::uint64_t vessel_id;
     StreamOperations& stream_operations;
-    VesselStreamManager& stream_manager;
     VesselConfigurationOperations& configuration_operations;
 };
 
@@ -72,13 +54,12 @@ struct SetupStep {
     bool (*run)(SetupContext& context);
 };
 
-#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || defined(KCAN_FEATURE_READOUT)
 bool setup_flight(SetupContext& context) {
     std::vector<std::uint8_t> flight_result;
     std::uint64_t flight_object_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_Flight",
-            {encode_object_argument(context.vessel_id)}, flight_result) ||
+            {krpc::encode_varint(context.vessel_id)}, flight_result) ||
         !krpc::decode_u64(flight_result, flight_object_id) ||
         flight_object_id == 0) {
         return false;
@@ -87,7 +68,7 @@ bool setup_flight(SetupContext& context) {
     std::uint64_t surface_frame_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_get_SurfaceSpeedReferenceFrame",
-            {encode_object_argument(context.vessel_id)}, frame_result) ||
+            {krpc::encode_varint(context.vessel_id)}, frame_result) ||
         !krpc::decode_u64(frame_result, surface_frame_id) ||
         surface_frame_id == 0) {
         std::printf("Surface speed reference frame unavailable\n");
@@ -97,7 +78,7 @@ bool setup_flight(SetupContext& context) {
     std::uint64_t vessel_frame_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_get_ReferenceFrame",
-            {encode_object_argument(context.vessel_id)}, frame_result) ||
+            {krpc::encode_varint(context.vessel_id)}, frame_result) ||
         !krpc::decode_u64(frame_result, vessel_frame_id) ||
         vessel_frame_id == 0) {
         std::printf("Vessel reference frame unavailable for flight telemetry\n");
@@ -107,9 +88,9 @@ bool setup_flight(SetupContext& context) {
     std::uint64_t hybrid_frame_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "ReferenceFrame_static_CreateHybrid",
-            {encode_object_argument(vessel_frame_id),
-             encode_object_argument(vessel_frame_id),
-             encode_object_argument(surface_frame_id)}, frame_result) ||
+            {krpc::encode_varint(vessel_frame_id),
+             krpc::encode_varint(vessel_frame_id),
+             krpc::encode_varint(surface_frame_id)}, frame_result) ||
         !krpc::decode_u64(frame_result, hybrid_frame_id) ||
         hybrid_frame_id == 0) {
         std::printf("Surface velocity hybrid reference frame unavailable\n");
@@ -120,7 +101,7 @@ bool setup_flight(SetupContext& context) {
         std::vector<std::uint8_t> ignored;
         if (!context.configuration_operations.invoke(
                 "SpaceCenter", "ReferenceFrame_Remove",
-                {encode_object_argument(hybrid_frame_id)}, ignored)) {
+                {krpc::encode_varint(hybrid_frame_id)}, ignored)) {
             std::printf("Failed to remove surface velocity hybrid frame\n");
         }
         context.session.surface_hybrid_frame_id = 0;
@@ -129,15 +110,14 @@ bool setup_flight(SetupContext& context) {
     std::uint64_t surface_flight_object_id = 0;
     if (!context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_Flight",
-            {encode_object_argument(context.vessel_id),
-             encode_object_argument(hybrid_frame_id)}, flight_result) ||
+            {krpc::encode_varint(context.vessel_id),
+             krpc::encode_varint(hybrid_frame_id)}, flight_result) ||
         !krpc::decode_u64(flight_result, surface_flight_object_id) ||
         surface_flight_object_id == 0) {
         std::printf("Surface speed flight reference unavailable\n");
         remove_hybrid_on_failure();
         return false;
     }
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     features::FlightTelemetryFeature flight_feature;
     bool rollback_succeeded = true;
     if (!flight_feature.configure(
@@ -149,27 +129,15 @@ bool setup_flight(SetupContext& context) {
         remove_hybrid_on_failure();
         return false;
     }
-#else
-    context.session.active_vessel_id = context.vessel_id;
-    context.session.flight_streams_added = true;
-#endif
     context.session.flight_object_id = flight_object_id;
     context.session.surface_flight_object_id = surface_flight_object_id;
     context.session.vessel_reference_frame_id = vessel_frame_id;
     return true;
 }
-#else
-bool setup_flight(SetupContext& context) {
-    context.session.active_vessel_id = context.vessel_id;
-    context.session.flight_streams_added = true;
-    return true;
-}
-#endif
 
-#ifdef KCAN_FEATURE_READOUT
 bool setup_readout(SetupContext& context) {
     VesselSession& session = context.session;
-    const auto vessel = encode_object_argument(context.vessel_id);
+    const auto vessel = krpc::encode_varint(context.vessel_id);
     std::vector<std::uint8_t> result;
     std::uint64_t orbit_id = 0;
     if (!context.configuration_operations.invoke(
@@ -186,16 +154,16 @@ bool setup_readout(SetupContext& context) {
             {vessel}, result) &&
         krpc::decode_u64(result, target_frame) && target_frame != 0) {
         result.clear();
-        const auto frame = encode_object_argument(session.vessel_reference_frame_id);
+        const auto frame = krpc::encode_varint(session.vessel_reference_frame_id);
         if (context.configuration_operations.invoke(
                 "SpaceCenter", "ReferenceFrame_static_CreateHybrid",
-                {frame, frame, encode_object_argument(target_frame)}, result) &&
+                {frame, frame, krpc::encode_varint(target_frame)}, result) &&
             krpc::decode_u64(result, session.readout_hybrid_frame_id) &&
             session.readout_hybrid_frame_id != 0) {
             result.clear();
             if (!context.configuration_operations.invoke(
                     "SpaceCenter", "Vessel_Flight",
-                    {vessel, encode_object_argument(session.readout_hybrid_frame_id)},
+                    {vessel, krpc::encode_varint(session.readout_hybrid_frame_id)},
                     result) ||
                 !krpc::decode_u64(result, session.readout_target_flight_id) ||
                 session.readout_target_flight_id == 0) {
@@ -212,7 +180,6 @@ bool setup_readout(SetupContext& context) {
     features::ReadoutTelemetryFeature feature;
     return feature.configure(orbit_id, session, context.stream_operations);
 }
-#endif
 
 bool setup_control(SetupContext& context) {
     ControlBridge& control = context.session.control_bridge;
@@ -220,7 +187,7 @@ bool setup_control(SetupContext& context) {
     std::uint64_t control_object_id = 0;
     if (context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_get_Control",
-            {encode_object_argument(context.vessel_id)}, control_result)) {
+            {krpc::encode_varint(context.vessel_id)}, control_result)) {
         krpc::decode_u64(control_result, control_object_id);
     }
     control.control_object_id = control_object_id;
@@ -232,8 +199,8 @@ bool setup_control(SetupContext& context) {
     control.extended_action_groups_available =
         context.configuration_operations.invoke(
             "SpaceCenter", "Control_GetActionGroup",
-            {encode_object_argument(control.control_object_id),
-             encode_u64_argument(10)},
+            {krpc::encode_varint(control.control_object_id),
+             krpc::encode_varint(10)},
             action_group_probe);
     if (!control.extended_action_groups_available) {
         std::printf("Extended Action Groups unavailable; using groups 0-9\n");
@@ -247,29 +214,22 @@ bool setup_maneuver(SetupContext& context) {
     if (control_object_id == 0) {
         return false;
     }
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
-    const bool telemetry_enabled = true;
-#else
-    const bool telemetry_enabled = false;
-#endif
     features::ManeuverFeature maneuver_feature;
     if (!maneuver_feature.configure(
-            control_object_id, context.session, context.stream_operations,
-            telemetry_enabled)) {
+            control_object_id, context.session, context.stream_operations)) {
         std::printf("One or more maneuver streams unavailable\n");
         return false;
     }
     return true;
 }
 
-#ifdef KCAN_FEATURE_NAVBALL
 bool setup_navball(SetupContext& context) {
     VesselSession& session = context.session;
     std::vector<std::uint8_t> reference_frame_result;
     const bool reference_frame_ready =
         context.configuration_operations.invoke(
             "SpaceCenter", "Vessel_get_ReferenceFrame",
-            {encode_object_argument(context.vessel_id)},
+            {krpc::encode_varint(context.vessel_id)},
             reference_frame_result) &&
         krpc::decode_u64(
             reference_frame_result, session.navball_reference_frame_id) &&
@@ -284,8 +244,8 @@ bool setup_navball(SetupContext& context) {
         std::vector<std::uint8_t> flight_result;
         if (!context.configuration_operations.invoke(
                 "SpaceCenter", "Vessel_Flight",
-                {encode_object_argument(context.vessel_id),
-                 encode_object_argument(session.navball_reference_frame_id)},
+                {krpc::encode_varint(context.vessel_id),
+                 krpc::encode_varint(session.navball_reference_frame_id)},
                 flight_result) ||
             !krpc::decode_u64(flight_result, flight_object_id) ||
             flight_object_id == 0) {
@@ -310,9 +270,7 @@ bool setup_navball(SetupContext& context) {
     }
     return ok;
 }
-#endif
 
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
 bool setup_resources(SetupContext& context) {
     ResourceCatalog& catalog = context.session.resource_catalog;
     std::vector<std::string> names;
@@ -335,11 +293,12 @@ bool setup_resources(SetupContext& context) {
         return false;
     }
 
-    const StreamSetupResult setup = context.stream_manager.add_resource_streams(
-        context.session, context.stream_operations);
-    if (!setup.ready) {
+    features::ResourceStreamFeature feature;
+    bool rollback_succeeded = true;
+    if (!feature.configure(catalog, context.session.resource_streams,
+                           context.stream_operations, &rollback_succeeded)) {
         std::printf("Failed to add vessel resource stream\n");
-        if (!setup.rollback_succeeded) {
+        if (!rollback_succeeded) {
             std::printf("Failed to roll back one or more resource streams\n");
         }
         publish_empty_resource_catalog(
@@ -348,26 +307,14 @@ bool setup_resources(SetupContext& context) {
     }
     return true;
 }
-#else
-bool setup_resources(SetupContext& context) {
-    publish_empty_resource_catalog(
-        context.session.resource_catalog, context.configuration_operations);
-    return true;
-}
-#endif
 
-// One entry per vessel feature, in setup order. Compiled-out features are
-// absent from the list.
+// One entry per vessel feature, in setup order.
 const SetupStep kSetupSteps[] = {
     {true, setup_flight},
-#ifdef KCAN_FEATURE_READOUT
     {false, setup_readout},
-#endif
     {false, setup_control},
     {false, setup_maneuver},
-#ifdef KCAN_FEATURE_NAVBALL
     {false, setup_navball},
-#endif
     {false, setup_resources},
 };
 
@@ -387,10 +334,9 @@ bool configure_vessel(
     VesselSession& session,
     std::uint64_t vessel_id,
     StreamOperations& stream_operations,
-    VesselStreamManager& stream_manager,
     VesselConfigurationOperations& configuration_operations) {
     SetupContext context{session, vessel_id, stream_operations,
-                         stream_manager, configuration_operations};
+                         configuration_operations};
     for (const SetupStep& step : kSetupSteps) {
         if (!step.run(context) && step.required) {
             return false;

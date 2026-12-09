@@ -17,12 +17,6 @@ namespace app {
 
 namespace {
 
-std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, value);
-    return argument;
-}
-
 std::vector<std::uint8_t> encode_float_argument(float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -77,7 +71,7 @@ bool KrpcStreamOperations::remove_stream(std::uint64_t stream_id) {
     std::vector<std::uint8_t> result;
     return invoke_rpc_(
         "KRPC", "RemoveStream",
-        {encode_u64_argument(stream_id)}, result);
+        {krpc::encode_varint(stream_id)}, result);
 }
 
 bool KrpcStreamOperations::set_stream_rate(
@@ -86,7 +80,7 @@ bool KrpcStreamOperations::set_stream_rate(
     std::vector<std::uint8_t> result;
     return invoke_rpc_(
         "KRPC", "SetStreamRate",
-        {encode_u64_argument(stream_id), encode_float_argument(rate)},
+        {krpc::encode_varint(stream_id), encode_float_argument(rate)},
         result);
 }
 

@@ -21,31 +21,25 @@ date below before starting.
 
 ## Flight scene
 
-- [ ] Record the CMake feature flags enabled in the test build.
 - [ ] Scene change to `Flight` publishes the scene frame.
 - [ ] Scene change out of `Flight` clears stale flight controls and resource
       values.
-- [ ] When `KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical
+- [ ] Altitude, speed, and vertical
       speed update on the CAN bus.
-- [ ] When `KCAN_FEATURE_MANEUVER_TELEMETRY=ON`, stage and maneuver node data
+- [ ] Stage and maneuver node data
       are stable when present.
-- [ ] With `KCAN_FEATURE_NAVBALL=ON`, SAS, RCS, target, and navball status
-      remain active regardless of the other telemetry flags.
-- [ ] With `KCAN_FEATURE_NAVBALL=ON`, prograde, retrograde, target, and maneuver
+- [ ] SAS, RCS, target, and navball status update when available.
+- [ ] Prograde, retrograde, target, and maneuver
       direction markers follow the active vessel; Navball snapshot requests
       replay currently available markers.
-- [ ] With `KCAN_FEATURE_NAVBALL=OFF`, navball status and direction frames are
-      not emitted and navball-specific kRPC streams are not configured.
 
 ## Resources
 
-- [ ] When `KCAN_FEATURE_RESOURCE_STREAMS=OFF`, no resource catalog or resource
-      value frames are expected.
-- [ ] When `KCAN_FEATURE_RESOURCE_STREAMS=ON`, the resource catalog names are
+- [ ] The resource catalog names are
       complete and match the active vessel.
-- [ ] When resources are enabled, amount and capacity frames use the correct
+- [ ] Amount and capacity frames use the correct
       resource IDs.
-- [ ] When resources are enabled, switching vessels clears the old catalog and
+- [ ] Switching vessels clears the old catalog and
       publishes a new catalog.
 
 ## Controls

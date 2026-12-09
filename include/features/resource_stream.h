@@ -17,21 +17,6 @@ namespace features {
 
 class ResourceStreamFeature {
 public:
-    static bool owns(FeatureKind feature) {
-        return feature == FeatureKind::ResourceAmount ||
-               feature == FeatureKind::ResourceCapacity;
-    }
-    static bool dispatch(FeatureKind feature,
-                         std::uint64_t stream_id,
-                         const std::vector<std::uint8_t>& value,
-                         bool stream_is_null,
-                         VesselSession& session,
-                         StreamOperations& operations) {
-        (void)stream_is_null;
-        (void)operations;
-        return ResourceStreamFeature{}.handle(feature, stream_id, value, session);
-    }
-
     bool configure(ResourceCatalog& catalog,
                    StreamRegistry& registry,
                    StreamOperations& operations,

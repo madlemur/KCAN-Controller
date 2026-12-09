@@ -46,23 +46,12 @@ set(OLED_I2C_SCL_PIN "5" CACHE STRING "OLED I2C SCL GPIO")
 set(OLED_I2C_ADDRESS "0x3C" CACHE STRING "SH1106 I2C address")
 set(JOYSTICK_TIMEOUT_MS "500" CACHE STRING
     "Time without joystick samples before clearing its axes (milliseconds)")
-option(KCAN_FEATURE_FLIGHT_TELEMETRY
-    "Subscribe to altitude, speed, and vertical-speed kRPC streams" ON)
-option(KCAN_FEATURE_MANEUVER_TELEMETRY
-    "Subscribe to stage and maneuver delta-v kRPC streams" ON)
-option(KCAN_FEATURE_RESOURCE_STREAMS
-    "Subscribe to vessel resource amount and capacity kRPC streams" ON)
-option(KCAN_FEATURE_NAVBALL
-    "Subscribe to navball status and direction kRPC streams" ON)
-option(KCAN_FEATURE_READOUT
-    "Subscribe to four-row readout telemetry" ON)
-
-message(STATUS "KCAN flight telemetry: ${KCAN_FEATURE_FLIGHT_TELEMETRY}")
-message(STATUS "KCAN maneuver telemetry: ${KCAN_FEATURE_MANEUVER_TELEMETRY}")
-message(STATUS "KCAN resource streams: ${KCAN_FEATURE_RESOURCE_STREAMS}")
-message(STATUS "KCAN navball: ${KCAN_FEATURE_NAVBALL}")
-message(STATUS "KCAN readout: ${KCAN_FEATURE_READOUT}")
-
+foreach(feature FLIGHT_TELEMETRY MANEUVER_TELEMETRY RESOURCE_STREAMS NAVBALL READOUT)
+    if(DEFINED KCAN_FEATURE_${feature} AND NOT KCAN_FEATURE_${feature})
+        message(WARNING
+            "KCAN_FEATURE_${feature} is no longer supported; all telemetry is enabled. Remove it from the CMake cache.")
+    endif()
+endforeach()
 if(NOT "${JOYSTICK_TIMEOUT_MS}" MATCHES "^[0-9]+$" OR
    JOYSTICK_TIMEOUT_MS LESS_EQUAL 0 OR
    JOYSTICK_TIMEOUT_MS GREATER 2147483647)
@@ -108,21 +97,6 @@ add_library(kcan_can STATIC
     can_tx.cpp
     can_rx.cpp
 )
-if(KCAN_FEATURE_FLIGHT_TELEMETRY)
-    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_FLIGHT_TELEMETRY=1)
-endif()
-if(KCAN_FEATURE_MANEUVER_TELEMETRY)
-    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_MANEUVER_TELEMETRY=1)
-endif()
-if(KCAN_FEATURE_RESOURCE_STREAMS)
-    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
-endif()
-if(KCAN_FEATURE_NAVBALL)
-    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_NAVBALL=1)
-endif()
-if(KCAN_FEATURE_READOUT)
-    target_compile_definitions(kcan_can PRIVATE KCAN_FEATURE_READOUT=1)
-endif()
 target_include_directories(kcan_can PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -149,11 +123,13 @@ add_library(kcan_krpc STATIC
     features/resource_stream.cpp
     features/flight_telemetry.cpp
     features/maneuver.cpp
+    features/navball_status.cpp
+    features/navball_direction.cpp
+    features/readout_telemetry.cpp
     session/control_bridge.cpp
     session/control_handler.cpp
     session/vessel_stream_configurator.cpp
     session/stream_update_processor.cpp
-    session/vessel_stream_manager.cpp
     krpc_connection_handshake.cpp
     krpc_transport.cpp
     krpc_lwip_tcp_backend.cpp
@@ -161,36 +137,12 @@ add_library(kcan_krpc STATIC
     krpc_messages.cpp
     krpc_client.cpp
 )
-if(KCAN_FEATURE_NAVBALL)
-    target_sources(kcan_krpc PRIVATE
-        features/navball_status.cpp
-        features/navball_direction.cpp
-    )
-endif()
-if(KCAN_FEATURE_READOUT)
-    target_sources(kcan_krpc PRIVATE features/readout_telemetry.cpp)
-endif()
 target_include_directories(kcan_krpc PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
 )
 target_compile_definitions(kcan_krpc PRIVATE
     KCAN_JOYSTICK_TIMEOUT_MS=${JOYSTICK_TIMEOUT_MS}
 )
-if(KCAN_FEATURE_FLIGHT_TELEMETRY)
-    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_FLIGHT_TELEMETRY=1)
-endif()
-if(KCAN_FEATURE_MANEUVER_TELEMETRY)
-    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_MANEUVER_TELEMETRY=1)
-endif()
-if(KCAN_FEATURE_RESOURCE_STREAMS)
-    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_RESOURCE_STREAMS=1)
-endif()
-if(KCAN_FEATURE_NAVBALL)
-    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_NAVBALL=1)
-endif()
-if(KCAN_FEATURE_READOUT)
-    target_compile_definitions(kcan_krpc PRIVATE KCAN_FEATURE_READOUT=1)
-endif()
 target_link_libraries(kcan_krpc PUBLIC
     pico_stdlib
     pico_cyw43_arch_lwip_threadsafe_background

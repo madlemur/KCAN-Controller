@@ -15,12 +15,6 @@ namespace kcan {
 namespace features {
 namespace {
 
-std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
 std::vector<std::uint8_t> encode_origin_argument() {
     std::vector<std::uint8_t> argument;
     for (int index = 0; index < 3; ++index) {
@@ -73,7 +67,7 @@ bool NavballDirectionFeature::configure(
     bool success = true;
     if (flight_object_id != 0) {
         const std::vector<std::uint8_t> flight_argument =
-            encode_object_argument(flight_object_id);
+            krpc::encode_varint(flight_object_id);
         success = add_optional_stream(
             registry, FeatureKind::NavballProgradeDirection,
             "Flight_get_Prograde", {flight_argument}, operations) && success;
@@ -218,8 +212,8 @@ bool NavballDirectionFeature::handle_target_body_reference_frame(
         {FeatureKind::NavballTargetDirection, StreamScope::Vessel,
          "SpaceCenter", "TransformPosition", 0.0f, false},
         {encode_origin_argument(),
-         encode_object_argument(frame_id),
-         encode_object_argument(session.navball_reference_frame_id)},
+         krpc::encode_varint(frame_id),
+         krpc::encode_varint(session.navball_reference_frame_id)},
         operations);
     if (!added) {
         std::printf("Failed to add target-body direction stream\n");
@@ -237,7 +231,7 @@ bool NavballDirectionFeature::add_target_position_stream(
             session.navball_streams,
             FeatureKind::NavballTargetBodyReferenceFrame,
             "CelestialBody_get_ReferenceFrame",
-            {encode_object_argument(target_id)}, operations);
+            {krpc::encode_varint(target_id)}, operations);
     }
 
     const char* procedure =
@@ -247,8 +241,8 @@ bool NavballDirectionFeature::add_target_position_stream(
     return add_optional_stream(
         session.navball_streams, FeatureKind::NavballTargetDirection,
         procedure,
-        {encode_object_argument(target_id),
-         encode_object_argument(session.navball_reference_frame_id)},
+        {krpc::encode_varint(target_id),
+         krpc::encode_varint(session.navball_reference_frame_id)},
         operations);
 }
 

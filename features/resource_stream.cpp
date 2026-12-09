@@ -15,13 +15,6 @@ namespace features {
 
 namespace {
 
-std::vector<std::uint8_t> encode_object_argument(
-    std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
 std::vector<std::uint8_t> encode_resource_name(
     const std::string& name) {
     std::vector<std::uint8_t> argument;
@@ -51,7 +44,7 @@ bool ResourceStreamFeature::configure(
             if (!registry.add(
                     {kind, StreamScope::Vessel,
                      "SpaceCenter", procedure, 1.0f, false},
-                    {encode_object_argument(catalog.resources_id),
+                    {krpc::encode_varint(catalog.resources_id),
                      encode_resource_name(catalog.names[index])},
                     operations, &stream_id, rollback_succeeded)) {
                 catalog.streams.clear();

@@ -4,7 +4,7 @@
  * One row per frame (or per family of frames) gives its snapshot group, its
  * period and an encoder that reads a FlightSnapshot. Periodic transmission
  * and snapshot replies both walk this table, so a new periodic frame is one
- * row. The optional KCAN_FEATURE_* flags are applied here, and only here.
+ * row.
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -116,33 +116,24 @@ inline EncodeResult encode_readout_row(const FlightSnapshot& snapshot,
 
 }  // namespace periodic_signals_detail
 
-// Ends with a row whose encoder is nullptr so the table is never empty, even
-// with every optional feature turned off.
+// The final row marks the end of the table.
 inline const PeriodicSignal* periodic_signal_table() {
     using namespace periodic_signals_detail;
     static const PeriodicSignal table[] = {
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
         {"Failed to send CAN telemetry", SnapshotGroup::Flight,
          kFlightPeriodMs, 1, encode_telemetry_row},
         {"Failed to send navball flight readout", SnapshotGroup::Flight,
          kFlightPeriodMs, 1, encode_flight_readout_row},
-#endif
-#ifdef KCAN_FEATURE_NAVBALL
         {"Failed to send navball status", SnapshotGroup::Navball,
          kFlightPeriodMs, 1, encode_navball_status_row},
         {"Failed to send navball direction", SnapshotGroup::Navball,
          kFlightPeriodMs, kNavballMarkerCount, encode_navball_marker_row},
-#endif
-#ifdef KCAN_FEATURE_MANEUVER_TELEMETRY
         {"Failed to send maneuver delta-v", SnapshotGroup::Maneuver,
          kFlightPeriodMs, 1, encode_maneuver_delta_v_row},
         {"Failed to send current stage", SnapshotGroup::Maneuver,
          kFlightPeriodMs, 1, encode_stage_row},
-#endif
-#ifdef KCAN_FEATURE_READOUT
         {"Failed to send readout telemetry", SnapshotGroup::Flight,
          kFlightPeriodMs, kReadoutValueCount, encode_readout_row},
-#endif
         {nullptr, SnapshotGroup::Scene, 0, 0, nullptr},
     };
     return table;

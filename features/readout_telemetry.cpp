@@ -13,12 +13,6 @@
 namespace kcan::features {
 namespace {
 
-std::vector<std::uint8_t> object_argument(std::uint64_t id) {
-    std::vector<std::uint8_t> result;
-    krpc::append_varint(result, id);
-    return result;
-}
-
 bool add(StreamRegistry& registry, FeatureKind feature, const char* procedure,
          const std::vector<std::vector<std::uint8_t>>& arguments,
          StreamOperations& operations) {
@@ -54,26 +48,14 @@ ReadoutValue readout_value(FeatureKind feature) {
 
 }  // namespace
 
-bool ReadoutTelemetryFeature::owns(FeatureKind feature) {
-    return readout_value(feature) != ReadoutValue::Count ||
-           is_target_source(feature);
-}
-
-bool ReadoutTelemetryFeature::dispatch(
-    FeatureKind feature, std::uint64_t, const std::vector<std::uint8_t>& value,
-    bool is_null, VesselSession& session, StreamOperations& operations) {
-    return ReadoutTelemetryFeature{}.handle(
-        feature, value, is_null, session, operations);
-}
-
 bool ReadoutTelemetryFeature::configure(
     std::uint64_t orbit_id, VesselSession& session,
     StreamOperations& operations) const {
     bool ok = true;
     auto& registry = session.readout_streams;
-    const auto flight = object_argument(session.flight_object_id);
-    const auto surface = object_argument(session.surface_flight_object_id);
-    const auto vessel = object_argument(session.active_vessel_id);
+    const auto flight = krpc::encode_varint(session.flight_object_id);
+    const auto surface = krpc::encode_varint(session.surface_flight_object_id);
+    const auto vessel = krpc::encode_varint(session.active_vessel_id);
     ok = add(registry, FeatureKind::ReadoutGroundAltitude,
              "Flight_get_SurfaceAltitude", {flight}, operations) && ok;
     ok = add(registry, FeatureKind::ReadoutSeaLevelAltitude,
@@ -83,7 +65,7 @@ bool ReadoutTelemetryFeature::configure(
     ok = add(registry, FeatureKind::ReadoutMissionTime,
              "Vessel_get_MET", {vessel}, operations) && ok;
     if (orbit_id != 0) {
-        const auto orbit = object_argument(orbit_id);
+        const auto orbit = krpc::encode_varint(orbit_id);
         ok = add(registry, FeatureKind::ReadoutOrbitalSpeed,
                  "Orbit_get_Speed", {orbit}, operations) && ok;
         ok = add(registry, FeatureKind::ReadoutApoapsis,
@@ -137,13 +119,13 @@ bool ReadoutTelemetryFeature::handle(
             : feature == FeatureKind::ReadoutTargetBody
                 ? "CelestialBody_Position" : "DockingPort_Position";
         bool ok = add(session.readout_streams, FeatureKind::ReadoutTargetDistance,
-                      position, {object_argument(id),
-                                 object_argument(session.vessel_reference_frame_id)},
+                      position, {krpc::encode_varint(id),
+                                 krpc::encode_varint(session.vessel_reference_frame_id)},
                       operations);
         if (session.readout_target_flight_id != 0) {
             ok = add(session.readout_streams, FeatureKind::ReadoutTargetSpeed,
                      "Flight_get_Speed",
-                     {object_argument(session.readout_target_flight_id)},
+                     {krpc::encode_varint(session.readout_target_flight_id)},
                      operations) && ok;
         }
         if (!ok) clear_target(session, operations);

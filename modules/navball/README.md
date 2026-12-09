@@ -87,8 +87,7 @@ is older than 3 s. While the scene or flight data is missing, the module
 re-requests snapshots with a back-off from 2 s up to 30 s.
 The shared timing helpers are in `include/kcan/freshness.h`.
 
-The controller's `KCAN_FEATURE_NAVBALL` CMake option controls whether navball
-status and direction streams and frames are enabled; it is ON by default.
+The controller supplies navball status and direction streams in every build.
 
 ## Current protocol limitations
 

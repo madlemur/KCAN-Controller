@@ -1,8 +1,9 @@
 /*
- * Host tests for vessel stream setup and rollback.
+ * Host tests for vessel stream configuration and rollback.
  * SPDX-License-Identifier: GPL-3.0-only
  */
-#include "session/vessel_stream_manager.h"
+#include "features/flight_telemetry.h"
+#include "features/resource_stream.h"
 #include "session/vessel_stream_configurator.h"
 #include "can_controller.h"
 #include "krpc/wire.h"
@@ -122,61 +123,50 @@ public:
 
 void test_required_and_optional_flight_streams() {
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
+    kcan::features::FlightTelemetryFeature feature;
     FakeStreamOperations operations;
 
     operations.failed_add_procedure = "Flight_get_Speed";
-    const kcan::StreamSetupResult failed =
-        manager.add_required_flight_streams(
-            session, 42, 99, operations);
-    assert(!failed.ready);
-    assert(failed.rollback_succeeded);
+    bool rollback_succeeded = true;
+    assert(!feature.configure(99, 98, 42, session, operations,
+                              &rollback_succeeded));
+    assert(rollback_succeeded);
     assert((operations.removed_streams ==
             std::vector<std::uint64_t>{100}));
     assert(session.flight_streams.size() == 0);
     assert(!session.flight_streams_added);
 
     operations = FakeStreamOperations{};
-    const kcan::StreamSetupResult ready =
-        manager.add_required_flight_streams(
-            session, 42, 99, operations);
-    assert(ready.ready);
-    assert(ready.rollback_succeeded);
+    operations.failed_add_procedure = "Flight_get_VerticalSpeed";
+    assert(feature.configure(300, 98, 42, session, operations,
+                             &rollback_succeeded));
+    assert(rollback_succeeded);
     assert(session.active_vessel_id == 42);
     assert(session.flight_streams_added);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 100);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 101);
     assert((operations.arguments_by_stream[0][0] ==
-            std::vector<std::uint8_t>{99}));
+            std::vector<std::uint8_t>{0xac, 0x02}));
 
-    operations.failed_add_procedure = "Flight_get_VerticalSpeed";
-    std::uint64_t vertical_speed_stream = kcan::kInvalidStreamId;
-    assert(!manager.add_optional_stream(
-        session, "Flight_get_VerticalSpeed", 99,
-        vertical_speed_stream, operations));
-    assert(vertical_speed_stream == kcan::kInvalidStreamId);
-
-    operations.failed_add_procedure.clear();
-    std::uint64_t sas_stream = kcan::kInvalidStreamId;
-    assert(manager.add_optional_stream(
-        session, "Control_get_SAS", 88,
-        sas_stream, operations));
-    assert(sas_stream == 102);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightVerticalSpeed) ==
+           kcan::kInvalidStreamId);
+    assert((operations.arguments_by_stream[1][0] ==
+            std::vector<std::uint8_t>{98}));
 }
 
 void test_resource_stream_rollback() {
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
+    kcan::features::ResourceStreamFeature feature;
     FakeStreamOperations operations;
     session.resource_catalog.resources_id = 7;
     session.resource_catalog.set_names({"Ore"});
     operations.failed_rate_id = 101;
     operations.failed_remove_id = 101;
 
-    const kcan::StreamSetupResult failed =
-        manager.add_resource_streams(session, operations);
-    assert(!failed.ready);
-    assert(!failed.rollback_succeeded);
+    bool rollback_succeeded = true;
+    assert(!feature.configure(session.resource_catalog, session.resource_streams,
+                              operations, &rollback_succeeded));
+    assert(!rollback_succeeded);
     assert((operations.removed_streams ==
             std::vector<std::uint64_t>{101, 100}));
     assert(session.resource_catalog.streams.empty());
@@ -187,15 +177,15 @@ void test_resource_stream_rollback() {
 
 void test_resource_stream_setup() {
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
+    kcan::features::ResourceStreamFeature feature;
     FakeStreamOperations operations;
     session.resource_catalog.resources_id = 7;
     session.resource_catalog.set_names({"Ore", "Water"});
 
-    const kcan::StreamSetupResult result =
-        manager.add_resource_streams(session, operations);
-    assert(result.ready);
-    assert(result.rollback_succeeded);
+    bool rollback_succeeded = true;
+    assert(feature.configure(session.resource_catalog, session.resource_streams,
+                             operations, &rollback_succeeded));
+    assert(rollback_succeeded);
     assert(session.resource_catalog.streams.size() == 4);
     assert(session.resource_streams.size() == 4);
     assert((operations.rated_streams ==
@@ -218,45 +208,35 @@ void test_resource_stream_setup() {
 
 void test_zero_stream_id_lifecycle() {
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
+    kcan::features::FlightTelemetryFeature feature;
     FakeStreamOperations operations;
     operations.next_stream_id = 0;
     operations.failed_remove_id = kcan::kInvalidStreamId;
 
-    const kcan::StreamSetupResult setup =
-        manager.add_required_flight_streams(
-            session, 42, 99, operations);
-    assert(setup.ready);
+    assert(feature.configure(99, 98, 42, session, operations));
     assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 0);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 1);
 
     assert(session.remove_vessel_streams(operations));
     assert((operations.removed_streams ==
-            std::vector<std::uint64_t>{0, 1}));
+            std::vector<std::uint64_t>{0, 1, 2}));
 }
 
 void test_vessel_stream_configuration() {
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
     FakeStreamOperations stream_operations;
     FakeVesselConfigurationOperations configuration_operations;
 
     assert(kcan::configure_vessel(
-        session, 42, stream_operations, manager,
+        session, 42, stream_operations,
         configuration_operations));
     assert(session.active_vessel_id == 42);
     assert(session.flight_streams_added);
     assert(session.control_bridge.control_object_id == 77);
-#ifdef KCAN_FEATURE_NAVBALL
     assert(session.navball_reference_frame_id == 88);
     assert(session.navball_streams.size() == 10);
-#else
-    assert(session.navball_reference_frame_id == 0);
-    assert(session.navball_streams.size() == 0);
-#endif
     // Steps run in list order; each one invokes only its own procedures.
     std::vector<std::string> expected_procedures;
-#if defined(KCAN_FEATURE_FLIGHT_TELEMETRY) || defined(KCAN_FEATURE_READOUT)
     expected_procedures.push_back("Vessel_Flight");
     expected_procedures.push_back("Vessel_get_SurfaceSpeedReferenceFrame");
     expected_procedures.push_back("Vessel_get_ReferenceFrame");
@@ -264,8 +244,6 @@ void test_vessel_stream_configuration() {
     const std::size_t hybrid_call = expected_procedures.size() - 1;
     expected_procedures.push_back("Vessel_Flight");
     const std::size_t surface_flight_call = expected_procedures.size() - 1;
-#endif
-#ifdef KCAN_FEATURE_READOUT
     expected_procedures.push_back("Vessel_get_Orbit");
     expected_procedures.push_back("Vessel_get_TargetSpeedReferenceFrame");
     expected_procedures.push_back("ReferenceFrame_static_CreateHybrid");
@@ -274,21 +252,15 @@ void test_vessel_stream_configuration() {
     assert(session.readout_hybrid_frame_id == 95);
     assert(session.readout_target_flight_id == 96);
     assert(session.readout_streams.size() == 10);
-#endif
     expected_procedures.push_back("Vessel_get_Control");
     expected_procedures.push_back("Control_GetActionGroup");
-#ifdef KCAN_FEATURE_NAVBALL
     expected_procedures.push_back("Vessel_get_ReferenceFrame");
     expected_procedures.push_back("Vessel_Flight");
     const std::size_t navball_flight_call = expected_procedures.size() - 1;
-#endif
-#ifdef KCAN_FEATURE_RESOURCE_STREAMS
     // The fake cannot list resources, so the catalog stays empty.
     expected_procedures.push_back("Vessel_get_Resources");
-#endif
     assert(configuration_operations.invoked_procedures ==
            expected_procedures);
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     assert((configuration_operations.invoked_arguments[hybrid_call] ==
             std::vector<std::vector<std::uint8_t>>{{88}, {88}, {90}}));
     assert(session.surface_hybrid_frame_id == 92);
@@ -302,35 +274,27 @@ void test_vessel_stream_configuration() {
     assert((stream_operations.arguments_by_stream[1] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{91}}));
-#endif
-#ifdef KCAN_FEATURE_READOUT
     assert((configuration_operations.invoked_arguments[target_hybrid_call] ==
             std::vector<std::vector<std::uint8_t>>{{88}, {88}, {93}}));
-#endif
-#ifdef KCAN_FEATURE_NAVBALL
     assert((configuration_operations.invoked_arguments[navball_flight_call] ==
             std::vector<std::vector<std::uint8_t>>{
                 std::vector<std::uint8_t>{42},
                 std::vector<std::uint8_t>{88}}));
-#endif
     assert(configuration_operations.publish_count == 1);
     assert(configuration_operations.published_names.empty());
     assert(configuration_operations.published_generation == 1);
 }
 
 void test_hybrid_frame_cleanup_on_setup_failure() {
-#ifdef KCAN_FEATURE_FLIGHT_TELEMETRY
     kcan::VesselSession session;
-    kcan::VesselStreamManager manager;
     FakeStreamOperations streams;
     FakeVesselConfigurationOperations config;
     streams.failed_add_procedure = "Flight_get_MeanAltitude";
-    assert(!kcan::configure_vessel(session, 42, streams, manager, config));
+    assert(!kcan::configure_vessel(session, 42, streams, config));
     assert(config.invoked_procedures.back() == "ReferenceFrame_Remove");
     assert((config.invoked_arguments.back() ==
             std::vector<std::vector<std::uint8_t>>{{92}}));
     assert(session.surface_hybrid_frame_id == 0);
-#endif
 }
 
 }  // namespace

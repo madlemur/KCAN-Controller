@@ -5,61 +5,24 @@
 #include "session/feature_host.h"
 
 #include "session/vessel_session.h"
-#ifdef KCAN_FEATURE_NAVBALL
 #include "features/navball_status.h"
 #include "features/navball_direction.h"
-#endif
 #include "features/resource_stream.h"
 #include "features/flight_telemetry.h"
 #include "features/maneuver.h"
-#ifdef KCAN_FEATURE_READOUT
 #include "features/readout_telemetry.h"
-#endif
 
 namespace kcan {
 
 namespace {
 
-// Registries searched when routing a stream. Flight telemetry and maneuver
-// features share flight_streams; a compiled-out feature leaves its registry
-// empty, so listing it is harmless.
+// Flight telemetry and maneuver features share flight_streams.
 constexpr StreamRegistry VesselSession::* kRegistries[] = {
     &VesselSession::session_streams,
     &VesselSession::navball_streams,
     &VesselSession::resource_streams,
     &VesselSession::flight_streams,
     &VesselSession::readout_streams,
-};
-
-using OwnsFn = bool (*)(FeatureKind);
-using DispatchFn = bool (*)(FeatureKind, std::uint64_t,
-                            const std::vector<std::uint8_t>&, bool,
-                            VesselSession&, StreamOperations&);
-
-struct FeatureEntry {
-    OwnsFn owns;
-    DispatchFn dispatch;
-};
-
-// One entry per kRPC feature. A feature compiled out by its
-// KCAN_FEATURE_* flag is simply absent from this list.
-const FeatureEntry kFeatures[] = {
-#ifdef KCAN_FEATURE_NAVBALL
-    {features::NavballStatusFeature::owns,
-     features::NavballStatusFeature::dispatch},
-    {features::NavballDirectionFeature::owns,
-     features::NavballDirectionFeature::dispatch},
-#endif
-    {features::ResourceStreamFeature::owns,
-     features::ResourceStreamFeature::dispatch},
-    {features::FlightTelemetryFeature::owns,
-     features::FlightTelemetryFeature::dispatch},
-    {features::ManeuverFeature::owns,
-     features::ManeuverFeature::dispatch},
-#ifdef KCAN_FEATURE_READOUT
-    {features::ReadoutTelemetryFeature::owns,
-     features::ReadoutTelemetryFeature::dispatch},
-#endif
 };
 
 }  // namespace
@@ -75,19 +38,61 @@ FeatureKind FeatureHost::route(
 }
 
 bool FeatureHost::handle(
-    std::uint64_t stream_id,
+    FeatureKind feature, std::uint64_t stream_id,
     const std::vector<std::uint8_t>& value,
     bool stream_is_null,
     VesselSession& session,
     StreamOperations& operations) const {
-    const FeatureKind feature = route(stream_id, session);
-    for (const FeatureEntry& entry : kFeatures) {
-        if (entry.owns(feature)) {
-            return entry.dispatch(feature, stream_id, value, stream_is_null,
-                                  session, operations);
-        }
+    switch (feature) {
+    case FeatureKind::NavballSAS:
+    case FeatureKind::NavballRCS:
+    case FeatureKind::NavballStatusTargetVessel:
+    case FeatureKind::NavballStatusTargetBody:
+    case FeatureKind::NavballStatusTargetDockingPort:
+        return features::NavballStatusFeature{}.handle(
+            feature, value, stream_is_null, session);
+    case FeatureKind::NavballProgradeDirection:
+    case FeatureKind::NavballRetrogradeDirection:
+    case FeatureKind::NavballTargetVessel:
+    case FeatureKind::NavballTargetBody:
+    case FeatureKind::NavballTargetDockingPort:
+    case FeatureKind::NavballTargetBodyReferenceFrame:
+    case FeatureKind::NavballTargetDirection:
+    case FeatureKind::NavballManeuverDirection:
+        return features::NavballDirectionFeature{}.handle(
+            feature, value, stream_is_null, session, operations);
+    case FeatureKind::ResourceAmount:
+    case FeatureKind::ResourceCapacity:
+        return features::ResourceStreamFeature{}.handle(
+            feature, stream_id, value, session);
+    case FeatureKind::FlightAltitude:
+    case FeatureKind::FlightSpeed:
+    case FeatureKind::FlightVerticalSpeed:
+        return features::FlightTelemetryFeature{}.handle(
+            feature, value, stream_is_null, session);
+    case FeatureKind::ControlStage:
+    case FeatureKind::ControlNodes:
+    case FeatureKind::ManeuverDeltaV:
+        return features::ManeuverFeature{}.handle(
+            feature, value, stream_is_null, session, operations);
+    case FeatureKind::ReadoutGroundAltitude:
+    case FeatureKind::ReadoutOrbitalSpeed:
+    case FeatureKind::ReadoutSurfaceSpeed:
+    case FeatureKind::ReadoutMissionTime:
+    case FeatureKind::ReadoutApoapsis:
+    case FeatureKind::ReadoutPeriapsis:
+    case FeatureKind::ReadoutTargetSpeed:
+    case FeatureKind::ReadoutManeuverTime:
+    case FeatureKind::ReadoutSeaLevelAltitude:
+    case FeatureKind::ReadoutTargetDistance:
+    case FeatureKind::ReadoutTargetVessel:
+    case FeatureKind::ReadoutTargetBody:
+    case FeatureKind::ReadoutTargetDockingPort:
+        return features::ReadoutTelemetryFeature{}.handle(
+            feature, value, stream_is_null, session, operations);
+    default:
+        return false;
     }
-    return false;
 }
 
 }  // namespace kcan

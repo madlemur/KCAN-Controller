@@ -22,7 +22,6 @@ bool dispatch_stream_value(
     bool stream_is_null,
     VesselSession& session,
     StreamOperations& stream_operations,
-    VesselStreamManager& stream_manager,
     FeatureHost& feature_host,
     StreamUpdateHooks& hooks) {
     const FeatureKind feature = feature_host.route(stream_id, session);
@@ -30,12 +29,13 @@ bool dispatch_stream_value(
         feature != FeatureKind::Scene &&
         feature != FeatureKind::ActiveVessel) {
         if (!feature_host.handle(
-            stream_id, stream_value, stream_is_null,
+            feature, stream_id, stream_value, stream_is_null,
             session, stream_operations)) {
             std::printf("Invalid or unhandled value for kRPC stream %llu\n",
                         static_cast<unsigned long long>(stream_id));
             if (feature == FeatureKind::ControlNodes) {
-                feature_host.handle(stream_id, {}, true, session, stream_operations);
+                feature_host.handle(feature, stream_id, {}, true,
+                                    session, stream_operations);
             }
             hooks.invalidate_feature(feature, session, stream_operations);
         }
@@ -86,8 +86,7 @@ bool dispatch_stream_value(
         if (session.update_active_vessel(new_vessel_id)) {
             hooks.clear_vessel_streams(session, stream_operations);
             if (!hooks.configure_vessel(
-                    session, new_vessel_id, stream_operations,
-                    stream_manager)) {
+                    session, new_vessel_id, stream_operations)) {
                 std::printf(
                     "Failed to add streams for active vessel\n");
                 return false;
@@ -102,7 +101,6 @@ bool dispatch_stream_update_result(
     std::size_t result_length,
     VesselSession& session,
     StreamOperations& stream_operations,
-    VesselStreamManager& stream_manager,
     FeatureHost& feature_host,
     StreamUpdateHooks& hooks) {
     std::size_t result_position = 0;
@@ -208,10 +206,10 @@ bool dispatch_stream_update_result(
                     static_cast<unsigned long long>(stream_id),
                     error.service.c_str(), error.exception.c_str(),
                     error.description.c_str());
-#ifdef KCAN_FEATURE_READOUT
         const FeatureKind feature = feature_host.route(stream_id, session);
         if (feature == FeatureKind::ControlNodes) {
-            feature_host.handle(stream_id, {}, true, session, stream_operations);
+            feature_host.handle(feature, stream_id, {}, true,
+                                session, stream_operations);
             hooks.invalidate_feature(feature, session, stream_operations);
             // The server ends failed streams; the refresh poll can still
             // query the node list and recover when nodes become available.
@@ -221,7 +219,8 @@ bool dispatch_stream_update_result(
             const auto nodes = session.flight_streams.find(
                 FeatureKind::ControlNodes);
             if (nodes != kInvalidStreamId) {
-                feature_host.handle(nodes, {}, true, session, stream_operations);
+                feature_host.handle(FeatureKind::ControlNodes, nodes, {}, true,
+                                    session, stream_operations);
             }
             hooks.invalidate_feature(feature, session, stream_operations);
             return true;
@@ -232,12 +231,11 @@ bool dispatch_stream_update_result(
                                      session, stream_operations);
             return true;
         }
-#endif
         return feature_host.route(stream_id, session) == FeatureKind::Unknown;
     }
     return dispatch_stream_value(
         stream_id, stream_value, stream_is_null,
-        session, stream_operations, stream_manager, feature_host, hooks);
+        session, stream_operations, feature_host, hooks);
 }
 
 }  // namespace
@@ -266,7 +264,6 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
             case FeatureKind::NavballRetrogradeDirection:
             case FeatureKind::NavballTargetDirection:
             case FeatureKind::NavballManeuverDirection:
-#ifdef KCAN_FEATURE_READOUT
             case FeatureKind::ControlNodes:
             case FeatureKind::ReadoutGroundAltitude:
             case FeatureKind::ReadoutOrbitalSpeed:
@@ -281,7 +278,6 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
             case FeatureKind::ReadoutTargetVessel:
             case FeatureKind::ReadoutTargetBody:
             case FeatureKind::ReadoutTargetDockingPort:
-#endif
                 result.push_back(binding);
                 break;
             default:
@@ -367,18 +363,18 @@ bool process_telemetry_refresh(
                         result.error.exception.c_str(),
                         result.error.description.c_str());
             if (binding.spec.feature == FeatureKind::ControlNodes) {
-                feature_host.handle(binding.stream_id, {}, true,
-                                    session, stream_operations);
+                feature_host.handle(binding.spec.feature, binding.stream_id,
+                                    {}, true, session, stream_operations);
             }
             hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         } else if (!feature_host.handle(
-                       binding.stream_id, result.value.value,
+                       binding.spec.feature, binding.stream_id, result.value.value,
                        result.value.is_null, session, stream_operations)) {
             std::printf("Invalid telemetry refresh value for stream %llu\n",
                         static_cast<unsigned long long>(binding.stream_id));
             if (binding.spec.feature == FeatureKind::ControlNodes) {
-                feature_host.handle(binding.stream_id, {}, true,
-                                    session, stream_operations);
+                feature_host.handle(binding.spec.feature, binding.stream_id,
+                                    {}, true, session, stream_operations);
             }
             hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         }
@@ -390,7 +386,6 @@ bool process_stream_update(
     const std::vector<std::uint8_t>& update,
     VesselSession& session,
     StreamOperations& stream_operations,
-    VesselStreamManager& stream_manager,
     FeatureHost& feature_host,
     StreamUpdateHooks& hooks) {
     const std::uint8_t* stream_update = nullptr;
@@ -424,7 +419,7 @@ bool process_stream_update(
             }
             if (!dispatch_stream_update_result(
                 result, result_length, session, stream_operations,
-                stream_manager, feature_host, hooks)) {
+                feature_host, hooks)) {
                 return false;
             }
         } else if (!krpc::skip_field(

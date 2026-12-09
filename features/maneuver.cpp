@@ -13,46 +13,23 @@
 namespace kcan {
 namespace features {
 
-namespace {
-
-std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
-}  // namespace
-
 bool ManeuverFeature::configure(
     std::uint64_t control_object_id,
     VesselSession& session,
-    StreamOperations& operations,
-    bool telemetry_enabled) {
-    session.maneuver_telemetry_enabled = telemetry_enabled;
+    StreamOperations& operations) {
     if (control_object_id == 0) return true;
     std::uint64_t stream_id = kInvalidStreamId;
     bool success = true;
-    if (telemetry_enabled) {
-        success = session.flight_streams.add(
-            {FeatureKind::ControlStage, StreamScope::Vessel,
-             "SpaceCenter", "Control_get_CurrentStage", 0.0f, false},
-            {encode_object_argument(control_object_id)},
-            operations, &stream_id) && success;
-    }
-    bool needs_node_stream = telemetry_enabled;
-#ifdef KCAN_FEATURE_NAVBALL
-    needs_node_stream = true;
-#endif
-#ifdef KCAN_FEATURE_READOUT
-    needs_node_stream = true;
-#endif
-    if (needs_node_stream) {
-        success = session.flight_streams.add(
-            {FeatureKind::ControlNodes, StreamScope::Vessel,
-             "SpaceCenter", "Control_get_Nodes", 0.0f, false},
-            {encode_object_argument(control_object_id)},
-            operations, &stream_id) && success;
-    }
+    success = session.flight_streams.add(
+        {FeatureKind::ControlStage, StreamScope::Vessel,
+         "SpaceCenter", "Control_get_CurrentStage", 0.0f, false},
+        {krpc::encode_varint(control_object_id)},
+        operations, &stream_id) && success;
+    success = session.flight_streams.add(
+        {FeatureKind::ControlNodes, StreamScope::Vessel,
+         "SpaceCenter", "Control_get_Nodes", 0.0f, false},
+        {krpc::encode_varint(control_object_id)},
+        operations, &stream_id) && success;
     return success;
 }
 
@@ -108,34 +85,26 @@ bool ManeuverFeature::handle(
             return false;
         }
         if (session.set_maneuver_node(new_node_id)) {
-#ifdef KCAN_FEATURE_READOUT
             can_clear_readout_value(ReadoutValue::ManeuverTime);
             if (!session.flight_streams.remove_feature(
                     FeatureKind::ReadoutManeuverTime, operations)) {
                 std::printf("Failed to replace maneuver time stream\n");
             }
-#endif
             if (!session.flight_streams.remove_feature(
-                    FeatureKind::ManeuverDeltaV, operations) &&
-                session.maneuver_telemetry_enabled) {
+                    FeatureKind::ManeuverDeltaV, operations)) {
                 std::printf("Failed to replace maneuver delta-v stream\n");
             }
-#ifdef KCAN_FEATURE_NAVBALL
             if (!session.flight_streams.remove_feature(
                     FeatureKind::NavballManeuverDirection, operations)) {
                 std::printf("Failed to replace maneuver direction stream\n");
             }
-#endif
             session.maneuver_node_id = new_node_id;
             can_clear_flight_value(CanFlightValue::ManeuverDeltaV);
-#ifdef KCAN_FEATURE_NAVBALL
             can_clear_navball_direction(kNavballManeuverSignalId);
-#endif
-            if (session.maneuver_node_id != 0 &&
-                session.maneuver_telemetry_enabled) {
+            if (session.maneuver_node_id != 0) {
                 std::uint64_t delta_v_stream = kInvalidStreamId;
                 std::vector<std::uint8_t> argument =
-                    encode_object_argument(session.maneuver_node_id);
+                    krpc::encode_varint(session.maneuver_node_id);
                 if (!session.flight_streams.add(
                         {FeatureKind::ManeuverDeltaV,
                          StreamScope::Vessel,
@@ -146,13 +115,12 @@ bool ManeuverFeature::handle(
                     std::printf("Maneuver delta-v stream unavailable\n");
                 }
             }
-#ifdef KCAN_FEATURE_NAVBALL
             if (session.maneuver_node_id != 0 &&
                 session.navball_reference_frame_id != 0) {
                 const std::vector<std::uint8_t> node_argument =
-                    encode_object_argument(session.maneuver_node_id);
+                    krpc::encode_varint(session.maneuver_node_id);
                 const std::vector<std::uint8_t> frame_argument =
-                    encode_object_argument(
+                    krpc::encode_varint(
                         session.navball_reference_frame_id);
                 if (!session.flight_streams.add(
                         {FeatureKind::NavballManeuverDirection,
@@ -163,20 +131,17 @@ bool ManeuverFeature::handle(
                     std::printf("Maneuver direction stream unavailable\n");
                 }
             }
-#endif
         }
-#ifdef KCAN_FEATURE_READOUT
         if (session.maneuver_node_id != 0 &&
             session.flight_streams.find(FeatureKind::ReadoutManeuverTime) ==
                 kInvalidStreamId &&
             !session.flight_streams.add(
                 {FeatureKind::ReadoutManeuverTime, StreamScope::Vessel,
                  "SpaceCenter", "Node_get_TimeTo", 0.0f, false},
-                {encode_object_argument(session.maneuver_node_id)},
+                {krpc::encode_varint(session.maneuver_node_id)},
                 operations)) {
             std::printf("Maneuver time stream unavailable\n");
         }
-#endif
         return true;
     }
     if (feature == FeatureKind::ManeuverDeltaV) {

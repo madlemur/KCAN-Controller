@@ -13,14 +13,8 @@ namespace kcan {
 
 namespace {
 
-std::vector<std::uint8_t> encode_u64_argument(std::uint64_t value) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, value);
-    return argument;
-}
-
 std::vector<std::uint8_t> encode_bool_argument(bool value) {
-    return encode_u64_argument(value ? 1 : 0);
+    return krpc::encode_varint(value ? 1 : 0);
 }
 
 std::vector<std::uint8_t> encode_float_argument(float value) {
@@ -81,7 +75,7 @@ bool ControlBridge::make_button_call(
 
     call = krpc::RpcClient::encode_procedure_call(
         "SpaceCenter", procedure,
-        {encode_u64_argument(control_object_id),
+        {krpc::encode_varint(control_object_id),
          encode_bool_argument(event.state == ButtonState::Pressed)});
     return true;
 }
@@ -91,8 +85,8 @@ bool ControlBridge::make_action_group_call(
     std::vector<std::uint8_t>& call) const {
     call = krpc::RpcClient::encode_procedure_call(
         "SpaceCenter", "Control_ToggleActionGroup",
-        {encode_u64_argument(control_object_id),
-         encode_u64_argument(event.group_id)});
+        {krpc::encode_varint(control_object_id),
+         krpc::encode_varint(event.group_id)});
     return true;
 }
 
@@ -119,7 +113,7 @@ bool ControlBridge::make_joystick_calls(
     for (std::size_t i = 0; i < 3; ++i) {
         calls.push_back(krpc::RpcClient::encode_procedure_call(
             "SpaceCenter", setters[i],
-            {encode_u64_argument(control_object_id),
+            {krpc::encode_varint(control_object_id),
              encode_float_argument(axes[i])}));
     }
     return true;

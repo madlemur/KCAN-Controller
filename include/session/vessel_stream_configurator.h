@@ -6,7 +6,6 @@
 
 #include "session/stream_operations.h"
 #include "session/vessel_session.h"
-#include "session/vessel_stream_manager.h"
 
 #include <cstdint>
 #include <string>
@@ -30,7 +29,6 @@ public:
 bool configure_vessel(VesselSession& session,
                       std::uint64_t vessel_id,
                       StreamOperations& stream_operations,
-                      VesselStreamManager& stream_manager,
                       VesselConfigurationOperations& configuration_operations);
 
 void publish_empty_resource_catalog(

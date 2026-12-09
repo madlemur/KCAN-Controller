@@ -24,8 +24,7 @@ public:
     bool configure_vessel(
         VesselSession& session,
         std::uint64_t vessel_id,
-        StreamOperations& operations,
-        VesselStreamManager& manager) override;
+        StreamOperations& operations) override;
     void invalidate_feature(FeatureKind feature,
                             VesselSession& session,
                             StreamOperations& operations) override;

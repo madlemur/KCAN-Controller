@@ -14,16 +14,6 @@
 namespace kcan {
 namespace features {
 
-namespace {
-
-std::vector<std::uint8_t> encode_object_argument(std::uint64_t object_id) {
-    std::vector<std::uint8_t> argument;
-    krpc::append_varint(argument, object_id);
-    return argument;
-}
-
-}  // namespace
-
 bool FlightTelemetryFeature::configure(
     std::uint64_t flight_object_id,
     std::uint64_t surface_flight_object_id,
@@ -37,7 +27,7 @@ bool FlightTelemetryFeature::configure(
     if (!session.flight_streams.add(
             {FeatureKind::FlightAltitude, StreamScope::Vessel,
              "SpaceCenter", "Flight_get_MeanAltitude", 0.0f, true},
-            {encode_object_argument(flight_object_id)},
+            {krpc::encode_varint(flight_object_id)},
             operations, &stream_id)) {
         if (rollback_succeeded) *rollback_succeeded = true;
         return false;
@@ -45,7 +35,7 @@ bool FlightTelemetryFeature::configure(
     if (!session.flight_streams.add(
             {FeatureKind::FlightSpeed, StreamScope::Vessel,
              "SpaceCenter", "Flight_get_Speed", 0.0f, true},
-            {encode_object_argument(surface_flight_object_id)},
+            {krpc::encode_varint(surface_flight_object_id)},
             operations, &stream_id)) {
         const bool rolled_back =
             session.flight_streams.rollback(checkpoint, operations);
@@ -55,7 +45,7 @@ bool FlightTelemetryFeature::configure(
     if (!session.flight_streams.add(
             {FeatureKind::FlightVerticalSpeed, StreamScope::Vessel,
              "SpaceCenter", "Flight_get_VerticalSpeed", 0.0f, false},
-            {encode_object_argument(surface_flight_object_id)},
+            {krpc::encode_varint(surface_flight_object_id)},
             operations, &stream_id)) {
         std::uint64_t unused = kInvalidStreamId;
         (void)unused;

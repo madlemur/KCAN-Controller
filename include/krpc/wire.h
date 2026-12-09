@@ -23,6 +23,12 @@ inline void append_varint(std::vector<std::uint8_t>& data,
     } while (value != 0);
 }
 
+inline std::vector<std::uint8_t> encode_varint(std::uint64_t value) {
+    std::vector<std::uint8_t> result;
+    append_varint(result, value);
+    return result;
+}
+
 inline void append_u32(std::vector<std::uint8_t>& data,
                        std::uint32_t value) {
     for (std::uint8_t i = 0; i < 4; ++i) {

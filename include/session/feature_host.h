@@ -18,7 +18,7 @@ class FeatureHost {
 public:
     FeatureKind route(std::uint64_t stream_id,
                       const VesselSession& session) const;
-    bool handle(std::uint64_t stream_id,
+    bool handle(FeatureKind feature, std::uint64_t stream_id,
                 const std::vector<std::uint8_t>& value,
                 bool stream_is_null,
                 VesselSession& session,

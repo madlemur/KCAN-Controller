@@ -101,7 +101,6 @@ public:
         navball_target_id = 0;
         navball_target_reference_frame_id = 0;
         navball_target_source = FeatureKind::Unknown;
-        maneuver_telemetry_enabled = true;
         flight_streams_added = false;
         sas_active = false;
         rcs_active = false;
@@ -154,7 +153,6 @@ public:
     FeatureKind navball_target_source = FeatureKind::Unknown;
     std::uint32_t last_scene =
         std::numeric_limits<std::uint32_t>::max();
-    bool maneuver_telemetry_enabled = true;
     bool flight_streams_added = false;
     bool sas_active = false;
     bool rcs_active = false;

@@ -2,18 +2,8 @@
 
 This document defines the CAN frames exchanged by the KCAN Controller.
 
-All telemetry options are enabled by default so CAN modules can consume the
-frames they need from a common controller build. They can be disabled at
-firmware build time if extra traffic or processing becomes a concern. With
-`KCAN_FEATURE_FLIGHT_TELEMETRY=ON`, altitude, speed, and vertical-speed frames
-are emitted; `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` enables stage and maneuver
-delta-v frames; `KCAN_FEATURE_RESOURCE_STREAMS=ON` enables resource catalog
-and resource value frames; `KCAN_FEATURE_NAVBALL=ON` enables navball status and
-direction markers; `KCAN_FEATURE_READOUT=ON` enables the independent
-four-row readout telemetry below.
-The controller still watches the maneuver-node list when maneuver telemetry is
-disabled if navball or readout is enabled, for the Maneuver direction marker
-or time-to-node value.
+The controller includes flight, maneuver, resource, navball, and readout
+telemetry in every build. CAN modules can consume only the frames they need.
 
 For example, the vessel telemetry frame uses identifier `08010001` and eight
 bytes of little-endian payload:
@@ -165,7 +155,7 @@ zero surface speed and follows the vessel across sphere-of-influence changes.
 
 ### Four-row readout telemetry
 
-With `KCAN_FEATURE_READOUT=ON`, the controller sends each value separately
+The controller sends each value separately
 every 250 ms in Flight and in Flight snapshot replies. The priority is 8,
 message type is Telemetry (1), and the signal IDs are:
 
@@ -199,8 +189,6 @@ kRPC stream update or successful validation query, and the controller stops
 sending a signal when its source expires.
 The combined navball status is sent only while all of its status fields are
 fresh.
-The status frame requires `KCAN_FEATURE_NAVBALL=ON`; the flight and maneuver
-readout frames follow their respective feature options.
 
 The vessel telemetry frame contains altitude and speed, and the navball flight
 readout contains altitude and vertical speed. The controller sends either
@@ -261,14 +249,12 @@ For example, Prograde uses:
 ID: 08040001
 ```
 
-When `KCAN_FEATURE_NAVBALL=ON`, the controller publishes Prograde and
+The controller publishes Prograde and
 Retrograde from the active vessel's reference frame, Target and Anti-target
 from the current target's position in that frame, and Maneuver from the first
 maneuver node. Target and Maneuver directions are omitted when their source is
 unavailable. Direction markers are transmitted periodically while available
-and are included in Navball snapshot replies. This remains enabled when
-`KCAN_FEATURE_MANEUVER_TELEMETRY=OFF`; that option disables stage and maneuver
-delta-v readouts, not the navball Maneuver marker.
+and are included in Navball snapshot replies.
 
 ## Quaternion
 
@@ -541,7 +527,7 @@ length   = 0
 | Group | Signal | Frames the controller sends again |
 |---|---:|---|
 | Scene | 1 | SceneChange when known, and ControllerStatus |
-| Navball | 2 | Navball status and direction markers, when `KCAN_FEATURE_NAVBALL=ON` |
+| Navball | 2 | Navball status and direction markers |
 | Flight | 3 | Altitude, speed and vertical speed |
 | Maneuver | 4 | Stage and maneuver delta-v, when maneuver telemetry is enabled |
 | Resources | 5 | Resource catalog, names and values |

@@ -13,9 +13,8 @@ The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
 The hardware-independent joystick input module is in
 [modules/joystick/README.md](modules/joystick/README.md).
-The hardware-independent four-row readout core is in
-[modules/readout/README.md](modules/readout/README.md); hardware integration
-remains to be added.
+The four-row readout module is in
+[modules/readout/README.md](modules/readout/README.md).
 
 ## Requirements
 
@@ -64,30 +63,9 @@ or unavailable kRPC server does not block subsequent button and joystick
 processing. Setup and stream-management RPCs continue to use response
 timeouts.
 
-All kRPC telemetry features are enabled by default so CAN modules can listen
-for the frames they need without requiring a specialized controller build.
-The options remain available if extra traffic or processing becomes a concern:
-
-- `KCAN_FEATURE_FLIGHT_TELEMETRY=ON` (default): altitude, speed, and vertical
-  speed streams.
-- `KCAN_FEATURE_MANEUVER_TELEMETRY=ON` (default): stage and maneuver delta-v
-  streams; the node list remains subscribed when navball or readout is enabled.
-- `KCAN_FEATURE_RESOURCE_STREAMS=ON` (default): resource amount/capacity
-  streams and the published resource catalog.
-- `KCAN_FEATURE_NAVBALL=ON` (default): navball status and direction streams
-  and their CAN frames.
-- `KCAN_FEATURE_READOUT=ON` (default): dedicated four-row readout streams and
-  CAN frames, including target and maneuver-node values.
-
-For example, disable resource and maneuver telemetry while configuring:
-
-```sh
-cmake -S . -B build -G Ninja \
-  -DPICO_BOARD=pico_w \
-  -DKCAN_FEATURE_RESOURCE_STREAMS=OFF \
-  -DKCAN_FEATURE_NAVBALL=OFF \
-  -DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF
-```
+The controller includes flight, maneuver, resource, navball, and readout
+telemetry in every build. The former `KCAN_FEATURE_*` build switches have
+been removed; modules can still consume only the frames they need.
 
 ## OLED status display
 
@@ -117,15 +95,8 @@ cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
-The tests use the same `KCAN_FEATURE_*` options as the firmware, all on by
-default. CI also runs the suite with every feature off; to do the same
-locally, pass `-DKCAN_FEATURE_FLIGHT_TELEMETRY=OFF
--DKCAN_FEATURE_MANEUVER_TELEMETRY=OFF -DKCAN_FEATURE_RESOURCE_STREAMS=OFF
--DKCAN_FEATURE_NAVBALL=OFF -DKCAN_FEATURE_READOUT=OFF` when configuring `tests/`. Tests that only make
-sense with a feature are skipped or reduced when it is off.
-
 A separate CI job builds the Pico firmware with the Pico SDK and the ARM
-toolchain, once with the default features and once with all of them off.
+toolchain.
 
 The navball module stub has a separate host test; see
 [modules/navball/README.md](modules/navball/README.md).
@@ -150,8 +121,8 @@ The MCP2515 driver is included as a Git submodule under
 - `include/krpc/`: SDK-neutral wire, message, transport, and RPC client APIs.
 - `include/can/`: CAN flight snapshot (seqlock), periodic signal table, TX/RX
   dispatch, and event hub APIs.
-- `features/`, `include/features/`: one class per kRPC feature, listed in
-  `session/feature_host.cpp` and `session/vessel_stream_configurator.cpp`.
+- `features/`, `include/features/`: one class per kRPC feature, routed in
+  `session/feature_host.cpp` and configured in `session/vessel_stream_configurator.cpp`.
 - `include/session/`: Vessel session and stream manager, resource catalog,
   stream router, and control bridge state and RPC command generation.
 - `krpc_stream.cpp`, `krpc_transport.cpp`, `krpc_messages.cpp`,

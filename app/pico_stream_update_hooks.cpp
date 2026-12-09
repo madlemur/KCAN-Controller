@@ -7,9 +7,7 @@
 #include "can_controller.h"
 #include "krpc/wire.h"
 #include "session/vessel_stream_configurator.h"
-#ifdef KCAN_FEATURE_READOUT
 #include "features/readout_telemetry.h"
-#endif
 
 #include <cstdio>
 
@@ -82,11 +80,9 @@ void PicoStreamUpdateHooks::clear_vessel_streams(
 bool PicoStreamUpdateHooks::configure_vessel(
     VesselSession& session,
     std::uint64_t vessel_id,
-    StreamOperations& operations,
-    VesselStreamManager& manager) {
+    StreamOperations& operations) {
     return kcan::configure_vessel(
-        session, vessel_id, operations, manager,
-        configuration_operations_);
+        session, vessel_id, operations, configuration_operations_);
 }
 
 void PicoStreamUpdateHooks::invalidate_feature(
@@ -125,7 +121,6 @@ void PicoStreamUpdateHooks::invalidate_feature(
         can_clear_navball_direction(kNavballAntiTargetSignalId); break;
     case FeatureKind::NavballManeuverDirection:
         can_clear_navball_direction(kNavballManeuverSignalId); break;
-#ifdef KCAN_FEATURE_READOUT
     case FeatureKind::ReadoutGroundAltitude:
         can_clear_readout_value(ReadoutValue::GroundAltitude); break;
     case FeatureKind::ReadoutOrbitalSpeed:
@@ -151,7 +146,6 @@ void PicoStreamUpdateHooks::invalidate_feature(
     case FeatureKind::ReadoutTargetDockingPort:
         features::ReadoutTelemetryFeature::clear_target(session, operations);
         break;
-#endif
     default: break;
     }
 }
