@@ -8,8 +8,8 @@ Ground altitude means height above terrain or sea level, whichever is closer.
 
 `on_frame()` accepts scene status and dedicated readout telemetry frames in
 Flight. Unknown scene status clears the cached readings. The controller
-supplies all ten selectable values. Missing targets,
-maneuver nodes, or stale data are reported as unavailable.
+supplies all ten selectable values. Missing targets, maneuver nodes, or stale
+data are reported as unavailable.
 
 An adapter can supply other measurements with `update()` in metres, metres per
 second, or seconds. It must use the named reference frame and call `invalidate()` when
@@ -42,7 +42,8 @@ accounting for the automatic scaling described above.
 
 The target uses a classic ESP32, an SN65HVD230 CAN transceiver, and four
 daisy-chained HiLetGo MAX7219 eight-digit 7-segment SPI boards. It has been
-implemented for this hardware but not yet verified on physical devices.
+implemented for this hardware but not yet verified on physical devices. From
+the repository root:
 
 ```sh
 idf.py -C modules/readout/esp32 menuconfig

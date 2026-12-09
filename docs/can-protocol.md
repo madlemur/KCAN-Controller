@@ -52,9 +52,9 @@ metadata and is not part of `Frame.id` in the KCAN implementation.
 | Telemetry | 8 | Vessel and navball data |
 | Background | 16 | Lowest-priority traffic |
 
-Any priority from 0 through 31 can be represented. Encoder and higher-level
-encode helpers currently assign `Control` or `Telemetry`; they do not
-automatically use other priority values.
+Any priority from 0 through 31 can be represented. Frame-specific encode
+helpers assign the priorities documented below, including `Background` for
+catalog and snapshot-request frames.
 
 ### Message types
 
@@ -95,9 +95,9 @@ For example, `uint32_t 0x075BCD15` is transmitted as:
 
 The controller re-queries active flight and navball readings once per second
 because kRPC streams send only changed values. A failed query invalidates the
-affected reading; disconnects and vessel or scene changes clear cached flight
-state. The former combined altitude/surface-speed signal `08010001` is retired;
-use the dedicated readout signals below.
+affected reading; disconnects, vessel changes, and leaving Flight clear cached
+flight state. The former combined altitude/surface-speed signal `08010001` is
+retired; use the dedicated readout signals below.
 
 ### Four-row readout telemetry
 
@@ -127,6 +127,9 @@ expires readings after three seconds without CAN updates. Target speed uses
 a hybrid frame whose velocity follows the target-speed frame without its
 singular rotation. Surface speed uses a hybrid frame with the vessel's position
 and orientation and the surface-speed frame's velocity.
+Sea-level altitude shares a kRPC stream with the combined altitude/vertical
+speed frame, which can represent only non-negative altitudes in its unsigned
+centimetre field.
 
 ### Navball edge-readout telemetry
 
@@ -412,6 +415,8 @@ Data: 00 40 01 80 00 00 01 00
 
 The controller sends the current scene when it changes and once per second as
 a heartbeat. It sends `255` when no current scene is available.
+This replaces the earlier separate scene-change and controller-status frames;
+update the controller and modules together.
 
 ```text
 priority = 8 (Telemetry)
@@ -473,16 +478,15 @@ length   = 0
 |---|---:|---|
 | Navball | 2 | Navball status and direction markers |
 | Flight | 3 | Dedicated readout values and altitude/vertical-speed frame |
-| Maneuver | 4 | Stage and maneuver delta-v, when maneuver telemetry is enabled |
+| Maneuver | 4 | Stage and maneuver delta-v, when available |
 | Resources | 5 | Resource catalog, names and values |
 
 The reply is broadcast like any other frame; there is no addressing, so other
 modules also see it. A request has no payload, so identical requests sent at the
 same moment by several modules are identical frames and do not conflict. A
 frame with a group outside 2 through 5, or with a payload, is invalid and
-ignored. The controller coalesces requests and may rate-limit its replies, and
-it sends only values that are currently valid. Modules should back off between
-repeated requests.
+ignored. The controller coalesces requests and may rate-limit its replies.
+Modules should back off between repeated requests.
 
 For a Resources request, the controller replays the current catalog and the
 latest amount/capacity pairs that have both been received. If no vessel

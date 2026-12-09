@@ -26,7 +26,7 @@ transceiver; it does not replace the MCU's TWAI controller.
 
 The ESP-IDF project is in [`esp32/`](esp32/). Configure the LCD pins for the
 specific board with menuconfig; there are no assumed board GPIO assignments.
-CAN TX/RX pins are only needed in normal mode. Build and configure with:
+CAN TX/RX pins are only needed in normal mode. From the repository root:
 
 ```sh
 idf.py -C modules/navball/esp32 set-target esp32s3
@@ -48,27 +48,46 @@ board integration before enabling the panel/backlight.
 
 The ESP-IDF defaults select the ESP32-S3 target and octal PSRAM. The framebuffer
 is allocated in PSRAM, with small internal DMA buffers used to flush the panel.
-Use ESP-IDF 6.x; this target uses the TWAI node driver.
+Use ESP-IDF 6.x; this target uses the TWAI node driver. A fresh configuration
+also enables demo mode; disable it in menuconfig for live CAN operation.
+An existing `sdkconfig` retains its previously selected mode.
 Leave `CONFIG_TWAI_ISR_CACHE_SAFE` disabled; the module callbacks are not
 configured for cache-disabled operation.
 
 ## Runtime behavior
 
-Normally, the CAN task receives extended frames and queues only the frames the
-module uses: scene status, the navball status signal, and the five marker
-vectors. A separate display task updates the navball
-at 10 Hz so SPI transfers do not block CAN reception. TWAI runs in normal mode
+In live mode, the CAN task receives extended frames and queues only the frames
+the module uses: scene status, the navball status signal, and the five marker
+vectors. A separate display task updates the navball at 10 Hz so SPI transfers
+do not block CAN reception. TWAI runs in normal mode
 to acknowledge valid bus traffic and send snapshot requests. Its transmit queue
 handles navball snapshot requests. The adapter recovers from bus-off and
 restarts TWAI after recovery.
 
-To test the display before CAN hardware is available, enable **Run display demo
+```mermaid
+flowchart LR
+    Bus["CAN bus"] --> TWAI["ESP32 TWAI transport<br/>ISR receive queue"]
+    TWAI --> RX["Receive task<br/>filter frames"]
+    RX --> Queue["Module frame queue"]
+    Queue --> Logic["Navball logic<br/>decode and render"]
+    Logic --> Interface["NavballDisplay interface"]
+    Interface --> LCD["ESP32 LCD adapter"]
+    LCD --> Panel["SPD2010 panel"]
+    Logic -.->|snapshot needed| App["ESP32 app<br/>request backoff"]
+    App -.->|snapshot request| TWAI
+```
+
+The receive and display tasks are separate so a panel transfer cannot block
+CAN reception. The arrows from the module logic through the display interface
+represent drawing calls; the LCD adapter owns the framebuffer and display I/O.
+
+To test the display before CAN hardware is available, use **Run display demo
 without CAN hardware** in `idf.py menuconfig` under **KCAN Navball hardware**.
 The application then skips TWAI initialization and CAN GPIO requirements, and
-feeds a synthetic Flight scene, changing SAS/RCS/target status, and animated examples of
-all five navball markers to the same module renderer. Disable this option to
-return to normal CAN operation. You can iterate on the navball module and LCD
-adapter while using the demo; no transceiver is needed.
+feeds a synthetic Flight scene, changing SAS/RCS/target status, and animated
+examples of all five navball markers to the same module renderer. Disable
+this option to return to normal CAN operation. You can iterate on the navball
+module and LCD adapter while using the demo; no transceiver is needed.
 
 The display shows SAS/RCS/target status and a CAN-link warning around the edge.
 Altitude, speed, vertical speed, maneuver delta-v, and stage frames are
@@ -83,9 +102,8 @@ the lower left.
 The warning pill covers only the navball's own link: `NO CAN` (no bus traffic
 for 500 ms) or `NO DATA` (in Flight, no navball status or marker for 3 s).
 Scene status carries no Wi-Fi or kRPC details; controller problems are shown
-by the controller's own status display. Markers and status
-badges are hidden once their data
-is older than 3 s. While flight data is missing, the module
+by the controller's own status display. Markers and status badges are hidden
+once their data is older than 3 s. While flight data is missing, the module
 re-requests snapshots with a back-off from 2 s up to 30 s.
 The shared timing helpers are in `include/kcan/freshness.h`.
 
@@ -102,7 +120,8 @@ The controller supplies navball status and direction streams in every build.
 
 ## Host test
 
-The MCU-independent core can be tested without ESP-IDF:
+From the repository root, the MCU-independent core can be tested without
+ESP-IDF:
 
 ```sh
 c++ -std=c++17 -Iinclude -Imodules/navball \

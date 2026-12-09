@@ -72,10 +72,11 @@ These are the protocol's typical message directions:
 
 This table describes the wire protocol, not a promise that every message is
 currently handled by the controller firmware. The current controller publishes
-telemetry, navball status/readouts, maneuver delta-v, stage, scene changes,
+telemetry, navball status/readouts, maneuver delta-v, stage, scene status,
 and resource catalog/value frames. It accepts button, action-group, and joystick
-events. The protocol codecs for `Vector3`, `Quaternion`, and `EncoderEvent`
-exist, but the controller does not currently route those messages.
+events. The controller publishes navball `Vector3` frames but does not route
+incoming `Vector3`, `Quaternion`, or `EncoderEvent` frames; the quaternion
+and encoder codecs are not used by the current controller or modules.
 
 Modules should not assume that a message is available merely because its type
 is defined; for example, flight data is relevant only while the scene is
@@ -87,7 +88,7 @@ document.
 The 29-bit identifier contains priority, message type, and signal ID; it has no
 source-node address. Signal IDs therefore identify logical signals, not
 physical modules. Follow the IDs already defined for readout telemetry,
-navball data, scene changes, resources, and controls. When assigning
+navball data, scene status, resources, and controls. When assigning
 application-defined IDs, coordinate them across the entire bus for that
 message type. Two independent producers must not transmit different payloads
 with the same identifier: CAN arbitration cannot distinguish them by source.

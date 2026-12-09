@@ -1,5 +1,8 @@
 # KCAN Controller
 
+[![Tests](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE.txt)
+
 Firmware for a Raspberry Pi Pico W that connects kRPC vessel data and controls
 to a CAN 2.0B bus through an MCP2515 CAN controller.
 
@@ -15,6 +18,44 @@ The hardware-independent joystick input module is in
 [modules/joystick/README.md](modules/joystick/README.md).
 The four-row readout module is in
 [modules/readout/README.md](modules/readout/README.md).
+The receive-only CAN status module is in
+[modules/status/README.md](modules/status/README.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Game["KSP + kRPC server"]
+    subgraph Pico["Pico W controller"]
+        KRPC["Core 0: Wi-Fi, kRPC and session"]
+        CAN["Core 1: CAN scheduling and dispatch"]
+        KRPC <-->|"shared state and queues"| CAN
+    end
+    MCP["MCP2515 + CAN transceiver"]
+    Bus["CAN 2.0B bus"]
+    Navball["Navball display"]
+    Readout["Readout display"]
+    Status["Status display"]
+    Inputs["Input modules"]
+
+    Game <-->|"Wi-Fi / TCP"| KRPC
+    CAN <-->|SPI| MCP
+    MCP <--> Bus
+    Bus <--> Navball
+    Bus --> Readout
+    Bus --> Status
+    Inputs --> Bus
+```
+
+Core 0 manages kRPC streams, vessel state, and control RPCs. Core 1 handles CAN
+transmission, reception, and snapshot requests. Modules communicate over the
+bus and keep their hardware adapters separate from their application logic.
+The joystick module is currently a hardware-independent core; it does not yet
+include a hardware or CAN adapter.
+
+The scene-status frame is both the scene announcement and the controller
+heartbeat. This wire format is incompatible with the earlier separate scene
+and controller-status frames: update the controller and modules together.
 
 ## Requirements
 
@@ -98,8 +139,8 @@ ctest --test-dir build-tests --output-on-failure
 A separate CI job builds the Pico firmware with the Pico SDK and the ARM
 toolchain.
 
-The navball module stub has a separate host test; see
-[modules/navball/README.md](modules/navball/README.md).
+The host suite also tests the module cores, navball rendering, and the shared
+ESP32 TWAI transport. Module-specific build instructions are in their READMEs.
 
 Before flashing or changing firmware behavior on hardware, use
 [docs/hardware-smoke-checklist.md](docs/hardware-smoke-checklist.md).
@@ -130,6 +171,9 @@ The MCP2515 driver is included as a Git submodule under
 - `VesselSession` owns scene/vessel transitions and stream teardown through
   `StreamOperations`; the kRPC adapter implements the live stream RPCs.
 - `can_controller.cpp`, `can_tx.cpp`, `can_rx.cpp`: Pico CAN integration.
+- `modules/esp32/`: shared ESP-IDF 6 TWAI transport for the ESP32 modules.
+- `modules/`: hardware-independent module cores and their available hardware
+  adapters.
 - `tests/`: Host-side protocol and refactor tests.
 - `docs/`: Protocol, module contract, feature guide, and hardware smoke
   documentation.

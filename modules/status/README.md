@@ -42,10 +42,10 @@ missed frames.
 
 ## ESP32 target
 
-Built for the classic ESP32 (ESP-WROOM) with an SSD1306 on I2C, tested against
-the ideaspark ESP32 OLED board (SDA GPIO21, SCL GPIO22). The SN65HVD230
-transceiver connects to TWAI pins you choose in menuconfig; there are no
-default CAN pins, and the firmware stops at startup until they are set.
+Built for the classic ESP32 (ESP-WROOM) with an SSD1306 on I2C; the default
+pins match the ideaspark ESP32 OLED board (SDA GPIO21, SCL GPIO22). The
+SN65HVD230 transceiver connects to TWAI pins you choose in menuconfig; there
+are no default CAN pins, and the firmware stops at startup until they are set.
 
 ```sh
 cd modules/status/esp32

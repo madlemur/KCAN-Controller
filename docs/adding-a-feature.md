@@ -43,14 +43,18 @@ depends on (for example the control object comes from `setup_control`).
 Add cases for the feature's `FeatureKind` values to `FeatureHost::handle` in
 `session/feature_host.cpp`. If the feature owns a new `StreamRegistry`, add it
 to `VesselSession` (including its `reset` and `remove_vessel_streams`) and to
-`FeatureHost::route`.
+`FeatureHost::route`. Reuse an existing stream when multiple outputs need the
+same kRPC value: for example, the mean-altitude stream updates both the
+combined flight frame and the sea-level readout. Preserve each output's own
+range checks and invalidation behavior.
 
 ## 4. Register CAN frames
 
-For a periodic frame add a row to `periodic_signals_detail::kTable` with its snapshot
-group, period and encoder. The encoder returns `Skip` while any source value
-is missing or older than the 2 s freshness window, so a combined frame is
-never sent half-filled. Add the value to `FlightState` if it is new. Snapshot
+For a periodic frame add a row to `periodic_signals_detail::kTable` with its
+snapshot group, period and encoder. Each row has its own schedule. The encoder
+returns `Skip` while any required source value is missing or older than the
+2 s freshness window, so a combined frame is never sent half-filled. Add the
+value to `FlightState` if it is new. Snapshot
 replies and periodic sending both walk the table, so no other change is
 needed. Some independent signals, such as readout telemetry, encode an
 explicit unavailable frame instead of skipping. For values sourced from

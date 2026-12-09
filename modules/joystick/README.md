@@ -1,6 +1,6 @@
 # KCAN joystick input module
 
-This hardware-independent module core is a stub for joystick hardware
+This hardware-independent module core is intended for joystick hardware
 integrations. A hardware-specific input loop supplies normalized X/Y/Z samples
 to `JoystickInputModule::sample`; the module applies its axial deadband,
 encodes a `JoystickEvent` frame, and keeps independent sequence numbers for
