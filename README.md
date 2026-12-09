@@ -1,6 +1,6 @@
 # KCAN Controller
 
-[![Tests](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml)
+[![Tests](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml/badge.svg)](https://github.com/madlemur/KCAN-Controller/actions/workflows/tests.yml)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE.txt)
 
 Firmware for a Raspberry Pi Pico W that connects kRPC vessel data and controls
