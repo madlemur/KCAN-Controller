@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "readout_module.h"
+#include "max7219.h"
 
 #include <cassert>
 #include <cstring>
@@ -19,7 +20,15 @@ int main() {
     assert(module.selection(3) == ReadoutValue::MissionTime);
     assert(module.row(0, 0, row));
     assert(row.state == ReadoutState::Unavailable);
+    assert(row.unit == ReadoutUnit::None);
     assert(std::strcmp(row.label, "AGL ") == 0);
+
+    assert(module.previous_selection(0));
+    assert(module.selection(0) == ReadoutValue::TargetDistance);
+    assert(module.next_selection(0));
+    assert(module.selection(0) == ReadoutValue::GroundAltitude);
+    assert(!module.next_selection(4));
+    assert(!module.previous_selection(4));
 
     assert(module.update(ReadoutValue::GroundAltitude, 1234.5, 100));
     assert(module.row(0, 100, row));
@@ -63,6 +72,7 @@ int main() {
     assert(module.invalidate(ReadoutValue::TargetDistance));
     assert(module.row(2, 50, row));
     assert(row.state == ReadoutState::Unavailable);
+    assert(row.unit == ReadoutUnit::None);
 
     assert(!module.select(4, ReadoutValue::MissionTime));
     assert(!module.select(0, ReadoutValue::Count));
@@ -130,4 +140,37 @@ int main() {
     assert(receiver.on_frame(frame, 200));
     assert(receiver.row(0, 200, row));
     assert(row.state == ReadoutState::Unavailable);
+
+    ReadoutModule display_module;
+    assert(display_module.update(ReadoutValue::GroundAltitude, 1234.5, 0));
+    assert(display_module.update(ReadoutValue::OrbitalSpeed, 12.34, 0));
+    assert(display_module.update(ReadoutValue::MissionTime, 1e15, 0));
+    ReadoutRow rows[ReadoutModule::kRows];
+    for (std::size_t i = 0; i < ReadoutModule::kRows; ++i) {
+        assert(display_module.row(i, 0, rows[i]));
+    }
+    std::uint8_t command[kMax7219ChainBytes];
+    assert(max7219_digit_command(rows, 0, command));
+    const std::uint8_t rightmost[] = {1, 0x0a, 1, 0x0f, 1, 4, 1, 3};
+    assert(std::memcmp(command, rightmost, sizeof(command)) == 0);
+    assert(max7219_digit_command(rows, 2, command));
+    const std::uint8_t decimal[] = {3, 0x0a, 3, 0x0f, 3, 0x82, 3, 0x81};
+    assert(std::memcmp(command, decimal, sizeof(command)) == 0);
+    assert(max7219_digit_command(rows, 7, command));
+    const std::uint8_t leftmost[] = {8, 0x0a, 8, 0x0f, 8, 0x0f, 8, 0x0f};
+    assert(std::memcmp(command, leftmost, sizeof(command)) == 0);
+    assert(display_module.select(2, ReadoutValue::Periapsis));
+    assert(display_module.update(ReadoutValue::Periapsis, -125.25, 0));
+    assert(display_module.row(2, 0, rows[2]));
+    assert(max7219_digit_command(rows, 5, command));
+    assert(command[3] == 0x0a);
+    assert(display_module.row(0, 3000, rows[0]));
+    assert(max7219_digit_command(rows, 2, command));
+    assert(command[7] == 0x0f);
+    assert(!max7219_digit_command(rows, 8, command));
+    rows[1].digits[7] = '?';
+    assert(!max7219_digit_command(rows, 0, command));
+    max7219_broadcast_command(0x0b, 7, command);
+    const std::uint8_t broadcast[] = {0x0b, 7, 0x0b, 7, 0x0b, 7, 0x0b, 7};
+    assert(std::memcmp(command, broadcast, sizeof(command)) == 0);
 }

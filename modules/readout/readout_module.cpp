@@ -95,6 +95,21 @@ bool ReadoutModule::select(std::size_t row, ReadoutValue value) {
     return true;
 }
 
+bool ReadoutModule::next_selection(std::size_t row) {
+    if (row >= kRows) return false;
+    const std::size_t current = static_cast<std::size_t>(selected_[row]);
+    selected_[row] = static_cast<ReadoutValue>((current + 1) % kValueCount);
+    return true;
+}
+
+bool ReadoutModule::previous_selection(std::size_t row) {
+    if (row >= kRows) return false;
+    const std::size_t current = static_cast<std::size_t>(selected_[row]);
+    selected_[row] = static_cast<ReadoutValue>(
+        (current + kValueCount - 1) % kValueCount);
+    return true;
+}
+
 ReadoutValue ReadoutModule::selection(std::size_t row) const {
     return row < kRows ? selected_[row] : ReadoutValue::Count;
 }

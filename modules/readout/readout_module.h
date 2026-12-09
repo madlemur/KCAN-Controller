@@ -22,6 +22,7 @@ enum class ReadoutUnit : std::uint8_t {
     Seconds,
     Kiloseconds,
     Megaseconds,
+    None,
 };
 
 enum class ReadoutState : std::uint8_t {
@@ -35,7 +36,7 @@ struct ReadoutRow {
     char digits[9] = {};
     // Decimal point follows this digit position (0..7), or -1 if absent.
     int decimal_after = -1;
-    ReadoutUnit unit = ReadoutUnit::Metres;
+    ReadoutUnit unit = ReadoutUnit::None;
     ReadoutState state = ReadoutState::Unavailable;
 };
 
@@ -46,6 +47,9 @@ public:
 
     // Selection is local to this module; duplicate selections are allowed.
     bool select(std::size_t row, ReadoutValue value);
+    // Step through ReadoutValue order, wrapping at either end.
+    bool next_selection(std::size_t row);
+    bool previous_selection(std::size_t row);
     ReadoutValue selection(std::size_t row) const;
 
     // Measurements are in metres, metres/second, or seconds, respectively.

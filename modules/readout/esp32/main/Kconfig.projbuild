@@ -1,0 +1,28 @@
+menu "KCAN Readout hardware"
+
+    config KCAN_READOUT_SPI_MOSI_GPIO
+        int "MAX7219 DIN GPIO"
+        default -1
+
+    config KCAN_READOUT_SPI_CLOCK_GPIO
+        int "MAX7219 CLK GPIO"
+        default -1
+
+    config KCAN_READOUT_SPI_CS_GPIO
+        int "MAX7219 LOAD/CS GPIO"
+        default -1
+
+    config KCAN_READOUT_INTENSITY
+        int "MAX7219 intensity (0-15)"
+        range 0 15
+        default 3
+
+    config KCAN_READOUT_CAN_TX_GPIO
+        int "CAN TX GPIO (connect to SN65HVD230 TXD)"
+        default -1
+
+    config KCAN_READOUT_CAN_RX_GPIO
+        int "CAN RX GPIO (connect to SN65HVD230 RXD)"
+        default -1
+
+endmenu

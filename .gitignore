@@ -7,3 +7,5 @@ modules/navball/esp32/sdkconfig.old
 modules/navball/esp32/managed_components
 modules/status/esp32/sdkconfig
 modules/status/esp32/sdkconfig.old
+modules/readout/esp32/sdkconfig
+modules/readout/esp32/sdkconfig.old

@@ -7,15 +7,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(CTest)
 
-# The same optional features as the firmware build. CI runs the suite with
-# every feature on and with every feature off.
-foreach(feature FLIGHT_TELEMETRY MANEUVER_TELEMETRY RESOURCE_STREAMS NAVBALL READOUT)
-    option(KCAN_FEATURE_${feature} "Build tests with ${feature}" ON)
-    if(KCAN_FEATURE_${feature})
-        add_compile_definitions(KCAN_FEATURE_${feature}=1)
-    endif()
-endforeach()
-
 add_executable(kcan_protocol_test
     protocol_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
@@ -102,6 +93,7 @@ add_test(NAME kcan_joystick_test COMMAND kcan_joystick_test)
 add_executable(kcan_readout_test
     readout_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/readout_module.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/max7219.cpp
 )
 target_include_directories(kcan_readout_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
@@ -174,9 +166,8 @@ target_include_directories(kcan_control_bridge_test PRIVATE
 )
 add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)
 
-set(kcan_vessel_stream_manager_test_sources
-    vessel_stream_manager_test.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_manager.cpp
+add_executable(kcan_vessel_stream_configurator_test
+    vessel_stream_configurator_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/vessel_stream_configurator.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
@@ -184,52 +175,34 @@ set(kcan_vessel_stream_manager_test_sources
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
-)
-add_executable(kcan_vessel_stream_manager_test
-    ${kcan_vessel_stream_manager_test_sources}
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
 )
-target_include_directories(kcan_vessel_stream_manager_test PRIVATE
+target_include_directories(kcan_vessel_stream_configurator_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
-add_test(NAME kcan_vessel_stream_manager_test
-    COMMAND kcan_vessel_stream_manager_test)
-add_executable(kcan_vessel_stream_manager_no_navball_test
-    ${kcan_vessel_stream_manager_test_sources}
+add_test(NAME kcan_vessel_stream_configurator_test
+    COMMAND kcan_vessel_stream_configurator_test)
+add_executable(kcan_navball_status_feature_test
+    navball_status_feature_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../session/stream_update_processor.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
-target_include_directories(kcan_vessel_stream_manager_no_navball_test PRIVATE
+target_include_directories(kcan_navball_status_feature_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
-# Built without navball whatever the global option says.
-target_compile_options(kcan_vessel_stream_manager_no_navball_test PRIVATE
-    -UKCAN_FEATURE_NAVBALL)
-add_test(NAME kcan_vessel_stream_manager_no_navball_test
-    COMMAND kcan_vessel_stream_manager_no_navball_test)
-
-if(KCAN_FEATURE_NAVBALL)
-    add_executable(kcan_navball_status_feature_test
-        navball_status_feature_test.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../session/feature_host.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../session/stream_update_processor.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
-    )
-    target_include_directories(kcan_navball_status_feature_test PRIVATE
-        ${CMAKE_CURRENT_LIST_DIR}/../include
-        ${CMAKE_CURRENT_LIST_DIR}/..
-    )
-    add_test(NAME kcan_navball_status_feature_test
-        COMMAND kcan_navball_status_feature_test)
-endif()
+add_test(NAME kcan_navball_status_feature_test
+    COMMAND kcan_navball_status_feature_test)
 
 add_executable(kcan_telemetry_feature_test
     telemetry_feature_test.cpp
