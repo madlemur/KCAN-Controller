@@ -7,7 +7,7 @@ periodic CAN output are registered in the following places.
 |---|---|---|
 | Stream setup | `session/vessel_stream_configurator.cpp` | `kSetupSteps[]` |
 | Stream updates | `session/feature_host.cpp` | `FeatureHost::handle` |
-| CAN frames | `include/can/periodic_signals.h` | `periodic_signal_table()` |
+| CAN frames | `include/can/periodic_signals.h` | `periodic_signals_detail::kTable` |
 
 Event-driven data (for example resource values) skips the third part and goes
 through the CAN transmit queue instead.
@@ -47,7 +47,7 @@ to `VesselSession` (including its `reset` and `remove_vessel_streams`) and to
 
 ## 4. Register CAN frames
 
-For a periodic frame add a row to `periodic_signal_table()` with its snapshot
+For a periodic frame add a row to `periodic_signals_detail::kTable` with its snapshot
 group, period and encoder. The encoder returns `Skip` while any source value
 is missing or older than the 2 s freshness window, so a combined frame is
 never sent half-filled. Add the value to `FlightState` if it is new. Snapshot

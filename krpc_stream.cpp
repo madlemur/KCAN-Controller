@@ -243,7 +243,7 @@ void service_control_inputs(kcan::VesselSession& session) {
             to_ms_since_boot(get_absolute_time()), send_rpc_calls);
     }
 
-    CanControlEvent control_event{};
+    kcan::ControlEvent control_event{};
     while (can_receive_control_event(control_event)) {
         kcan::apply_control_event(
             session, control_event, send_rpc_calls);

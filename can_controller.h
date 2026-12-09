@@ -5,24 +5,11 @@
  */
 #pragma once
 
-#include "kcan/protocol.h"
-
-enum class CanControlEventType : std::uint8_t {
-    Button,
-    ActionGroup,
-};
-
-struct CanControlEvent {
-    CanControlEventType type;
-    union Payload {
-        kcan::ButtonEvent button;
-        kcan::ActionGroupEvent action_group;
-    } payload;
-};
+#include "can/control_event.h"
 
 void can_controller_init();
 void can_core_task();
-bool can_receive_control_event(CanControlEvent& event);
+bool can_receive_control_event(kcan::ControlEvent& event);
 bool can_receive_joystick_event(kcan::JoystickEvent& event);
 bool can_receive_resource_snapshot_request();
 bool can_publish_scene_change(kcan::Scene scene);

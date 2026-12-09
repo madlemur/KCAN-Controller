@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 namespace kcan {
 
@@ -32,7 +33,7 @@ struct PeriodicSignal {
     SnapshotGroup group;
     std::uint32_t period_ms;
     std::size_t instances;   // Frames in the family, e.g. one per marker.
-    SignalEncoder encode;    // nullptr ends the table.
+    SignalEncoder encode;
 };
 
 namespace periodic_signals_detail {
@@ -114,32 +115,24 @@ inline EncodeResult encode_readout_row(const FlightSnapshot& snapshot,
     return result(encode_readout_telemetry(value, frame));
 }
 
+inline constexpr PeriodicSignal kTable[] = {
+    {"Failed to send CAN telemetry", SnapshotGroup::Flight,
+     kFlightPeriodMs, 1, encode_telemetry_row},
+    {"Failed to send navball flight readout", SnapshotGroup::Flight,
+     kFlightPeriodMs, 1, encode_flight_readout_row},
+    {"Failed to send navball status", SnapshotGroup::Navball,
+     kFlightPeriodMs, 1, encode_navball_status_row},
+    {"Failed to send navball direction", SnapshotGroup::Navball,
+     kFlightPeriodMs, kNavballMarkerCount, encode_navball_marker_row},
+    {"Failed to send maneuver delta-v", SnapshotGroup::Maneuver,
+     kFlightPeriodMs, 1, encode_maneuver_delta_v_row},
+    {"Failed to send current stage", SnapshotGroup::Maneuver,
+     kFlightPeriodMs, 1, encode_stage_row},
+    {"Failed to send readout telemetry", SnapshotGroup::Flight,
+     kFlightPeriodMs, kReadoutValueCount, encode_readout_row},
+};
+
 }  // namespace periodic_signals_detail
-
-// The final row marks the end of the table.
-inline const PeriodicSignal* periodic_signal_table() {
-    using namespace periodic_signals_detail;
-    static const PeriodicSignal table[] = {
-        {"Failed to send CAN telemetry", SnapshotGroup::Flight,
-         kFlightPeriodMs, 1, encode_telemetry_row},
-        {"Failed to send navball flight readout", SnapshotGroup::Flight,
-         kFlightPeriodMs, 1, encode_flight_readout_row},
-        {"Failed to send navball status", SnapshotGroup::Navball,
-         kFlightPeriodMs, 1, encode_navball_status_row},
-        {"Failed to send navball direction", SnapshotGroup::Navball,
-         kFlightPeriodMs, kNavballMarkerCount, encode_navball_marker_row},
-        {"Failed to send maneuver delta-v", SnapshotGroup::Maneuver,
-         kFlightPeriodMs, 1, encode_maneuver_delta_v_row},
-        {"Failed to send current stage", SnapshotGroup::Maneuver,
-         kFlightPeriodMs, 1, encode_stage_row},
-        {"Failed to send readout telemetry", SnapshotGroup::Flight,
-         kFlightPeriodMs, kReadoutValueCount, encode_readout_row},
-        {nullptr, SnapshotGroup::Scene, 0, 0, nullptr},
-    };
-    return table;
-}
-
-constexpr std::size_t kMaxPeriodicSignalRows = 8;
 
 // Walks the table, tracking when each row last went out.
 class PeriodicSignalSender {
@@ -148,9 +141,8 @@ public:
     // snapshot on most passes.
     bool any_due(std::uint32_t now_ms) const {
         std::size_t row = 0;
-        for (const PeriodicSignal* signal = periodic_signal_table();
-             signal->encode != nullptr; ++signal, ++row) {
-            if (is_due(row, *signal, now_ms)) {
+        for (const PeriodicSignal& signal : periodic_signals_detail::kTable) {
+            if (is_due(row++, signal, now_ms)) {
                 return true;
             }
         }
@@ -163,15 +155,15 @@ public:
     bool send_due(const FlightSnapshot& snapshot, std::uint32_t now_ms,
                   Emit&& emit) {
         bool ok = true;
-        std::size_t row = 0;
-        for (const PeriodicSignal* signal = periodic_signal_table();
-             signal->encode != nullptr; ++signal, ++row) {
-            if (!is_due(row, *signal, now_ms)) {
+        const auto& table = periodic_signals_detail::kTable;
+        for (std::size_t row = 0; row < std::size(table); ++row) {
+            const PeriodicSignal& signal = table[row];
+            if (!is_due(row, signal, now_ms)) {
                 continue;
             }
             sent_[row] = true;
             last_sent_ms_[row] = now_ms;
-            ok = send_row(*signal, snapshot, emit) && ok;
+            ok = send_row(signal, snapshot, emit) && ok;
         }
         return ok;
     }
@@ -182,10 +174,9 @@ public:
     static bool send_group(const FlightSnapshot& snapshot,
                            SnapshotGroup group, Emit&& emit) {
         bool ok = true;
-        for (const PeriodicSignal* signal = periodic_signal_table();
-             signal->encode != nullptr; ++signal) {
-            if (signal->group == group) {
-                ok = send_row(*signal, snapshot, emit) && ok;
+        for (const PeriodicSignal& signal : periodic_signals_detail::kTable) {
+            if (signal.group == group) {
+                ok = send_row(signal, snapshot, emit) && ok;
             }
         }
         return ok;
@@ -194,8 +185,7 @@ public:
 private:
     bool is_due(std::size_t row, const PeriodicSignal& signal,
                 std::uint32_t now_ms) const {
-        return row < kMaxPeriodicSignalRows &&
-               (!sent_[row] || now_ms - last_sent_ms_[row] >= signal.period_ms);
+        return !sent_[row] || now_ms - last_sent_ms_[row] >= signal.period_ms;
     }
 
     template <typename Emit>
@@ -219,8 +209,8 @@ private:
         return ok;
     }
 
-    bool sent_[kMaxPeriodicSignalRows] = {};
-    std::uint32_t last_sent_ms_[kMaxPeriodicSignalRows] = {};
+    bool sent_[std::size(periodic_signals_detail::kTable)] = {};
+    std::uint32_t last_sent_ms_[std::size(periodic_signals_detail::kTable)] = {};
 };
 
 }  // namespace kcan

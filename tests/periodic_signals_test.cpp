@@ -1,5 +1,6 @@
 #include "can/periodic_signals.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -71,5 +72,45 @@ int main() {
     frames.clear();
     CHECK(PeriodicSignalSender::send_group(state.load(late), SnapshotGroup::Flight, emit));
     CHECK(!frames.empty());
+
+    // Every fresh periodic row is sent, and group replies contain the same frames.
+    FlightState complete;
+    complete.set_altitude(100, 100);
+    complete.set_speed(200, 100);
+    complete.set_vertical_speed(-30, 100);
+    complete.set_maneuver_delta_v(400, 100);
+    complete.set_stage(3, 100);
+    const NavballStatus status{true, false, true};
+    complete.set_navball_status(status, NavballStatusField::Sas, 100);
+    complete.set_navball_status(status, NavballStatusField::Rcs, 100);
+    complete.set_navball_status(status, NavballStatusField::Target, 100);
+    for (const auto id : kNavballMarkerSignalIds) {
+        CHECK(complete.set_navball_direction(id, {1, 0, 0}, 100));
+    }
+    const FlightSnapshot snapshot = complete.load(100);
+    PeriodicSignalSender complete_sender;
+    frames.clear();
+    CHECK(complete_sender.send_due(snapshot, 100, emit));
+    const std::vector<Frame> periodic = frames;
+    frames.clear();
+    for (const auto group : {SnapshotGroup::Flight, SnapshotGroup::Navball,
+                             SnapshotGroup::Maneuver}) {
+        CHECK(PeriodicSignalSender::send_group(snapshot, group, emit));
+    }
+    CHECK(frames.size() == periodic.size());
+    for (const Frame& expected : frames) {
+        CHECK(std::find_if(periodic.begin(), periodic.end(), [&](const Frame& actual) {
+            return actual.id == expected.id && actual.length == expected.length &&
+                   std::equal(actual.data, actual.data + actual.length, expected.data);
+        }) != periodic.end());
+    }
+    frames.clear();
+    CHECK(complete_sender.send_due(snapshot, 100 + periodic_signals_detail::kFlightPeriodMs - 1, emit));
+    CHECK(frames.empty());
+    CHECK(complete_sender.send_due(snapshot, 100 + periodic_signals_detail::kFlightPeriodMs, emit));
+    CHECK(frames.size() == periodic.size());
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        CHECK(frames[i].id == periodic[i].id);
+    }
     return 0;
 }

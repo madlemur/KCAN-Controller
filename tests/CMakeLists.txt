@@ -6,6 +6,15 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(CTest)
+find_package(Threads REQUIRED)
+
+add_executable(kcan_concurrency_test can_concurrency_test.cpp)
+target_include_directories(kcan_concurrency_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+target_link_libraries(kcan_concurrency_test PRIVATE Threads::Threads)
+add_test(NAME kcan_concurrency_test COMMAND kcan_concurrency_test)
+set_tests_properties(kcan_concurrency_test PROPERTIES TIMEOUT 30)
 
 add_library(kcan_test_krpc STATIC
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp

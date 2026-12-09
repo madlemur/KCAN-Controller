@@ -56,7 +56,7 @@ int main() {
             kcan::Joystick::Rotation, 0.5f, -0.25f, 0.0f, 10,
         };
         assert(!hub.publish_joystick(joystick));
-        hub.set_scene_active(true);
+        hub.set_scene(kcan::Scene::Flight);
         assert(hub.scene_active());
         assert(hub.publish_joystick(joystick));
         kcan::JoystickEvent received_joystick = {};
@@ -74,7 +74,7 @@ int main() {
         assert(hub.receive_control(received_control));
         assert(received_control.payload.button.button_id == 42);
 
-        hub.set_scene_active(false);
+        hub.set_scene(kcan::Scene::SpaceCenter);
         assert(!hub.scene_active());
         assert(!hub.publish_control(button));
     }

@@ -4,7 +4,7 @@
  */
 #include "session/control_handler.h"
 
-#include "can_controller.h"
+#include "can/control_event.h"
 #include "session/vessel_session.h"
 
 #include <cstdio>
@@ -12,7 +12,7 @@
 namespace kcan {
 
 void apply_control_event(VesselSession& session,
-                         const ::CanControlEvent& event,
+                         const ControlEvent& event,
                          RpcCallSender send_calls) {
     ControlBridge& control = session.control_bridge;
     if (!session.is_flight_scene() || control.control_object_id == 0) {
@@ -20,7 +20,7 @@ void apply_control_event(VesselSession& session,
         return;
     }
 
-    if (event.type == ::CanControlEventType::Button) {
+    if (event.type == ControlEventType::Button) {
         const ButtonEvent& button = event.payload.button;
         if (button.button_id >= control.button_sequences.size()) {
             std::printf("Unsupported vessel control ID %u\n",
@@ -45,7 +45,7 @@ void apply_control_event(VesselSession& session,
         return;
     }
 
-    if (event.type == ::CanControlEventType::ActionGroup) {
+    if (event.type == ControlEventType::ActionGroup) {
         const ActionGroupEvent& action_group = event.payload.action_group;
         if (action_group.group_id >= control.action_group_sequences.size()) {
             std::printf("Invalid action group ID %u\n",

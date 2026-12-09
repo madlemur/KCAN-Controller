@@ -4,13 +4,11 @@
  */
 #pragma once
 
+#include "can/shared_lock.h"
 #include "kcan/protocol.h"
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <type_traits>
 
 namespace kcan {
 
@@ -38,10 +36,7 @@ struct FlightSnapshot {
 
 // Latest flight values published by Core 0 and read by Core 1.
 //
-// All values live in one plain struct guarded by a seqlock, so load() returns
-// a consistent copy: a frame never mixes values from different update
-// batches. Writers are serialized with a small spin lock, so any number of
-// producers can publish. A reader retries while a write is in progress.
+// The lock protects both writers and the snapshot copy.
 class FlightState {
 public:
     static constexpr std::uint32_t kFreshnessTimeoutMs = 2000;
@@ -302,9 +297,6 @@ private:
         Marker markers[kNavballMarkerCount];
         TimedValue<double> readout[kReadoutValueCount];
     };
-    static_assert(std::is_trivially_copyable<Data>::value,
-                  "Data is copied byte-wise by the seqlock reader");
-
     static std::size_t marker_index(std::uint16_t signal_id) {
         for (std::size_t index = 0;
              index < kNavballMarkerCount; ++index) {
@@ -317,40 +309,17 @@ private:
 
     template <typename Mutator>
     void update(Mutator&& mutate) {
-        std::uint32_t expected = 0;
-        while (!writer_lock_.compare_exchange_weak(
-            expected, 1, std::memory_order_acquire,
-            std::memory_order_relaxed)) {
-            expected = 0;
-        }
-        const std::uint32_t sequence =
-            sequence_.load(std::memory_order_relaxed);
-        sequence_.store(sequence + 1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
+        SharedLock::Guard guard(lock_);
         mutate(data_);
-        sequence_.store(sequence + 2, std::memory_order_release);
-        writer_lock_.store(0, std::memory_order_release);
     }
 
     Data read() const {
-        Data copy;
-        while (true) {
-            const std::uint32_t before =
-                sequence_.load(std::memory_order_acquire);
-            if ((before & 1U) != 0) {
-                continue;
-            }
-            std::memcpy(&copy, &data_, sizeof(copy));
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if (sequence_.load(std::memory_order_relaxed) == before) {
-                return copy;
-            }
-        }
+        SharedLock::Guard guard(lock_);
+        return data_;
     }
 
     Data data_;
-    std::atomic<std::uint32_t> sequence_{0};
-    std::atomic<std::uint32_t> writer_lock_{0};
+    mutable SharedLock lock_;
 };
 
 }  // namespace kcan

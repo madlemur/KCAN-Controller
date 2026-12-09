@@ -119,7 +119,7 @@ The MCP2515 driver is included as a Git submodule under
 
 - `include/kcan/`: CAN protocol reference implementation.
 - `include/krpc/`: SDK-neutral wire, message, transport, and RPC client APIs.
-- `include/can/`: CAN flight snapshot (seqlock), periodic signal table, TX/RX
+- `include/can/`: CAN flight snapshot, periodic signal table, TX/RX
   dispatch, and event hub APIs.
 - `features/`, `include/features/`: one class per kRPC feature, routed in
   `session/feature_host.cpp` and configured in `session/vessel_stream_configurator.cpp`.

@@ -4,7 +4,8 @@
  */
 #pragma once
 
-#include "kcan/protocol.h"
+#include "can/control_event.h"
+#include "can/shared_lock.h"
 
 #include <array>
 #include <atomic>
@@ -13,22 +14,10 @@
 
 namespace kcan {
 
-enum class ControlEventType : std::uint8_t {
-    Button,
-    ActionGroup,
-};
-
-struct ControlEvent {
-    ControlEventType type;
-    union Payload {
-        ButtonEvent button;
-        ActionGroupEvent action_group;
-    } payload;
-};
-
 class CanEventHub {
 public:
     void set_scene(kcan::Scene scene) {
+        SharedLock::Guard guard(lock_);
         known_scene = scene;
         flight_scene_known = true;
         flight_scene_active = kcan::is_flight_scene(scene);
@@ -39,23 +28,13 @@ public:
         }
     }
 
-    void set_scene_active(bool active) {
-        flight_scene_active = active;
-        flight_scene_known = true;
-        known_scene = active ? kcan::Scene::Flight
-                             : kcan::Scene::SpaceCenter;
-        if (!active) {
-            for (JoystickSlot& slot : joystick_mailbox) {
-                slot.pending = false;
-            }
-        }
-    }
-
     bool scene_known() const {
+        SharedLock::Guard guard(lock_);
         return flight_scene_known;
     }
 
     bool scene(kcan::Scene& scene) const {
+        SharedLock::Guard guard(lock_);
         if (!flight_scene_known) {
             return false;
         }
@@ -64,6 +43,7 @@ public:
     }
 
     void clear_scene_state() {
+        SharedLock::Guard guard(lock_);
         flight_scene_active = false;
         flight_scene_known = false;
         for (JoystickSlot& slot : joystick_mailbox) {
@@ -72,10 +52,12 @@ public:
     }
 
     bool scene_active() const {
+        SharedLock::Guard guard(lock_);
         return flight_scene_active;
     }
 
     bool publish_control(const ControlEvent& event) {
+        SharedLock::Guard guard(lock_);
         if (!flight_scene_active) {
             return false;
         }
@@ -83,10 +65,12 @@ public:
     }
 
     bool receive_control(ControlEvent& event) {
+        SharedLock::Guard guard(lock_);
         return control_event_queue.try_pop(event);
     }
 
     bool publish_joystick(const JoystickEvent& event) {
+        SharedLock::Guard guard(lock_);
         if (!flight_scene_active) {
             return false;
         }
@@ -101,6 +85,7 @@ public:
     }
 
     bool receive_joystick(JoystickEvent& event) {
+        SharedLock::Guard guard(lock_);
         for (JoystickSlot& slot : joystick_mailbox) {
             if (slot.pending) {
                 event = slot.event;
@@ -154,6 +139,7 @@ private:
         }
     };
 
+    mutable SharedLock lock_;
     bool flight_scene_active = false;
     bool flight_scene_known = false;
     kcan::Scene known_scene = kcan::Scene::SpaceCenter;

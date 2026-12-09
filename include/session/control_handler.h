@@ -9,17 +9,16 @@
 #include <cstdint>
 #include <vector>
 
-struct CanControlEvent;
-
 namespace kcan {
 
 class VesselSession;
+struct ControlEvent;
 
 using RpcCallSender =
     bool (*)(const std::vector<std::vector<std::uint8_t>>& calls);
 
 void apply_control_event(VesselSession& session,
-                         const ::CanControlEvent& event,
+                         const ControlEvent& event,
                          RpcCallSender send_calls);
 void apply_joystick_event(VesselSession& session,
                           const JoystickEvent& event,

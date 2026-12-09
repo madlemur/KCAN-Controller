@@ -5,7 +5,7 @@
 #include "session/control_bridge.h"
 #include "session/control_handler.h"
 #include "session/vessel_session.h"
-#include "can_controller.h"
+#include "can/control_event.h"
 
 #include "krpc/client.h"
 #include "krpc/wire.h"
@@ -115,8 +115,8 @@ void test_control_event_handling_and_stale_axes() {
     session.control_bridge.control_object_id = 42;
     sent_batches.clear();
 
-    CanControlEvent button{};
-    button.type = CanControlEventType::Button;
+    kcan::ControlEvent button{};
+    button.type = kcan::ControlEventType::Button;
     button.payload.button = {
         static_cast<std::uint8_t>(kcan::VesselControl::SAS),
         kcan::ButtonState::Pressed,
@@ -127,8 +127,8 @@ void test_control_event_handling_and_stale_axes() {
     assert(sent_batches.size() == 1);
     assert(sent_batches.back().size() == 1);
 
-    CanControlEvent parachute_release{};
-    parachute_release.type = CanControlEventType::Button;
+    kcan::ControlEvent parachute_release{};
+    parachute_release.type = kcan::ControlEventType::Button;
     parachute_release.payload.button = {
         static_cast<std::uint8_t>(kcan::VesselControl::Parachutes),
         kcan::ButtonState::Released,
@@ -137,8 +137,8 @@ void test_control_event_handling_and_stale_axes() {
     kcan::apply_control_event(session, parachute_release, record_calls);
     assert(sent_batches.size() == 1);
 
-    CanControlEvent extended_group{};
-    extended_group.type = CanControlEventType::ActionGroup;
+    kcan::ControlEvent extended_group{};
+    extended_group.type = kcan::ControlEventType::ActionGroup;
     extended_group.payload.action_group = {
         10, kcan::ButtonState::Pressed, 1,
     };

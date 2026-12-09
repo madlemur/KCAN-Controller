@@ -383,19 +383,8 @@ void can_controller_init() {
     can_message_queue_ready.store(true, std::memory_order_release);
 }
 
-bool can_receive_control_event(CanControlEvent& event) {
-    kcan::ControlEvent hub_event = {};
-    if (!event_hub.receive_control(hub_event)) {
-        return false;
-    }
-    if (hub_event.type == kcan::ControlEventType::Button) {
-        event.type = CanControlEventType::Button;
-        event.payload.button = hub_event.payload.button;
-    } else {
-        event.type = CanControlEventType::ActionGroup;
-        event.payload.action_group = hub_event.payload.action_group;
-    }
-    return true;
+bool can_receive_control_event(kcan::ControlEvent& event) {
+    return event_hub.receive_control(event);
 }
 
 bool can_receive_joystick_event(kcan::JoystickEvent& event) {
