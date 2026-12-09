@@ -125,14 +125,14 @@ bool ReadoutModule::update(ReadoutValue value, double measurement,
 }
 
 bool ReadoutModule::on_frame(const kcan::Frame& frame, std::uint32_t now_ms) {
-    kcan::SceneChange change{};
-    if (kcan::decode_scene_change(frame, change)) {
-        if (!scene_known_ || scene_ != change.scene) {
+    kcan::SceneStatus status{};
+    if (kcan::decode_scene_status(frame, status)) {
+        const bool known = status.scene != kcan::Scene::Unknown;
+        if (!known || !scene_known_ || scene_ != status.scene) {
             clear();
-            std::memset(dedicated_signal_seen_, 0, sizeof(dedicated_signal_seen_));
         }
-        scene_known_ = true;
-        scene_ = change.scene;
+        scene_known_ = known;
+        scene_ = status.scene;
         return true;
     }
 
@@ -141,8 +141,6 @@ bool ReadoutModule::on_frame(const kcan::Frame& frame, std::uint32_t now_ms) {
     }
     kcan::ReadoutTelemetry reading{};
     if (kcan::decode_readout_telemetry(frame, reading)) {
-        const auto index = static_cast<std::size_t>(reading.value);
-        dedicated_signal_seen_[index] = true;
         if (!reading.available) return invalidate(reading.value);
         if (!update(reading.value, reading.measurement, now_ms)) {
             invalidate(reading.value);
@@ -150,19 +148,7 @@ bool ReadoutModule::on_frame(const kcan::Frame& frame, std::uint32_t now_ms) {
         }
         return true;
     }
-    kcan::Telemetry telemetry{};
-    if (!kcan::decode_telemetry(frame, telemetry)) return false;
-    if (!dedicated_signal_seen_[static_cast<std::size_t>(
-            ReadoutValue::SeaLevelAltitude)]) {
-        update(ReadoutValue::SeaLevelAltitude,
-               telemetry.altitude_cm / 100.0, now_ms);
-    }
-    if (!dedicated_signal_seen_[static_cast<std::size_t>(
-            ReadoutValue::SurfaceSpeed)]) {
-        update(ReadoutValue::SurfaceSpeed,
-               telemetry.speed_cm_per_s / 100.0, now_ms);
-    }
-    return true;
+    return false;
 }
 
 bool ReadoutModule::invalidate(ReadoutValue value) {

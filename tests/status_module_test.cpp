@@ -18,7 +18,7 @@ using kcan::modules::StatusModule;
 
 kcan::Frame scene_frame(kcan::Scene scene) {
     kcan::Frame frame = {};
-    bool ok = kcan::encode_scene_change({scene}, frame);
+    bool ok = kcan::encode_scene_status({scene}, frame);
     assert(ok);
     (void)ok;
     return frame;
@@ -26,7 +26,8 @@ kcan::Frame scene_frame(kcan::Scene scene) {
 
 kcan::Frame heartbeat_frame(bool scene_known = true) {
     kcan::Frame frame = {};
-    bool ok = kcan::encode_controller_status({true, true, scene_known}, frame);
+    bool ok = kcan::encode_scene_status(
+        {scene_known ? kcan::Scene::Flight : kcan::Scene::Unknown}, frame);
     assert(ok);
     (void)ok;
     return frame;
@@ -64,11 +65,12 @@ void heartbeat_ages_from_fresh_to_alarm() {
     assert(module.snapshot().heartbeat == Freshness::Alarm);
 }
 
-void heartbeat_does_not_set_the_scene() {
+void heartbeat_sets_the_scene() {
     StatusModule module;
     module.tick(0);
     assert(module.on_frame(heartbeat_frame()));
-    assert(!module.snapshot().scene_known);
+    assert(module.snapshot().scene_known);
+    assert(module.snapshot().scene == kcan::Scene::Flight);
 }
 
 void unknown_scene_heartbeat_clears_the_previous_scene() {
@@ -80,8 +82,6 @@ void unknown_scene_heartbeat_clears_the_previous_scene() {
     assert(!module.snapshot().scene_known);
 
     assert(module.on_frame(heartbeat_frame(true)));
-    assert(!module.snapshot().scene_known);
-    assert(module.on_frame(scene_frame(kcan::Scene::Flight)));
     assert(module.snapshot().scene_known);
     assert(module.snapshot().scene == kcan::Scene::Flight);
 }
@@ -157,7 +157,7 @@ void names_cover_every_scene() {
     for (std::uint8_t i = 0;
          i <= static_cast<std::uint8_t>(kcan::Scene::Administration); ++i) {
         const char* name =
-            kcan::modules::scene_name(static_cast<kcan::Scene>(i));
+            kcan::scene_name(static_cast<kcan::Scene>(i));
         assert(name != nullptr && std::strcmp(name, "Unknown") != 0);
     }
 }
@@ -167,7 +167,7 @@ void names_cover_every_scene() {
 int main() {
     scene_is_unknown_until_a_scene_change();
     heartbeat_ages_from_fresh_to_alarm();
-    heartbeat_does_not_set_the_scene();
+    heartbeat_sets_the_scene();
     unknown_scene_heartbeat_clears_the_previous_scene();
     frame_rate_counts_every_frame_per_window();
     ignored_frames_count_toward_the_rate();

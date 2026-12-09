@@ -26,24 +26,23 @@ constexpr int kMajorPitchTickStepDegrees = 30;
 constexpr std::int16_t kMajorPitchHalfWidth = 6;
 constexpr std::int16_t kMinorPitchHalfWidth = 3;
 
-// One row per marker, in NavballMarker order; the enum value is the index
-// into FlightData::markers.
-struct MarkerInfo {
-    std::uint16_t signal_id;
-    NavballMarker marker;
-};
-constexpr MarkerInfo kMarkerTable[] = {
-    {kcan::kNavballProgradeSignalId, NavballMarker::Prograde},
-    {kcan::kNavballRetrogradeSignalId, NavballMarker::Retrograde},
-    {kcan::kNavballTargetSignalId, NavballMarker::Target},
-    {kcan::kNavballAntiTargetSignalId, NavballMarker::AntiTarget},
-    {kcan::kNavballManeuverSignalId, NavballMarker::Maneuver},
-};
+static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
+                  NavballMarker::Prograde)] == kcan::kNavballProgradeSignalId);
+static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
+                  NavballMarker::Retrograde)] == kcan::kNavballRetrogradeSignalId);
+static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
+                  NavballMarker::Target)] == kcan::kNavballTargetSignalId);
+static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
+                  NavballMarker::AntiTarget)] == kcan::kNavballAntiTargetSignalId);
+static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
+                  NavballMarker::Maneuver)] == kcan::kNavballManeuverSignalId);
+static_assert(static_cast<std::size_t>(NavballMarker::Maneuver) + 1 ==
+              kcan::kNavballMarkerCount);
 
 bool find_marker(std::uint16_t signal_id, NavballMarker& marker) {
-    for (const MarkerInfo& info : kMarkerTable) {
-        if (info.signal_id == signal_id) {
-            marker = info.marker;
+    for (std::size_t i = 0; i < kcan::kNavballMarkerCount; ++i) {
+        if (kcan::kNavballMarkerSignalIds[i] == signal_id) {
+            marker = static_cast<NavballMarker>(i);
             return true;
         }
     }
@@ -56,10 +55,9 @@ NavballModule::NavballModule(NavballDisplay& display) : display_(display) {}
 
 bool NavballModule::uses_identifier(const kcan::Identifier& identifier) {
     switch (identifier.type) {
-        case kcan::MessageType::SceneChange:
-            return true;
         case kcan::MessageType::Telemetry:
-            return identifier.signal_id == kcan::kNavballStatusSignalId;
+            return identifier.signal_id == kcan::kNavballStatusSignalId ||
+                   identifier.signal_id == kcan::kSceneStatusSignalId;
         case kcan::MessageType::Vector3: {
             NavballMarker marker{};
             return find_marker(identifier.signal_id, marker);
@@ -75,26 +73,28 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         return false;
     }
 
-    if (identifier.type == kcan::MessageType::SceneChange) {
-        kcan::SceneChange change{};
-        if (!kcan::decode_scene_change(frame, change)) {
+    if (identifier.type == kcan::MessageType::Telemetry &&
+        identifier.signal_id == kcan::kSceneStatusSignalId) {
+        kcan::SceneStatus status{};
+        if (!kcan::decode_scene_status(frame, status)) {
             return false;
         }
-        active_scene_ = change.scene;
-        scene_known_ = true;
-        flight_active_ = kcan::is_flight_scene(change.scene);
-        flight_ = FlightData{};
+        const bool known = status.scene != kcan::Scene::Unknown;
+        if (!known || !scene_known_ || active_scene_ != status.scene) {
+            flight_ = FlightData{};
+        }
+        active_scene_ = status.scene;
+        scene_known_ = known;
         return true;
     }
 
-    if (!flight_active_ || !uses_identifier(identifier)) {
+    if (!in_flight() || !uses_identifier(identifier)) {
         return false;
     }
     if (identifier.type == kcan::MessageType::Telemetry) {
         if (!kcan::decode_navball_status(frame, flight_.status)) {
             return false;
         }
-        flight_.has_status = true;
         flight_.status_age.mark(now_ms_);
         return true;
     }
@@ -113,9 +113,12 @@ bool NavballModule::on_vector_frame(const kcan::Frame& frame) {
     }
     MarkerState& state = flight_.markers[static_cast<std::size_t>(marker)];
     state.direction = direction;
-    state.available = true;
     state.age.mark(now_ms_);
     return true;
+}
+
+bool NavballModule::in_flight() const {
+    return scene_known_ && kcan::is_flight_scene(active_scene_);
 }
 
 void NavballModule::set_can_link_stale(bool stale) {
@@ -132,11 +135,11 @@ bool NavballModule::is_usable(const kcan::SignalFreshness& age) const {
 }
 
 bool NavballModule::has_usable_data() const {
-    if (flight_.has_status && is_usable(flight_.status_age)) {
+    if (flight_.status_age.seen() && is_usable(flight_.status_age)) {
         return true;
     }
     for (const MarkerState& marker : flight_.markers) {
-        if (marker.available && is_usable(marker.age)) {
+        if (marker.age.seen() && is_usable(marker.age)) {
             return true;
         }
     }
@@ -150,70 +153,23 @@ NavballModule::Link NavballModule::link() const {
     if (!timing_enabled_) {
         return Link::Ok;
     }
-    if (flight_active_ && !has_usable_data()) {
+    if (in_flight() && !has_usable_data()) {
         return Link::NoData;
     }
     return Link::Ok;
 }
 
 bool NavballModule::needs_snapshot() const {
-    if (!scene_known_) {
-        return true;
-    }
-    return timing_enabled_ && flight_active_ && !has_usable_data();
-}
-
-bool NavballModule::scene_received() const {
-    return scene_known_;
-}
-
-bool NavballModule::navball_status_received() const {
-    return flight_.has_status;
+    return timing_enabled_ && in_flight() && !has_usable_data();
 }
 
 void NavballModule::draw_scene_placeholder() {
-    const char* label = nullptr;
-    switch (active_scene_) {
-        case kcan::Scene::SpaceCenter:
-            label = "SPACE CENTER";
-            break;
-        case kcan::Scene::TrackingStation:
-            label = "TRACKING STATION";
-            break;
-        case kcan::Scene::EditorVAB:
-            label = "VAB";
-            break;
-        case kcan::Scene::EditorSPH:
-            label = "SPH";
-            break;
-        case kcan::Scene::MissionBuilder:
-            label = "MISSION BUILDER";
-            break;
-        case kcan::Scene::AstronautComplex:
-            label = "ASTRONAUT COMPLEX";
-            break;
-        case kcan::Scene::MissionControl:
-            label = "MISSION CONTROL";
-            break;
-        case kcan::Scene::ResearchAndDevelopment:
-            label = "R&D";
-            break;
-        case kcan::Scene::Administration:
-            label = "ADMINISTRATION";
-            break;
-        case kcan::Scene::Flight:
-            label = nullptr;
-            break;
-    }
-
-    if (label != nullptr) {
-        display_.draw_text(2, 2, label, DisplayColor::Text);
-    }
+    display_.draw_text(2, 2, kcan::scene_name(active_scene_), DisplayColor::Text);
 }
 
 void NavballModule::render() {
     display_.clear(DisplayColor::Background);
-    if (!flight_active_) {
+    if (!in_flight()) {
         if (!scene_known_) {
             display_.draw_text(2, 2, "WAITING FOR SCENE",
                                DisplayColor::Text);
@@ -291,22 +247,22 @@ void NavballModule::draw_pitch_ticks(const Sphere& s) {
 }
 
 void NavballModule::draw_markers(const Sphere& s) {
-    for (const MarkerInfo& info : kMarkerTable) {
-        const MarkerState& state =
-            flight_.markers[static_cast<std::size_t>(info.marker)];
-        if (!state.available || !is_usable(state.age)) {
+    for (std::size_t i = 0; i < kcan::kNavballMarkerCount; ++i) {
+        const MarkerState& state = flight_.markers[i];
+        if (!state.age.seen() || !is_usable(state.age)) {
             continue;
         }
         const std::int16_t x = static_cast<std::int16_t>(
             s.center_x + std::lround(state.direction.x * s.radius));
         const std::int16_t y = static_cast<std::int16_t>(
             s.center_y - std::lround(state.direction.y * s.radius));
-        display_.draw_marker(info.marker, x, y, state.direction.z >= 0.0f);
+        display_.draw_marker(static_cast<NavballMarker>(i), x, y,
+                             state.direction.z >= 0.0f);
     }
 }
 
 void NavballModule::draw_status_pills(const Sphere& s) {
-    if (flight_.has_status && is_usable(flight_.status_age)) {
+    if (flight_.status_age.seen() && is_usable(flight_.status_age)) {
         draw_arc_pill(s, -135.0f, "SAS",
                       flight_.status.sas_active ? NavballPillStyle::SasActive
                                                 : NavballPillStyle::Inactive,

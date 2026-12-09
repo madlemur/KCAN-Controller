@@ -73,10 +73,8 @@ public:
 
     // Returns true only when a valid frame used by this module was consumed.
     bool on_frame(const kcan::Frame& frame);
-    bool scene_received() const;
-    bool navball_status_received() const;
 
-    // True for the identifiers this module consumes: scene changes, the
+    // True for the identifiers this module consumes: scene status, the
     // navball status signal, and the five navball marker vectors. Receivers can
     // use this to avoid queueing frames the module would ignore.
     static bool uses_identifier(const kcan::Identifier& identifier);
@@ -100,19 +98,16 @@ public:
     };
     Link link() const;
 
-    // True while a snapshot request would help: scene unknown, or in Flight
-    // with no usable navball data.
+    // True while in Flight with no usable navball data.
     bool needs_snapshot() const;
 
 private:
-    static constexpr std::size_t kMarkerCount = 5;
     // The controller sends navball data every 250 ms while it is fresh.
     static constexpr std::uint32_t kNavballFreshMs = 1000;
     static constexpr std::uint32_t kNavballAlarmMs = 3000;
 
     struct MarkerState {
-        kcan::NormalizedVector3 direction;
-        bool available;
+        kcan::NormalizedVector3 direction{};
         kcan::SignalFreshness age{kNavballFreshMs, kNavballAlarmMs};
     };
 
@@ -121,9 +116,8 @@ private:
     // used; altitude, speed, vertical speed, delta-v and stage are not decoded.
     struct FlightData {
         kcan::NavballStatus status{};
-        bool has_status = false;
         kcan::SignalFreshness status_age{kNavballFreshMs, kNavballAlarmMs};
-        MarkerState markers[kMarkerCount]{};
+        MarkerState markers[kcan::kNavballMarkerCount]{};
     };
 
     struct Sphere {
@@ -133,6 +127,7 @@ private:
     };
 
     bool on_vector_frame(const kcan::Frame& frame);
+    bool in_flight() const;
     void draw_scene_placeholder();
     bool is_usable(const kcan::SignalFreshness& age) const;
     bool has_usable_data() const;
@@ -151,7 +146,6 @@ private:
     kcan::Scene active_scene_ = kcan::Scene::SpaceCenter;
     bool scene_known_ = false;
     bool can_link_stale_ = false;
-    bool flight_active_ = false;
     bool timing_enabled_ = false;
     std::uint32_t now_ms_ = 0;
 };

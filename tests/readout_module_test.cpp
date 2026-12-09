@@ -84,16 +84,21 @@ int main() {
 
     ReadoutModule receiver;
     kcan::Frame frame{};
-    assert(kcan::encode_telemetry({123450, 2500}, frame));
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::SurfaceSpeed, 25.0, true}, frame));
     assert(!receiver.on_frame(frame, 100));
-    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
     assert(receiver.on_frame(frame, 100));
-    assert(kcan::encode_telemetry({123450, 2500}, frame));
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::SurfaceSpeed, 25.0, true}, frame));
     assert(receiver.on_frame(frame, 100));
     assert(receiver.row(2, 100, row));
     assert(row.unit == ReadoutUnit::MetresPerSecond);
     assert(std::strcmp(row.digits, "    2500") == 0);
     assert(receiver.select(0, ReadoutValue::SeaLevelAltitude));
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::SeaLevelAltitude, 1234.5, true}, frame));
+    assert(receiver.on_frame(frame, 100));
     assert(receiver.row(0, 100, row));
     assert(row.unit == ReadoutUnit::Kilometres);
     assert(std::strcmp(row.digits, "     123") == 0);
@@ -115,8 +120,8 @@ int main() {
         assert(row.state == ReadoutState::Unavailable);
     }
     assert(receiver.select(0, ReadoutValue::SeaLevelAltitude));
-    assert(kcan::encode_telemetry({123450, 2500}, frame));
-    assert(receiver.on_frame(frame, 130));
+    frame = {0x08010001U, 8, {}};
+    assert(!receiver.on_frame(frame, 130));
     assert(receiver.row(0, 130, row));
     assert(row.state == ReadoutState::Unavailable);
     assert(kcan::encode_readout_telemetry(
@@ -132,11 +137,22 @@ int main() {
     assert(!kcan::encode_readout_telemetry(
         {ReadoutValue::Periapsis, std::numeric_limits<double>::quiet_NaN(), true},
         frame));
-    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
     assert(receiver.on_frame(frame, 200));
     assert(receiver.row(0, 200, row));
     assert(row.state == ReadoutState::Available);
-    assert(kcan::encode_scene_change({kcan::Scene::SpaceCenter}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::Unknown}, frame));
+    assert(receiver.on_frame(frame, 200));
+    assert(receiver.row(0, 200, row));
+    assert(row.state == ReadoutState::Unavailable);
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
+    assert(receiver.on_frame(frame, 200));
+    assert(receiver.row(0, 200, row));
+    assert(row.state == ReadoutState::Unavailable);
+    assert(kcan::encode_readout_telemetry(
+        {ReadoutValue::SeaLevelAltitude, -20.0, true}, frame));
+    assert(receiver.on_frame(frame, 200));
+    assert(kcan::encode_scene_status({kcan::Scene::SpaceCenter}, frame));
     assert(receiver.on_frame(frame, 200));
     assert(receiver.row(0, 200, row));
     assert(row.state == ReadoutState::Unavailable);

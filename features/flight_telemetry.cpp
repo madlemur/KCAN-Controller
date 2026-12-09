@@ -9,6 +9,7 @@
 #include "can_controller.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 namespace kcan {
@@ -19,9 +20,7 @@ bool FlightTelemetryFeature::configure(
     std::uint64_t surface_flight_object_id,
     std::uint64_t vessel_id,
     VesselSession& session,
-    StreamOperations& operations,
-    bool* rollback_succeeded) {
-    const std::size_t checkpoint = session.flight_streams.checkpoint();
+    StreamOperations& operations) {
     std::uint64_t stream_id = kInvalidStreamId;
 
     if (!session.flight_streams.add(
@@ -29,16 +28,6 @@ bool FlightTelemetryFeature::configure(
              "Flight_get_MeanAltitude", 0.0f},
             {krpc::encode_varint(flight_object_id)},
             operations, &stream_id)) {
-        if (rollback_succeeded) *rollback_succeeded = true;
-        return false;
-    }
-    if (!session.flight_streams.add(
-            {FeatureKind::FlightSpeed, "SpaceCenter", "Flight_get_Speed", 0.0f},
-            {krpc::encode_varint(surface_flight_object_id)},
-            operations, &stream_id)) {
-        const bool rolled_back =
-            session.flight_streams.rollback(checkpoint, operations);
-        if (rollback_succeeded) *rollback_succeeded = rolled_back;
         return false;
     }
     if (!session.flight_streams.add(
@@ -46,13 +35,11 @@ bool FlightTelemetryFeature::configure(
              "Flight_get_VerticalSpeed", 0.0f},
             {krpc::encode_varint(surface_flight_object_id)},
             operations, &stream_id)) {
-        std::uint64_t unused = kInvalidStreamId;
-        (void)unused;
+        std::printf("Failed to add vertical speed stream\n");
     }
 
     session.active_vessel_id = vessel_id;
     session.flight_streams_added = true;
-    if (rollback_succeeded) *rollback_succeeded = true;
     return true;
 }
 
@@ -60,7 +47,9 @@ FlightTelemetryUpdate FlightTelemetryFeature::decode(
     FeatureKind feature,
     const std::vector<std::uint8_t>& value,
     bool stream_is_null) const {
-    if (stream_is_null || value.size() != 8) {
+    if ((feature != FeatureKind::FlightAltitude &&
+         feature != FeatureKind::FlightVerticalSpeed) ||
+        stream_is_null || value.size() != 8) {
         return {false, FlightTelemetryUpdate::Kind::Altitude, 0.0};
     }
     double decoded = 0.0;
@@ -69,9 +58,6 @@ FlightTelemetryUpdate FlightTelemetryFeature::decode(
     }
     if (feature == FeatureKind::FlightAltitude) {
         return {true, FlightTelemetryUpdate::Kind::Altitude, decoded};
-    }
-    if (feature == FeatureKind::FlightSpeed) {
-        return {true, FlightTelemetryUpdate::Kind::Speed, decoded};
     }
     return {true, FlightTelemetryUpdate::Kind::VerticalSpeed, decoded};
 }
@@ -86,22 +72,17 @@ bool FlightTelemetryFeature::handle(
     if (!update.valid) return false;
     if (update.kind == FlightTelemetryUpdate::Kind::Altitude &&
         session.should_process_flight_streams()) {
+        if (!can_set_readout_value(ReadoutValue::SeaLevelAltitude,
+                                   update.value)) {
+            return false;
+        }
         const double altitude_cm = update.value * 100.0;
         if (altitude_cm >= 0.0 && altitude_cm <= 4294967295.0) {
             can_set_flight_value(
                 CanFlightValue::Altitude,
                 static_cast<std::uint32_t>(altitude_cm));
         } else {
-            return false;
-        }
-    } else if (update.kind == FlightTelemetryUpdate::Kind::Speed &&
-               session.should_process_flight_streams()) {
-        const double speed_cm = update.value * 100.0;
-        if (speed_cm >= 0.0 && speed_cm <= 4294967295.0) {
-            can_set_flight_value(CanFlightValue::Speed,
-                                 static_cast<std::uint32_t>(speed_cm));
-        } else {
-            return false;
+            can_clear_flight_value(CanFlightValue::Altitude);
         }
     } else if (update.kind ==
                FlightTelemetryUpdate::Kind::VerticalSpeed) {

@@ -15,7 +15,6 @@ namespace kcan {
 
 constexpr std::uint32_t kExtendedIdMask = 0x1FFFFFFFUL;
 constexpr std::uint8_t kMaxPayloadBytes = 8;
-constexpr std::uint16_t kVesselTelemetrySignalId = 1;
 constexpr std::uint16_t kNavballStatusSignalId = 0x0101;
 constexpr std::uint16_t kNavballManeuverDeltaVSignalId = 0x0103;
 constexpr std::uint16_t kNavballFlightReadoutSignalId = 0x0110;
@@ -34,9 +33,8 @@ constexpr std::uint16_t kNavballMarkerSignalIds[kNavballMarkerCount] = {
     kNavballManeuverSignalId,
 };
 constexpr std::uint16_t kNavballVesselAttitudeSignalId = 1;
-constexpr std::uint16_t kSceneChangeSignalId = 1;
 constexpr std::uint16_t kResourceCatalogSignalId = 0;
-constexpr std::uint16_t kControllerStatusSignalId = 0x0200;
+constexpr std::uint16_t kSceneStatusSignalId = 0x0200;
 constexpr std::uint16_t kReadoutFirstSignalId = 0x0201;
 constexpr std::uint8_t kResourceNameFragmentBytes = 3;
 
@@ -53,7 +51,6 @@ enum class MessageType : std::uint8_t {
     EncoderEvent = 3,
     Vector3 = 4,
     Quaternion = 5,
-    SceneChange = 6,
     ResourceCatalog = 7,
     ResourceValue = 8,
     ActionGroupEvent = 9,
@@ -101,7 +98,25 @@ enum class Scene : std::uint8_t {
     MissionControl = 7,
     ResearchAndDevelopment = 8,
     Administration = 9,
+    Unknown = 0xFF,
 };
+
+inline const char* scene_name(Scene scene) {
+    switch (scene) {
+        case Scene::SpaceCenter: return "SPACE CENTER";
+        case Scene::Flight: return "FLIGHT";
+        case Scene::TrackingStation: return "TRACKING STATION";
+        case Scene::EditorVAB: return "VAB";
+        case Scene::EditorSPH: return "SPH";
+        case Scene::MissionBuilder: return "MISSION BUILDER";
+        case Scene::AstronautComplex: return "ASTRONAUT COMPLEX";
+        case Scene::MissionControl: return "MISSION CONTROL";
+        case Scene::ResearchAndDevelopment: return "R&D";
+        case Scene::Administration: return "ADMINISTRATION";
+        case Scene::Unknown: return "Unknown";
+    }
+    return "Unknown";
+}
 
 struct Frame {
     std::uint32_t id;
@@ -113,11 +128,6 @@ struct Identifier {
     std::uint8_t priority;
     MessageType type;
     std::uint16_t signal_id;
-};
-
-struct Telemetry {
-    std::uint32_t altitude_cm;
-    std::uint32_t speed_cm_per_s;
 };
 
 enum class ReadoutValue : std::uint8_t {
@@ -194,7 +204,7 @@ struct EncoderEvent {
     std::uint16_t sequence;
 };
 
-struct SceneChange {
+struct SceneStatus {
     Scene scene;
 };
 
@@ -363,37 +373,6 @@ inline bool encode_snorm16(float value, std::int16_t& encoded) {
 inline float decode_snorm16(std::int16_t value) {
     return value == -32768 ? -1.0f
                            : static_cast<float>(value) / 32767.0f;
-}
-
-inline bool encode_telemetry(const Telemetry& telemetry, Frame& frame) {
-    Frame encoded = {};
-    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
-                         MessageType::Telemetry, kVesselTelemetrySignalId,
-                         encoded.id)) {
-        return false;
-    }
-
-    encoded.length = 8;
-    write_u32_le(telemetry.altitude_cm, &encoded.data[0]);
-    write_u32_le(telemetry.speed_cm_per_s, &encoded.data[4]);
-    frame = encoded;
-    return true;
-}
-
-inline bool decode_telemetry(const Frame& frame, Telemetry& telemetry) {
-    Identifier identifier = {};
-    if (frame.length != 8 || !decode_identifier(frame.id, identifier) ||
-        identifier.type != MessageType::Telemetry ||
-        identifier.signal_id != kVesselTelemetrySignalId) {
-        return false;
-    }
-
-    Telemetry decoded = {
-        read_u32_le(&frame.data[0]),
-        read_u32_le(&frame.data[4]),
-    };
-    telemetry = decoded;
-    return true;
 }
 
 inline bool encode_readout_telemetry(const ReadoutTelemetry& value,
@@ -847,15 +826,16 @@ inline bool decode_encoder_event(const Frame& frame, EncoderEvent& event) {
     return true;
 }
 
-inline bool encode_scene_change(const SceneChange& change, Frame& frame) {
-    const std::uint8_t scene = static_cast<std::uint8_t>(change.scene);
-    if (scene > static_cast<std::uint8_t>(Scene::Administration)) {
+inline bool encode_scene_status(const SceneStatus& status, Frame& frame) {
+    const std::uint8_t scene = static_cast<std::uint8_t>(status.scene);
+    if (scene > static_cast<std::uint8_t>(Scene::Administration) &&
+        status.scene != Scene::Unknown) {
         return false;
     }
 
     Frame encoded = {};
-    if (!make_identifier(static_cast<std::uint8_t>(Priority::Control),
-                         MessageType::SceneChange, kSceneChangeSignalId,
+    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
+                         MessageType::Telemetry, kSceneStatusSignalId,
                          encoded.id)) {
         return false;
     }
@@ -866,19 +846,20 @@ inline bool encode_scene_change(const SceneChange& change, Frame& frame) {
     return true;
 }
 
-inline bool decode_scene_change(const Frame& frame, SceneChange& change) {
+inline bool decode_scene_status(const Frame& frame, SceneStatus& status) {
     Identifier identifier = {};
     if (frame.length != 1 || !decode_identifier(frame.id, identifier) ||
-        identifier.type != MessageType::SceneChange ||
-        identifier.signal_id != kSceneChangeSignalId ||
-        frame.data[0] > static_cast<std::uint8_t>(Scene::Administration)) {
+        identifier.type != MessageType::Telemetry ||
+        identifier.signal_id != kSceneStatusSignalId ||
+        (frame.data[0] > static_cast<std::uint8_t>(Scene::Administration) &&
+         frame.data[0] != static_cast<std::uint8_t>(Scene::Unknown))) {
         return false;
     }
 
-    SceneChange decoded = {
+    SceneStatus decoded = {
         static_cast<Scene>(frame.data[0]),
     };
-    change = decoded;
+    status = decoded;
     return true;
 }
 
@@ -1030,15 +1011,14 @@ inline bool is_flight_scene(Scene scene) {
 // Groups of controller frames a module can ask to have sent again now.
 // The group is carried in the signal ID of a SnapshotRequest frame.
 enum class SnapshotGroup : std::uint16_t {
-    Scene = 1,      // SceneChange and ControllerStatus
     Navball = 2,    // navball status and direction markers
-    Flight = 3,     // altitude, speed, vertical speed
+    Flight = 3,     // readout values, altitude and vertical speed
     Maneuver = 4,   // stage and maneuver delta-v
     Resources = 5,  // resource catalog, names and values
 };
 
 inline bool is_valid_snapshot_group(std::uint16_t value) {
-    return value >= static_cast<std::uint16_t>(SnapshotGroup::Scene) &&
+    return value >= static_cast<std::uint16_t>(SnapshotGroup::Navball) &&
            value <= static_cast<std::uint16_t>(SnapshotGroup::Resources);
 }
 
@@ -1071,48 +1051,6 @@ inline bool decode_snapshot_request(const Frame& frame,
         return false;
     }
     request.group = static_cast<SnapshotGroup>(identifier.signal_id);
-    return true;
-}
-
-// Sent periodically by the controller so modules can tell a live controller
-// from a silent one, and see why data may be missing.
-struct ControllerStatus {
-    bool wifi_connected;
-    bool krpc_connected;
-    bool scene_known;
-};
-
-inline bool encode_controller_status(const ControllerStatus& status,
-                                     Frame& frame) {
-    Frame encoded = {};
-    if (!make_identifier(static_cast<std::uint8_t>(Priority::Telemetry),
-                         MessageType::Telemetry, kControllerStatusSignalId,
-                         encoded.id)) {
-        return false;
-    }
-    encoded.length = 1;
-    encoded.data[0] = static_cast<std::uint8_t>(
-        (status.wifi_connected ? 1U : 0U) |
-        (status.krpc_connected ? 2U : 0U) |
-        (status.scene_known ? 4U : 0U));
-    frame = encoded;
-    return true;
-}
-
-inline bool decode_controller_status(const Frame& frame,
-                                     ControllerStatus& status) {
-    Identifier identifier = {};
-    if (frame.length != 1 || !decode_identifier(frame.id, identifier) ||
-        identifier.type != MessageType::Telemetry ||
-        identifier.signal_id != kControllerStatusSignalId ||
-        (frame.data[0] & 0xF8U) != 0) {
-        return false;
-    }
-    status = {
-        (frame.data[0] & 1U) != 0,
-        (frame.data[0] & 2U) != 0,
-        (frame.data[0] & 4U) != 0,
-    };
     return true;
 }
 

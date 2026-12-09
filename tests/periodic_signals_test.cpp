@@ -36,7 +36,6 @@ int main() {
 
     // A combined frame needs all of its fields fresh.
     state.set_altitude(1000, 1000);
-    state.set_speed(500, 1000);
     CHECK(state.set_readout(ReadoutValue::Periapsis, -200.5, 1000));
     CHECK(sender.send_due(state.load(1000), 1000, emit));
     bool found_periapsis = false;
@@ -67,7 +66,6 @@ int main() {
 
     // Snapshot replies send immediately and ignore timing.
     state.set_altitude(1, late);
-    state.set_speed(1, late);
     state.set_vertical_speed(1, late);
     frames.clear();
     CHECK(PeriodicSignalSender::send_group(state.load(late), SnapshotGroup::Flight, emit));
@@ -76,7 +74,6 @@ int main() {
     // Every fresh periodic row is sent, and group replies contain the same frames.
     FlightState complete;
     complete.set_altitude(100, 100);
-    complete.set_speed(200, 100);
     complete.set_vertical_speed(-30, 100);
     complete.set_maneuver_delta_v(400, 100);
     complete.set_stage(3, 100);
@@ -92,6 +89,23 @@ int main() {
     frames.clear();
     CHECK(complete_sender.send_due(snapshot, 100, emit));
     const std::vector<Frame> periodic = frames;
+    bool found_flight_readout = false;
+    bool found_surface_speed = false;
+    for (const Frame& frame : periodic) {
+        CHECK(frame.id != 0x08010001U);
+        NavballFlightReadout flight_readout{};
+        if (decode_navball_flight_readout(frame, flight_readout)) {
+            found_flight_readout =
+                flight_readout.altitude_cm == 100 &&
+                flight_readout.vertical_speed_cm_per_s == -30;
+        }
+        ReadoutTelemetry reading{};
+        if (decode_readout_telemetry(frame, reading) &&
+            reading.value == ReadoutValue::SurfaceSpeed) {
+            found_surface_speed = true;
+        }
+    }
+    CHECK(found_flight_readout && found_surface_speed);
     frames.clear();
     for (const auto group : {SnapshotGroup::Flight, SnapshotGroup::Navball,
                              SnapshotGroup::Maneuver}) {

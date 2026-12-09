@@ -39,7 +39,6 @@ struct StatusSnapshot {
     BusCounters bus;
 };
 
-const char* scene_name(Scene scene);
 const char* bus_state_name(BusState state);
 
 class StatusModule {
@@ -68,7 +67,6 @@ private:
     bool scene_known_ = false;
     Scene scene_ = Scene::SpaceCenter;
     kcan::SignalFreshness heartbeat_{kHeartbeatFreshMs, kHeartbeatAlarmMs};
-    std::uint32_t last_heartbeat_ms_ = 0;
     std::uint32_t now_ms_ = 0;
     std::uint32_t window_start_ms_ = 0;
     std::uint32_t window_frames_ = 0;

@@ -70,9 +70,8 @@ void PicoStreamUpdateHooks::invalidate_feature(
     StreamOperations& operations) {
     switch (feature) {
     case FeatureKind::FlightAltitude:
-        can_clear_flight_value(CanFlightValue::Altitude); break;
-    case FeatureKind::FlightSpeed:
-        can_clear_flight_value(CanFlightValue::Speed); break;
+        can_clear_flight_value(CanFlightValue::Altitude);
+        can_clear_readout_value(ReadoutValue::SeaLevelAltitude); break;
     case FeatureKind::FlightVerticalSpeed:
         can_clear_flight_value(CanFlightValue::VerticalSpeed); break;
     case FeatureKind::ControlStage:
@@ -117,8 +116,6 @@ void PicoStreamUpdateHooks::invalidate_feature(
         can_clear_readout_value(ReadoutValue::TargetSpeed); break;
     case FeatureKind::ReadoutManeuverTime:
         can_clear_readout_value(ReadoutValue::ManeuverTime); break;
-    case FeatureKind::ReadoutSeaLevelAltitude:
-        can_clear_readout_value(ReadoutValue::SeaLevelAltitude); break;
     case FeatureKind::ReadoutTargetDistance:
         can_clear_readout_value(ReadoutValue::TargetDistance); break;
     case FeatureKind::ReadoutTargetVessel:

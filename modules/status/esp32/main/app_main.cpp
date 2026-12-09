@@ -8,8 +8,8 @@
 #include "ssd1306.h"
 #include "status_module.h"
 #include "status_screen.h"
+#include "twai_transport.h"
 
-#include "driver/twai.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -22,10 +22,9 @@ namespace {
 
 constexpr char kTag[] = "kcan_status";
 constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(250);
-constexpr std::uint32_t kErrorPassiveThreshold = 128;
-
 kcan::modules::StatusModule status_module;
 std::mutex status_mutex;
+kcan::esp32::TwaiTransport can;
 
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -33,62 +32,56 @@ std::uint32_t now_ms() {
 
 void receive_task(void*) {
     for (;;) {
-        twai_message_t message{};
-        const esp_err_t result = twai_receive(&message, portMAX_DELAY);
+        kcan::esp32::ReceivedFrame received{};
+        const esp_err_t result = can.receive(received, portMAX_DELAY);
         if (result != ESP_OK) {
+            ESP_LOGE(kTag, "CAN receive failed: %s", esp_err_to_name(result));
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
 
         std::lock_guard<std::mutex> lock(status_mutex);
         status_module.tick(now_ms());
-        if (!message.extd || message.rtr ||
-            message.data_length_code > kcan::kMaxPayloadBytes) {
+        if (!received.valid) {
             status_module.on_ignored_frame();
             continue;
         }
-        kcan::Frame frame{};
-        frame.id = message.identifier;
-        frame.length = message.data_length_code;
-        for (std::uint8_t index = 0; index < frame.length; ++index) {
-            frame.data[index] = message.data[index];
-        }
-        status_module.on_frame(frame);
+        status_module.on_frame(received.frame);
     }
 }
 
 kcan::modules::BusCounters read_bus_counters() {
     kcan::modules::BusCounters counters;
-    twai_status_info_t info{};
-    if (twai_get_status_info(&info) != ESP_OK) {
+    twai_node_status_t info{};
+    const esp_err_t result = can.status(info);
+    if (result != ESP_OK) {
+        ESP_LOGW(kTag, "CAN status failed: %s", esp_err_to_name(result));
         return counters;
     }
 
     switch (info.state) {
-        case TWAI_STATE_BUS_OFF:
-        case TWAI_STATE_RECOVERING:
+        case TWAI_ERROR_BUS_OFF:
             counters.state = kcan::modules::BusState::BusOff;
             break;
-        case TWAI_STATE_RUNNING:
-            counters.state =
-                info.tx_error_counter >= kErrorPassiveThreshold ||
-                        info.rx_error_counter >= kErrorPassiveThreshold
-                    ? kcan::modules::BusState::ErrorPassive
-                    : kcan::modules::BusState::Active;
+        case TWAI_ERROR_PASSIVE:
+            counters.state = kcan::modules::BusState::ErrorPassive;
+            break;
+        case TWAI_ERROR_ACTIVE:
+        case TWAI_ERROR_WARNING:
+            counters.state = kcan::modules::BusState::Active;
             break;
         default:
             break;
     }
-    counters.tx_errors = static_cast<std::uint16_t>(info.tx_error_counter);
-    counters.rx_errors = static_cast<std::uint16_t>(info.rx_error_counter);
-    counters.rx_missed = info.rx_missed_count + info.rx_overrun_count;
+    counters.tx_errors = info.tx_error_count;
+    counters.rx_errors = info.rx_error_count;
+    counters.rx_missed = can.missed_frames();
 
-    // Keep the controller running: recover from bus-off, restart if stopped.
-    if (info.state == TWAI_STATE_BUS_OFF) {
-        twai_initiate_recovery();
-    } else if (info.state == TWAI_STATE_STOPPED) {
-        twai_start();
+    const esp_err_t recovery_result = can.recover(info.state);
+    if (recovery_result != ESP_OK) {
+        ESP_LOGW(kTag, "CAN recovery failed: %s", esp_err_to_name(recovery_result));
     }
+    can.report_errors(kTag);
     return counters;
 }
 
@@ -99,17 +92,9 @@ void start_can() {
         abort();
     }
 
-    twai_general_config_t general_config = TWAI_GENERAL_CONFIG_DEFAULT(
+    ESP_ERROR_CHECK(can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_STATUS_CAN_TX_GPIO),
-        static_cast<gpio_num_t>(CONFIG_KCAN_STATUS_CAN_RX_GPIO),
-        TWAI_MODE_NORMAL);
-    general_config.rx_queue_len = 64;
-    general_config.tx_queue_len = 0;
-    const twai_timing_config_t timing_config = TWAI_TIMING_CONFIG_1MBITS();
-    const twai_filter_config_t filter_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-    ESP_ERROR_CHECK(twai_driver_install(&general_config, &timing_config,
-                                        &filter_config));
-    ESP_ERROR_CHECK(twai_start());
+        static_cast<gpio_num_t>(CONFIG_KCAN_STATUS_CAN_RX_GPIO)));
 }
 
 }  // namespace

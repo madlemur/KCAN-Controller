@@ -40,6 +40,17 @@ target_include_directories(kcan_freshness_test PRIVATE
 )
 add_test(NAME kcan_freshness_test COMMAND kcan_freshness_test)
 
+add_executable(kcan_twai_transport_test
+    twai_transport_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/esp32/twai_transport.cpp
+)
+target_include_directories(kcan_twai_transport_test PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/fakes
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/esp32
+)
+add_test(NAME kcan_twai_transport_test COMMAND kcan_twai_transport_test)
+
 add_executable(kcan_navball_test
     navball_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/navball/navball_module.cpp

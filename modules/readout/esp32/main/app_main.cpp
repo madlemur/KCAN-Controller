@@ -4,10 +4,10 @@
  */
 #include "max7219.h"
 #include "readout_module.h"
+#include "twai_transport.h"
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
-#include "driver/twai.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -21,6 +21,7 @@ namespace {
 constexpr char kTag[] = "kcan_readout";
 constexpr std::uint32_t kDisplayPeriodMs = 100;
 constexpr TickType_t kReceiveWait = pdMS_TO_TICKS(20);
+kcan::esp32::TwaiTransport can;
 
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -123,28 +124,16 @@ private:
 };
 
 void start_can() {
-    twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(
+    ESP_ERROR_CHECK(can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_TX_GPIO),
-        static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_RX_GPIO),
-        TWAI_MODE_NORMAL);
-    general.rx_queue_len = 64;
-    general.tx_queue_len = 0;
-    const twai_timing_config_t timing = TWAI_TIMING_CONFIG_1MBITS();
-    const twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-    ESP_ERROR_CHECK(twai_driver_install(&general, &timing, &filter));
-    ESP_ERROR_CHECK(twai_start());
+        static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_RX_GPIO)));
 }
 
 void service_can() {
-    twai_status_info_t status{};
-    ESP_ERROR_CHECK(twai_get_status_info(&status));
-    if (status.state == TWAI_STATE_BUS_OFF) {
-        ESP_LOGW(kTag, "CAN bus off; starting recovery");
-        ESP_ERROR_CHECK(twai_initiate_recovery());
-    } else if (status.state == TWAI_STATE_STOPPED) {
-        ESP_LOGW(kTag, "Restarting CAN");
-        ESP_ERROR_CHECK(twai_start());
-    }
+    twai_node_status_t status{};
+    ESP_ERROR_CHECK(can.status(status));
+    ESP_ERROR_CHECK(can.recover(status.state));
+    can.report_errors(kTag);
 }
 
 }  // namespace
@@ -157,29 +146,15 @@ extern "C" void app_main() {
 
     kcan::modules::ReadoutModule module;
     std::uint32_t last_display = now_ms() - kDisplayPeriodMs;
-    bool receive_stopped = false;
     for (;;) {
-        twai_message_t message{};
-        const esp_err_t result = twai_receive(&message, kReceiveWait);
-        if (result == ESP_OK || result == ESP_ERR_TIMEOUT) receive_stopped = false;
-        if (result == ESP_OK && message.extd && !message.rtr &&
-            message.data_length_code <= kcan::kMaxPayloadBytes) {
-            kcan::Frame frame{};
-            frame.id = message.identifier;
-            frame.length = message.data_length_code;
-            for (std::uint8_t i = 0; i < frame.length; ++i) {
-                frame.data[i] = message.data[i];
+        kcan::esp32::ReceivedFrame received{};
+        const esp_err_t result = can.receive(received, kReceiveWait);
+        if (result == ESP_OK) {
+            if (received.valid) {
+                module.on_frame(received.frame, now_ms());
             }
-            module.on_frame(frame, now_ms());
-        } else if (result != ESP_OK && result != ESP_ERR_TIMEOUT &&
-                   result != ESP_ERR_INVALID_STATE) {
+        } else if (result != ESP_ERR_TIMEOUT) {
             ESP_LOGE(kTag, "CAN receive failed: %s", esp_err_to_name(result));
-            vTaskDelay(pdMS_TO_TICKS(20));
-        } else if (result == ESP_ERR_INVALID_STATE) {
-            if (!receive_stopped) {
-                ESP_LOGW(kTag, "CAN receive unavailable; checking controller state");
-                receive_stopped = true;
-            }
             vTaskDelay(pdMS_TO_TICKS(20));
         }
 

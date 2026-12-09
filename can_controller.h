@@ -23,12 +23,11 @@ void can_clear_flight_state();
 bool can_set_readout_value(kcan::ReadoutValue value, double measurement);
 bool can_clear_readout_value(kcan::ReadoutValue value);
 
-// Scalar flight values published from Core 0. Units: altitude, speed and
-// vertical speed in cm or cm/s, delta-v in cm/s, stage as the stage number.
+// Scalar flight values published from Core 0. Units: altitude in cm,
+// vertical speed and delta-v in cm/s, stage as the stage number.
 // Out-of-range values are ignored.
 enum class CanFlightValue : std::uint8_t {
     Altitude,
-    Speed,
     VerticalSpeed,
     ManeuverDeltaV,
     Stage,

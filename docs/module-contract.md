@@ -61,7 +61,7 @@ These are the protocol's typical message directions:
 | Telemetry | Controller to modules | Vessel altitude and speed |
 | Vector3 | Controller to modules | Navball direction vectors |
 | Quaternion | Controller to modules | Vessel attitude |
-| SceneChange | Controller to modules | Detect whether flight data/controls are active |
+| Scene status (a Telemetry signal) | Controller to modules | Current scene and controller heartbeat |
 | ResourceCatalog | Controller to modules | Discover resource IDs and names |
 | ResourceValue | Controller to modules | Display current amount and capacity |
 | ButtonEvent | Modules to controller | Send a button press or release |
@@ -69,7 +69,6 @@ These are the protocol's typical message directions:
 | ActionGroupEvent | Modules to controller | Send an action-group press or release |
 | JoystickEvent | Modules to controller | Send rotation or translation axes |
 | SnapshotRequest | Modules to controller | Ask for a group of frames to be sent again now |
-| ControllerStatus (a Telemetry signal) | Controller to modules | Optional: whether Wi-Fi and kRPC are up. Modules need not use it |
 
 This table describes the wire protocol, not a promise that every message is
 currently handled by the controller firmware. The current controller publishes
@@ -87,7 +86,7 @@ document.
 
 The 29-bit identifier contains priority, message type, and signal ID; it has no
 source-node address. Signal IDs therefore identify logical signals, not
-physical modules. Follow the IDs already defined for vessel telemetry,
+physical modules. Follow the IDs already defined for readout telemetry,
 navball data, scene changes, resources, and controls. When assigning
 application-defined IDs, coordinate them across the entire bus for that
 message type. Two independent producers must not transmit different payloads
@@ -108,9 +107,9 @@ alarm; the controller only publishes nominal transmission rates. Judge two
 things separately: whether any frame, decoded or not, has been seen on the bus
 (a bus fault), and whether each signal the module uses is fresh (missing
 data). Do not warn about the controller's Wi-Fi or kRPC state; the controller
-shows that on its own status display, and ControllerStatus exists for that
-display and for modules that choose to use it. A module that starts, or whose
-data is stale, may send a SnapshotRequest for the groups it needs, and should
+shows that on its own status display. Scene status carries only the scene, or
+unknown, and repeats once per second. A module that starts, or whose data is
+stale, may send a SnapshotRequest for the other groups it needs, and should
 back off between repeats. The reply is broadcast to every module.
 
 ## Not yet standardized

@@ -120,13 +120,9 @@ int main() {
     {
         kcan::Frame frame = {};
 
-        assert(kcan::encode_scene_change(
+        assert(kcan::encode_scene_status(
             {kcan::Scene::Flight}, frame));
-        kcan::RxDispatch scene =
-            kcan::dispatch_rx(frame);
-        assert(scene.kind == kcan::RxKind::SceneChange);
-        assert(kcan::is_flight_scene(
-            scene.payload.scene_change.scene));
+        assert(kcan::dispatch_rx(frame).kind == kcan::RxKind::Unsupported);
 
         assert(kcan::encode_button_event(
             {42, kcan::ButtonState::Pressed, 65535}, frame));
@@ -150,12 +146,8 @@ int main() {
         assert(joystick.kind == kcan::RxKind::Joystick);
         assert(joystick.payload.joystick.x == -1.0f);
 
-        assert(kcan::encode_telemetry(
-            {123456, 789}, frame));
-        kcan::RxDispatch telemetry =
-            kcan::dispatch_rx(frame);
-        assert(telemetry.kind == kcan::RxKind::Telemetry);
-        assert(telemetry.payload.telemetry.altitude_cm == 123456);
+        frame = {0x08010001U, 8, {}};
+        assert(kcan::dispatch_rx(frame).kind == kcan::RxKind::Unsupported);
 
         assert(kcan::encode_snapshot_request(
             {kcan::SnapshotGroup::Navball}, frame));
@@ -203,7 +195,6 @@ int main() {
     {
         kcan::FlightState state;
         state.set_altitude(123456, 1000);
-        state.set_speed(789, 2500);
         state.set_vertical_speed(-1234, 2500);
         state.set_maneuver_delta_v(12345, 2500);
         state.set_navball_status(
@@ -221,12 +212,10 @@ int main() {
             kcan::kNavballRetrogradeSignalId, {0.0f, 0.0f, 0.0f}, 1000));
         const kcan::FlightSnapshot snapshot = state.load(2500);
         assert(snapshot.altitude_cm == 123456);
-        assert(snapshot.speed_cm_per_s == 789);
         assert(snapshot.vertical_speed_cm_per_s == -1234);
         assert(snapshot.maneuver_delta_v_cm_per_s == 12345);
         assert(snapshot.navball_flags == 0x05);
         assert(snapshot.altitude_fresh);
-        assert(snapshot.speed_fresh);
         assert(snapshot.vertical_speed_fresh);
         assert(snapshot.maneuver_delta_v_fresh);
         assert(snapshot.stage_fresh);
@@ -240,7 +229,6 @@ int main() {
         const kcan::FlightSnapshot partially_stale = state.load(3000);
         assert(!partially_stale.altitude_fresh);
         assert(partially_stale.altitude_cm == 0);
-        assert(partially_stale.speed_fresh);
         assert(!partially_stale.navball_status_fresh);
         assert(partially_stale.navball_flags == 0x04);
         assert(!partially_stale.navball_markers[0].available);
@@ -250,7 +238,6 @@ int main() {
         state.clear();
         const kcan::FlightSnapshot cleared = state.load(3000);
         assert(cleared.altitude_cm == 0);
-        assert(cleared.speed_cm_per_s == 0);
         assert(cleared.vertical_speed_cm_per_s == 0);
         assert(cleared.maneuver_delta_v_cm_per_s == 0);
         assert(cleared.navball_flags == 0);
@@ -643,25 +630,7 @@ int main() {
     }
 
     kcan::Frame frame = {};
-    kcan::Telemetry telemetry = {123456789, 987654};
-    assert(kcan::encode_telemetry(telemetry, frame));
-    assert(frame.length == 8);
-    assert(frame.data[0] == 0x15 && frame.data[1] == 0xCD &&
-           frame.data[2] == 0x5B && frame.data[3] == 0x07);
-    assert(frame.data[4] == 0x06 && frame.data[5] == 0x12 &&
-           frame.data[6] == 0x0F && frame.data[7] == 0x00);
-
     kcan::Identifier identifier = {};
-    assert(kcan::decode_identifier(frame.id, identifier));
-    assert(identifier.priority ==
-           static_cast<std::uint8_t>(kcan::Priority::Telemetry));
-    assert(identifier.type == kcan::MessageType::Telemetry);
-    assert(identifier.signal_id == kcan::kVesselTelemetrySignalId);
-
-    kcan::Telemetry decoded_telemetry = {};
-    assert(kcan::decode_telemetry(frame, decoded_telemetry));
-    assert(decoded_telemetry.altitude_cm == telemetry.altitude_cm);
-    assert(decoded_telemetry.speed_cm_per_s == telemetry.speed_cm_per_s);
 
     const kcan::NavballStatus navball_status = {true, false, true};
     assert(kcan::encode_navball_status(navball_status, frame));
@@ -808,25 +777,25 @@ int main() {
     assert(decoded_encoder.delta == encoder.delta);
     assert(decoded_encoder.sequence == encoder.sequence);
 
-    const kcan::SceneChange flight_scene = {kcan::Scene::Flight};
-    assert(kcan::encode_scene_change(flight_scene, frame));
+    const kcan::SceneStatus flight_scene = {kcan::Scene::Flight};
+    assert(kcan::encode_scene_status(flight_scene, frame));
     assert(frame.length == 1);
     assert(frame.data[0] == 1);
-    kcan::SceneChange decoded_scene = {};
-    assert(kcan::decode_scene_change(frame, decoded_scene));
+    kcan::SceneStatus decoded_scene = {};
+    assert(kcan::decode_scene_status(frame, decoded_scene));
     assert(kcan::is_flight_scene(decoded_scene.scene));
     assert(kcan::decode_identifier(frame.id, identifier));
     assert(identifier.priority ==
-           static_cast<std::uint8_t>(kcan::Priority::Control));
-    assert(identifier.type == kcan::MessageType::SceneChange);
-    assert(identifier.signal_id == kcan::kSceneChangeSignalId);
+           static_cast<std::uint8_t>(kcan::Priority::Telemetry));
+    assert(identifier.type == kcan::MessageType::Telemetry);
+    assert(identifier.signal_id == kcan::kSceneStatusSignalId);
 
     frame.data[0] = 10;
-    assert(!kcan::decode_scene_change(frame, decoded_scene));
-    const kcan::SceneChange invalid_scene = {
+    assert(!kcan::decode_scene_status(frame, decoded_scene));
+    const kcan::SceneStatus invalid_scene = {
         static_cast<kcan::Scene>(10),
     };
-    assert(!kcan::encode_scene_change(invalid_scene, frame));
+    assert(!kcan::encode_scene_status(invalid_scene, frame));
 
     const kcan::ResourceCatalogBegin catalog = {0x1234, 2};
     assert(kcan::encode_resource_catalog_begin(catalog, frame));
@@ -878,11 +847,12 @@ int main() {
     assert(!kcan::encode_resource_value(
         {1, std::nanf(""), 2.0f}, frame));
 
+    assert(kcan::encode_navball_flight_readout(flight_readout, frame));
     frame.length = 7;
-    assert(!kcan::decode_telemetry(frame, decoded_telemetry));
+    assert(!kcan::decode_navball_flight_readout(frame, decoded_flight_readout));
     frame.length = 8;
     frame.id = 0x20000000UL;
-    assert(!kcan::decode_telemetry(frame, decoded_telemetry));
+    assert(!kcan::decode_navball_flight_readout(frame, decoded_flight_readout));
     std::uint32_t invalid_id = 0;
     assert(!kcan::make_identifier(
         32, kcan::MessageType::Telemetry, 1, invalid_id));

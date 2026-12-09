@@ -201,7 +201,6 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
         for (const StreamBinding& binding : registry->bindings()) {
             switch (binding.spec.feature) {
             case FeatureKind::FlightAltitude:
-            case FeatureKind::FlightSpeed:
             case FeatureKind::FlightVerticalSpeed:
             case FeatureKind::ControlStage:
             case FeatureKind::ManeuverDeltaV:
@@ -223,7 +222,6 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
             case FeatureKind::ReadoutPeriapsis:
             case FeatureKind::ReadoutTargetSpeed:
             case FeatureKind::ReadoutManeuverTime:
-            case FeatureKind::ReadoutSeaLevelAltitude:
             case FeatureKind::ReadoutTargetDistance:
             case FeatureKind::ReadoutTargetVessel:
             case FeatureKind::ReadoutTargetBody:

@@ -96,8 +96,9 @@ public:
         invalidated.push_back(feature);
         if (feature == kcan::FeatureKind::FlightAltitude) {
             captured_flight_state.clear_altitude();
-        } else if (feature == kcan::FeatureKind::FlightSpeed) {
-            captured_flight_state.clear_speed();
+            captured_flight_state.clear_readout(kcan::ReadoutValue::SeaLevelAltitude);
+        } else if (feature == kcan::FeatureKind::FlightVerticalSpeed) {
+            captured_flight_state.clear_vertical_speed();
         }
     }
 
@@ -276,7 +277,8 @@ void test_telemetry_refresh() {
          "Flight_get_MeanAltitude", 0.0f},
         {{42}}, operations));
     assert(session.flight_streams.add(
-        {kcan::FeatureKind::FlightSpeed, "SpaceCenter", "Flight_get_Speed", 0.0f},
+        {kcan::FeatureKind::FlightVerticalSpeed, "SpaceCenter",
+         "Flight_get_VerticalSpeed", 0.0f},
         {{43}}, operations));
     assert(session.flight_streams.add(
         {kcan::FeatureKind::Unknown, "SpaceCenter", "unused", 0.0f},
@@ -285,11 +287,14 @@ void test_telemetry_refresh() {
     assert(bindings.size() == 2);
     assert(bindings[0].arguments == std::vector<std::vector<std::uint8_t>>{{42}});
 
-    auto procedure_value = [](double number) {
+    auto number_value = [](double number) {
         std::vector<std::uint8_t> bytes(sizeof(number));
         std::memcpy(bytes.data(), &number, sizeof(number));
+        return bytes;
+    };
+    auto procedure_value = [&](double number) {
         std::vector<std::uint8_t> result;
-        krpc::append_bytes(result, 2, bytes);
+        krpc::append_bytes(result, 2, number_value(number));
         return result;
     };
     auto response_with = [&](const std::vector<std::uint8_t>& altitude) {
@@ -309,8 +314,30 @@ void test_telemetry_refresh() {
     assert(kcan::process_telemetry_refresh(
         response, bindings, session, operations, host, hooks));
     const auto fresh = captured_flight_state.load(3000);
-    assert(fresh.altitude_fresh && fresh.speed_fresh);
-    assert(fresh.altitude_cm == 10000 && fresh.speed_cm_per_s == 500);
+    assert(fresh.altitude_fresh && fresh.vertical_speed_fresh);
+    assert(fresh.altitude_cm == 10000 && fresh.vertical_speed_cm_per_s == 500);
+    const auto altitude_index = static_cast<std::size_t>(
+        kcan::ReadoutValue::SeaLevelAltitude);
+    assert(fresh.readout[altitude_index].available);
+    assert(fresh.readout[altitude_index].measurement == 100.0);
+
+    captured_now_ms = 3050;
+    assert(kcan::process_telemetry_refresh(
+        response_with(procedure_value(-25.0)), bindings, session, operations,
+        host, hooks));
+    const auto negative = captured_flight_state.load(3050);
+    assert(!negative.altitude_fresh);
+    assert(negative.readout[altitude_index].available);
+    assert(negative.readout[altitude_index].measurement == -25.0);
+
+    captured_now_ms = 3070;
+    assert(kcan::process_stream_update(
+        make_stream_update(bindings[0].stream_id, number_value(43000000.0)),
+        session, operations, host, hooks));
+    const auto large = captured_flight_state.load(3070);
+    assert(!large.altitude_fresh);
+    assert(large.readout[altitude_index].available);
+    assert(large.readout[altitude_index].measurement == 43000000.0);
 
     std::vector<std::uint8_t> error;
     krpc::append_string(error, 1, "KRPC");
@@ -321,7 +348,8 @@ void test_telemetry_refresh() {
     assert(kcan::process_telemetry_refresh(
         response_with(failed_result), bindings, session, operations, host, hooks));
     const auto unavailable = captured_flight_state.load(3100);
-    assert(!unavailable.altitude_fresh && unavailable.speed_fresh);
+    assert(!unavailable.altitude_fresh && unavailable.vertical_speed_fresh);
+    assert(!unavailable.readout[altitude_index].available);
     assert(hooks.invalidated.back() == kcan::FeatureKind::FlightAltitude);
     captured_now_ms = 3150;
     assert(kcan::process_telemetry_refresh(
@@ -588,8 +616,7 @@ void test_readout_target_lifecycle() {
     kcan::features::ReadoutTelemetryFeature feature;
     assert(feature.configure(14, session, operations));
     const std::vector<std::string> expected = {
-        "Flight_get_SurfaceAltitude", "Flight_get_MeanAltitude",
-        "Flight_get_Speed", "Vessel_get_MET", "Orbit_get_Speed",
+        "Flight_get_SurfaceAltitude", "Flight_get_Speed", "Vessel_get_MET", "Orbit_get_Speed",
         "Orbit_get_ApoapsisAltitude", "Orbit_get_PeriapsisAltitude",
         "get_TargetVessel", "get_TargetBody", "get_TargetDockingPort"};
     for (std::size_t i = 0; i < expected.size(); ++i) {
@@ -731,12 +758,15 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
     if (value == CanFlightValue::Altitude) {
         captured_flight_state.set_altitude(
             static_cast<std::uint32_t>(amount), captured_now_ms);
-    } else if (value == CanFlightValue::Speed) {
-        captured_flight_state.set_speed(
-            static_cast<std::uint32_t>(amount), captured_now_ms);
+    } else if (value == CanFlightValue::VerticalSpeed) {
+        captured_flight_state.set_vertical_speed(
+            static_cast<std::int32_t>(amount), captured_now_ms);
     }
 }
-void can_clear_flight_value(CanFlightValue) {}
+void can_clear_flight_value(CanFlightValue value) {
+    if (value == CanFlightValue::Altitude) captured_flight_state.clear_altitude();
+    if (value == CanFlightValue::VerticalSpeed) captured_flight_state.clear_vertical_speed();
+}
 bool can_set_readout_value(kcan::ReadoutValue value, double measurement) {
     return captured_flight_state.set_readout(value, measurement, captured_now_ms);
 }

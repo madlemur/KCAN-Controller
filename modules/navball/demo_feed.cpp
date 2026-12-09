@@ -13,8 +13,8 @@ namespace kcan::modules {
 bool feed_demo_frames(NavballModule& navball, std::uint32_t sample) {
     Frame frame{};
     if (sample == 0) {
-        const SceneChange scene = {Scene::Flight};
-        if (!encode_scene_change(scene, frame)) {
+        const SceneStatus scene = {Scene::Flight};
+        if (!encode_scene_status(scene, frame)) {
             return false;
         }
         navball.on_frame(frame);

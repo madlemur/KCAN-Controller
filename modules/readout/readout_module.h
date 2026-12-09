@@ -55,7 +55,7 @@ public:
     // Measurements are in metres, metres/second, or seconds, respectively.
     // The adapter must supply the specific reference frame indicated by value.
     bool update(ReadoutValue value, double measurement, std::uint32_t now_ms);
-    // Consumes scene, readout telemetry and legacy vessel telemetry frames.
+    // Consumes scene and readout telemetry frames.
     bool on_frame(const kcan::Frame& frame, std::uint32_t now_ms);
     bool invalidate(ReadoutValue value);
     void clear();
@@ -75,7 +75,6 @@ private:
         ReadoutValue::SurfaceSpeed, ReadoutValue::MissionTime,
     };
     Measurement measurements_[kValueCount]{};
-    bool dedicated_signal_seen_[kValueCount]{};
     bool scene_known_ = false;
     kcan::Scene scene_ = kcan::Scene::SpaceCenter;
 };

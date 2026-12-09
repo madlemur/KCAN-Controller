@@ -45,15 +45,6 @@ inline EncodeResult result(bool encoded) {
 }
 
 // Combined frames are sent only when every field they carry is fresh.
-inline EncodeResult encode_telemetry_row(const FlightSnapshot& snapshot,
-                                         std::size_t, Frame& frame) {
-    if (!snapshot.altitude_fresh || !snapshot.speed_fresh) {
-        return EncodeResult::Skip;
-    }
-    return result(encode_telemetry(
-        {snapshot.altitude_cm, snapshot.speed_cm_per_s}, frame));
-}
-
 inline EncodeResult encode_flight_readout_row(const FlightSnapshot& snapshot,
                                               std::size_t, Frame& frame) {
     if (!snapshot.altitude_fresh || !snapshot.vertical_speed_fresh) {
@@ -116,8 +107,6 @@ inline EncodeResult encode_readout_row(const FlightSnapshot& snapshot,
 }
 
 inline constexpr PeriodicSignal kTable[] = {
-    {"Failed to send CAN telemetry", SnapshotGroup::Flight,
-     kFlightPeriodMs, 1, encode_telemetry_row},
     {"Failed to send navball flight readout", SnapshotGroup::Flight,
      kFlightPeriodMs, 1, encode_flight_readout_row},
     {"Failed to send navball status", SnapshotGroup::Navball,

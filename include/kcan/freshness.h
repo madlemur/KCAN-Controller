@@ -1,7 +1,7 @@
 /*
  * Receiver-side helpers shared by KCAN modules: signal age tracking and
- * snapshot-request back-off. The controller sends no "expired" frame, so each
- * module must decide for itself when a signal has gone quiet.
+ * snapshot-request back-off. Some signals stop without an "expired" frame, so
+ * each module must decide for itself when a signal has gone quiet.
  * Author: Kenneth Cummins
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -33,15 +33,19 @@ public:
 
     bool seen() const { return seen_; }
 
+    std::uint32_t age(std::uint32_t now_ms) const {
+        return seen_ ? now_ms - updated_ms_ : 0;
+    }
+
     Freshness state(std::uint32_t now_ms) const {
         if (!seen_) {
             return Freshness::Alarm;
         }
-        const std::uint32_t age = now_ms - updated_ms_;
-        if (age < fresh_ms_) {
+        const std::uint32_t elapsed = age(now_ms);
+        if (elapsed < fresh_ms_) {
             return Freshness::Fresh;
         }
-        return age < alarm_ms_ ? Freshness::Stale : Freshness::Alarm;
+        return elapsed < alarm_ms_ ? Freshness::Stale : Freshness::Alarm;
     }
 
 private:

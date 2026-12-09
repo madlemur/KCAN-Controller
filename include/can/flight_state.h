@@ -19,13 +19,11 @@ struct NavballMarkerSnapshot {
 
 struct FlightSnapshot {
     std::uint32_t altitude_cm = 0;
-    std::uint32_t speed_cm_per_s = 0;
     std::int32_t vertical_speed_cm_per_s = 0;
     std::uint32_t maneuver_delta_v_cm_per_s = 0;
     std::uint8_t navball_flags = 0;
     std::uint8_t stage = 0;
     bool altitude_fresh = false;
-    bool speed_fresh = false;
     bool vertical_speed_fresh = false;
     bool maneuver_delta_v_fresh = false;
     bool stage_fresh = false;
@@ -100,16 +98,8 @@ public:
         update([&](Data& data) { data.altitude.set(altitude_cm, now_ms); });
     }
 
-    void set_speed(std::uint32_t speed_cm_per_s, std::uint32_t now_ms) {
-        update([&](Data& data) { data.speed.set(speed_cm_per_s, now_ms); });
-    }
-
     void clear_altitude() {
         update([](Data& data) { data.altitude.clear(); });
-    }
-
-    void clear_speed() {
-        update([](Data& data) { data.speed.clear(); });
     }
 
     void clear_vertical_speed() {
@@ -186,8 +176,6 @@ public:
         FlightSnapshot state;
         state.altitude_fresh = data.altitude.is_fresh(
             now_ms, freshness_timeout_ms);
-        state.speed_fresh = data.speed.is_fresh(
-            now_ms, freshness_timeout_ms);
         state.vertical_speed_fresh = data.vertical_speed.is_fresh(
             now_ms, freshness_timeout_ms);
         state.maneuver_delta_v_fresh = data.maneuver_delta_v.is_fresh(
@@ -196,9 +184,6 @@ public:
             now_ms, freshness_timeout_ms);
         if (state.altitude_fresh) {
             state.altitude_cm = data.altitude.value;
-        }
-        if (state.speed_fresh) {
-            state.speed_cm_per_s = data.speed.value;
         }
         if (state.vertical_speed_fresh) {
             state.vertical_speed_cm_per_s = data.vertical_speed.value;
@@ -289,7 +274,6 @@ private:
 
     struct Data {
         TimedValue<std::uint32_t> altitude;
-        TimedValue<std::uint32_t> speed;
         TimedValue<std::int32_t> vertical_speed;
         TimedValue<std::uint32_t> maneuver_delta_v;
         TimedValue<std::uint8_t> stage;

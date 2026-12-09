@@ -1,0 +1,151 @@
+/*
+ * Host tests for ESP-IDF 6 TWAI transport.
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+#include "twai_transport.h"
+
+#include <cassert>
+#include <cstring>
+#include <deque>
+#include <vector>
+
+struct FakeQueue {
+    std::size_t capacity;
+    std::size_t item_size;
+    std::deque<std::vector<std::uint8_t>> items;
+};
+
+QueueHandle_t xQueueCreate(std::size_t count, std::size_t size) {
+    return new FakeQueue{count, size, {}};
+}
+BaseType_t xQueueSend(QueueHandle_t queue, const void* item, TickType_t) {
+    if (queue->items.size() == queue->capacity) return pdFALSE;
+    const auto* bytes = static_cast<const std::uint8_t*>(item);
+    queue->items.emplace_back(bytes, bytes + queue->item_size);
+    return pdTRUE;
+}
+BaseType_t xQueueSendFromISR(QueueHandle_t queue, const void* item, BaseType_t*) {
+    return xQueueSend(queue, item, 0);
+}
+BaseType_t xQueueReceive(QueueHandle_t queue, void* item, TickType_t) {
+    if (queue->items.empty()) return pdFALSE;
+    std::memcpy(item, queue->items.front().data(), queue->item_size);
+    queue->items.pop_front();
+    return pdTRUE;
+}
+
+namespace {
+twai_onchip_node_config_t config{};
+twai_event_callbacks_t callbacks{};
+void* callback_context = nullptr;
+twai_frame_t incoming{};
+std::uint8_t incoming_data[8]{};
+std::vector<const twai_frame_t*> pending;
+esp_err_t tx_result = ESP_OK;
+esp_err_t rx_result = ESP_OK;
+esp_err_t recover_result = ESP_OK;
+int recovery_calls = 0;
+}
+esp_err_t twai_new_node_onchip(const twai_onchip_node_config_t* c, twai_node_handle_t* node) {
+    config = *c;
+    *node = &config;
+    return ESP_OK;
+}
+esp_err_t twai_node_register_event_callbacks(twai_node_handle_t, const twai_event_callbacks_t* c, void* ctx) {
+    callbacks = *c;
+    callback_context = ctx;
+    return ESP_OK;
+}
+esp_err_t twai_node_enable(twai_node_handle_t) { return ESP_OK; }
+esp_err_t twai_node_receive_from_isr(twai_node_handle_t, twai_frame_t* frame) {
+    if (rx_result != ESP_OK) return rx_result;
+    frame->header = incoming.header;
+    std::memcpy(frame->buffer, incoming_data, sizeof(incoming_data));
+    return ESP_OK;
+}
+esp_err_t twai_node_transmit(twai_node_handle_t, const twai_frame_t* frame, int) {
+    if (tx_result != ESP_OK) return tx_result;
+    pending.push_back(frame);
+    return ESP_OK;
+}
+esp_err_t twai_node_get_info(twai_node_handle_t, twai_node_status_t* status, void*) {
+    status->state = TWAI_ERROR_ACTIVE;
+    return ESP_OK;
+}
+esp_err_t twai_node_recover(twai_node_handle_t) {
+    ++recovery_calls;
+    return recover_result;
+}
+
+int main() {
+    kcan::esp32::TwaiTransport transport;
+    assert(transport.start(1, 2) == ESP_OK);
+    assert(config.io_cfg.tx == 1 && config.io_cfg.rx == 2);
+    assert(config.io_cfg.quanta_clk_out == GPIO_NUM_NC);
+    assert(config.bit_timing.bitrate == 1000000 && config.fail_retry_cnt == -1);
+    assert(config.tx_queue_depth == 4);
+
+    kcan::Frame frame{};
+    assert(kcan::encode_snapshot_request({kcan::SnapshotGroup::Navball}, frame));
+    assert(transport.transmit(frame, 0) == ESP_OK);
+    const auto first_id = frame.id;
+    assert(kcan::encode_snapshot_request({kcan::SnapshotGroup::Navball}, frame));
+    assert(transport.transmit(frame, 0) == ESP_OK);
+    assert(pending[0] != pending[1] && pending[0]->header.id == first_id);
+    assert(pending[0]->header.ide && pending[1]->header.id == frame.id);
+    for (int i = 0; i < 3; ++i) assert(transport.transmit(frame, 0) == ESP_OK);
+    assert(transport.transmit(frame, 0) == ESP_ERR_TIMEOUT);
+    twai_tx_done_event_data_t done{true, pending[0]};
+    callbacks.on_tx_done(&config, &done, callback_context);
+    tx_result = ESP_FAIL;
+    assert(transport.transmit(frame, 0) == ESP_FAIL);
+    tx_result = ESP_OK;
+    frame.length = 2;
+    frame.data[0] = 9;
+    frame.data[1] = 10;
+    assert(transport.transmit(frame, 0) == ESP_OK);
+    frame.data[0] = 0;
+    assert(pending.back()->buffer_len == 2 &&
+           pending.back()->buffer[0] == 9 && pending.back()->buffer[1] == 10);
+    frame.length = 9;
+    assert(transport.transmit(frame, 0) == ESP_ERR_INVALID_ARG);
+
+    incoming.header = {123, 2, true, false, false};
+    incoming_data[0] = 4;
+    incoming_data[1] = 5;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    kcan::esp32::ReceivedFrame received{};
+    assert(transport.receive(received, 0) == ESP_OK && received.valid);
+    assert(received.frame.id == 123 && received.frame.length == 2 &&
+           received.frame.data[0] == 4 && received.frame.data[1] == 5);
+    incoming.header.ide = false;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.receive(received, 0) == ESP_OK && !received.valid);
+    incoming.header.ide = true;
+    incoming.header.rtr = true;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.receive(received, 0) == ESP_OK && !received.valid);
+    incoming.header.rtr = false;
+    incoming.header.fdf = true;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.receive(received, 0) == ESP_OK && !received.valid);
+    incoming.header.fdf = false;
+    incoming.header.dlc = 9;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.receive(received, 0) == ESP_OK && !received.valid);
+    incoming.header.dlc = 2;
+    for (int i = 0; i < 65; ++i) callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.missed_frames() == 1);
+    rx_result = ESP_FAIL;
+    callbacks.on_rx_done(&config, nullptr, callback_context);
+    assert(transport.missed_frames() == 2);
+
+    assert(transport.recover(TWAI_ERROR_BUS_OFF) == ESP_OK);
+    assert(transport.recover(TWAI_ERROR_BUS_OFF) == ESP_OK && recovery_calls == 1);
+    const twai_state_change_event_data_t active{TWAI_ERROR_BUS_OFF, TWAI_ERROR_ACTIVE};
+    callbacks.on_state_change(&config, &active, callback_context);
+    recover_result = ESP_FAIL;
+    assert(transport.recover(TWAI_ERROR_BUS_OFF) == ESP_FAIL);
+    recover_result = ESP_OK;
+    assert(transport.recover(TWAI_ERROR_BUS_OFF) == ESP_OK && recovery_calls == 3);
+}

@@ -59,7 +59,7 @@ public:
 
 void feed_scene(NavballModule& m, kcan::Scene s) {
     kcan::Frame f{};
-    kcan::encode_scene_change({s}, f);
+    kcan::encode_scene_status({s}, f);
     m.on_frame(f);
 }
 

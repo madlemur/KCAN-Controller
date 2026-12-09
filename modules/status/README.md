@@ -2,8 +2,8 @@
 
 A receive-only module that shows system information and no flight data: the
 current scene and the health of the CAN bus. It never transmits, so it does not
-request snapshots; the scene reads as unknown until a scene change or a
-periodic scene rebroadcast arrives.
+request snapshots; the scene reads as unknown until a scene-status heartbeat
+arrives.
 
 ## Source layout
 
@@ -21,11 +21,9 @@ Everything outside `esp32/` is hardware-independent and host-tested in
 A display or console target feeds the module frames and clock ticks, then reads
 a `StatusSnapshot`:
 
-- `on_frame()`: every received frame counts toward the bus rate. Scene changes
-  set the scene; the controller's status frame (sent once per second) is the
-  heartbeat. A status frame reporting an unknown scene clears the displayed
-  scene; a later scene-change frame is needed to show it again. Its Wi-Fi and
-  kRPC bits are deliberately ignored.
+- `on_frame()`: every received frame counts toward the bus rate. The
+  scene-status frame sets or clears the scene and serves as the heartbeat.
+  The controller sends it on scene changes and once per second.
   `on_ignored_frame()` counts frames the module cannot decode.
 - `tick(now_ms)`: call before `on_frame()` and `snapshot()`. Heartbeat age is
   `Fresh` under 2.5 s, `Stale` under 5 s, then `Alarm`.
@@ -55,7 +53,10 @@ idf.py menuconfig   # KCAN Status hardware: CAN TX/RX GPIOs, OLED options
 idf.py build flash monitor
 ```
 
-Use ESP-IDF 5.3 or later. `CONFIG_TWAI_SUPPRESS_DEPRECATE_WARN` is set because
-IDF 6 deprecates the legacy TWAI driver this uses. The module acknowledges bus
-traffic (TWAI normal mode) but sends nothing, and recovers on its own from
-bus-off. The build has been compiled but not yet run on hardware.
+Use ESP-IDF 6.x. The module acknowledges bus traffic (TWAI normal mode) but
+sends nothing, and recovers on its own from bus-off. The missed count covers
+software receive queue drops and receive callback failures; the IDF 6 node
+driver does not expose hardware FIFO overrun counts. The build has been
+compiled but not yet run on hardware.
+Leave `CONFIG_TWAI_ISR_CACHE_SAFE` disabled; the module callbacks are not
+configured for cache-disabled operation.

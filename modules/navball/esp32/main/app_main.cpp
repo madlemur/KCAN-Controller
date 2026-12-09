@@ -8,7 +8,7 @@
 #include "navball_module.h"
 
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
-#include "driver/twai.h"
+#include "twai_transport.h"
 #include "freertos/queue.h"
 #endif
 
@@ -35,40 +35,25 @@ constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(100);
 
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
 QueueHandle_t frame_queue = nullptr;
+kcan::esp32::TwaiTransport can;
 
 bool send_snapshot_request(kcan::SnapshotGroup group) {
     kcan::Frame frame{};
     if (!kcan::encode_snapshot_request({group}, frame)) {
         return false;
     }
-    twai_message_t message{};
-    message.identifier = frame.id;
-    message.extd = 1;
-    message.rtr = 0;
-    message.data_length_code = frame.length;
-    for (std::uint8_t index = 0; index < frame.length; ++index) {
-        message.data[index] = frame.data[index];
-    }
-    return twai_transmit(&message, pdMS_TO_TICKS(10)) == ESP_OK;
+    return can.transmit(frame, pdMS_TO_TICKS(10)) == ESP_OK;
 }
 
-void request_navball_snapshots() {
-    if (!send_snapshot_request(kcan::SnapshotGroup::Scene)) {
-        ESP_LOGW(kTag, "Failed to request scene snapshot");
-    }
+void request_navball_snapshot() {
     if (!send_snapshot_request(kcan::SnapshotGroup::Navball)) {
         ESP_LOGW(kTag, "Failed to request navball snapshot");
     }
 }
 
-bool is_navball_frame(const twai_message_t& message) {
-    if (!message.extd || message.rtr ||
-        message.data_length_code > kcan::kMaxPayloadBytes) {
-        return false;
-    }
-
+bool is_navball_frame(const kcan::Frame& frame) {
     kcan::Identifier identifier{};
-    if (!kcan::decode_identifier(message.identifier, identifier)) {
+    if (!kcan::decode_identifier(frame.id, identifier)) {
         return false;
     }
     return kcan::modules::NavballModule::uses_identifier(identifier);
@@ -76,25 +61,20 @@ bool is_navball_frame(const twai_message_t& message) {
 
 void can_receive_task(void*) {
     while (true) {
-        twai_message_t message{};
-        const esp_err_t result = twai_receive(&message, portMAX_DELAY);
+        kcan::esp32::ReceivedFrame received{};
+        const esp_err_t result = can.receive(received, portMAX_DELAY);
         if (result != ESP_OK) {
             ESP_LOGE(kTag, "TWAI receive failed: %s", esp_err_to_name(result));
+            vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
         last_can_rx_ticks.store(xTaskGetTickCount(),
                                 std::memory_order_relaxed);
-        if (!is_navball_frame(message)) {
+        if (!received.valid || !is_navball_frame(received.frame)) {
             continue;
         }
 
-        kcan::Frame frame{};
-        frame.id = message.identifier & kcan::kExtendedIdMask;
-        frame.length = message.data_length_code;
-        for (std::uint8_t index = 0; index < frame.length; ++index) {
-            frame.data[index] = message.data[index];
-        }
-        if (xQueueSend(frame_queue, &frame, 0) != pdTRUE) {
+        if (xQueueSend(frame_queue, &received.frame, 0) != pdTRUE) {
             ESP_LOGW(kTag, "Navball frame queue full; dropping CAN frame");
         }
     }
@@ -122,6 +102,17 @@ void run_demo(kcan::modules::NavballModule& navball) {
 }
 #else
 void update_link(kcan::modules::NavballModule& navball) {
+    twai_node_status_t status{};
+    esp_err_t result = can.status(status);
+    if (result == ESP_OK) {
+        result = can.recover(status.state);
+    }
+    can.report_errors(kTag);
+    static bool recovery_failed = false;
+    if (result != ESP_OK && !recovery_failed) {
+        ESP_LOGE(kTag, "CAN recovery failed: %s", esp_err_to_name(result));
+    }
+    recovery_failed = result != ESP_OK;
     const TickType_t last_rx =
         last_can_rx_ticks.load(std::memory_order_relaxed);
     navball.set_can_link_stale(
@@ -135,7 +126,7 @@ void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
     if (!navball.needs_snapshot()) {
         backoff.reset();
     } else if (backoff.due(now_ms())) {
-        request_navball_snapshots();
+        request_navball_snapshot();
         backoff.on_request(now_ms());
     }
 }
@@ -185,17 +176,9 @@ void start_can() {
         abort();
     }
 
-    twai_general_config_t general_config = TWAI_GENERAL_CONFIG_DEFAULT(
+    ESP_ERROR_CHECK(can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_TX_GPIO),
-        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_RX_GPIO),
-        TWAI_MODE_NORMAL);
-    general_config.rx_queue_len = 64;
-    general_config.tx_queue_len = 0;
-    const twai_timing_config_t timing_config = TWAI_TIMING_CONFIG_1MBITS();
-    const twai_filter_config_t filter_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-    ESP_ERROR_CHECK(twai_driver_install(&general_config, &timing_config,
-                                        &filter_config));
-    ESP_ERROR_CHECK(twai_start());
+        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_RX_GPIO)));
 }
 #endif
 

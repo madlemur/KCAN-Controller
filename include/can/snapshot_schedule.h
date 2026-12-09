@@ -31,8 +31,7 @@ public:
             return;
         }
         last_rebroadcast_ms_ = now_ms;
-        pending_groups_ |= group_bit(SnapshotGroup::Scene) |
-                           group_bit(SnapshotGroup::Resources);
+        pending_groups_ |= group_bit(SnapshotGroup::Resources);
     }
 
     std::uint32_t take_due(std::uint32_t now_ms) {

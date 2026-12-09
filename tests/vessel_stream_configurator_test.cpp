@@ -126,25 +126,18 @@ void test_required_and_optional_flight_streams() {
     kcan::features::FlightTelemetryFeature feature;
     FakeStreamOperations operations;
 
-    operations.failed_add_procedure = "Flight_get_Speed";
-    bool rollback_succeeded = true;
-    assert(!feature.configure(99, 98, 42, session, operations,
-                              &rollback_succeeded));
-    assert(rollback_succeeded);
-    assert((operations.removed_streams ==
-            std::vector<std::uint64_t>{100}));
+    operations.failed_add_procedure = "Flight_get_MeanAltitude";
+    assert(!feature.configure(99, 98, 42, session, operations));
+    assert(operations.removed_streams.empty());
     assert(session.flight_streams.size() == 0);
     assert(!session.flight_streams_added);
 
     operations = FakeStreamOperations{};
     operations.failed_add_procedure = "Flight_get_VerticalSpeed";
-    assert(feature.configure(300, 98, 42, session, operations,
-                             &rollback_succeeded));
-    assert(rollback_succeeded);
+    assert(feature.configure(300, 98, 42, session, operations));
     assert(session.active_vessel_id == 42);
     assert(session.flight_streams_added);
     assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 100);
-    assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 101);
     assert((operations.arguments_by_stream[0][0] ==
             std::vector<std::uint8_t>{0xac, 0x02}));
 
@@ -215,11 +208,11 @@ void test_zero_stream_id_lifecycle() {
 
     assert(feature.configure(99, 98, 42, session, operations));
     assert(session.flight_streams.find(kcan::FeatureKind::FlightAltitude) == 0);
-    assert(session.flight_streams.find(kcan::FeatureKind::FlightSpeed) == 1);
+    assert(session.flight_streams.find(kcan::FeatureKind::FlightVerticalSpeed) == 1);
 
     assert(session.remove_vessel_streams(operations));
     assert((operations.removed_streams ==
-            std::vector<std::uint64_t>{0, 1, 2}));
+            std::vector<std::uint64_t>{0, 1}));
 }
 
 void test_vessel_stream_configuration() {
@@ -251,7 +244,12 @@ void test_vessel_stream_configuration() {
     expected_procedures.push_back("Vessel_Flight");
     assert(session.readout_hybrid_frame_id == 95);
     assert(session.readout_target_flight_id == 96);
-    assert(session.readout_streams.size() == 10);
+    assert(session.readout_streams.size() == 9);
+    std::size_t altitude_streams = 0;
+    for (const auto& added : stream_operations.added_streams) {
+        if (added.second == "Flight_get_MeanAltitude") ++altitude_streams;
+    }
+    assert(altitude_streams == 1);
     expected_procedures.push_back("Vessel_get_Control");
     expected_procedures.push_back("Control_GetActionGroup");
     expected_procedures.push_back("Vessel_get_ReferenceFrame");

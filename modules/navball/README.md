@@ -48,17 +48,19 @@ board integration before enabling the panel/backlight.
 
 The ESP-IDF defaults select the ESP32-S3 target and octal PSRAM. The framebuffer
 is allocated in PSRAM, with small internal DMA buffers used to flush the panel.
-Use ESP-IDF 5.3 or later in the 5.x series; this target uses the ESP-IDF 5.x
-TWAI driver API.
+Use ESP-IDF 6.x; this target uses the TWAI node driver.
+Leave `CONFIG_TWAI_ISR_CACHE_SAFE` disabled; the module callbacks are not
+configured for cache-disabled operation.
 
 ## Runtime behavior
 
 Normally, the CAN task receives extended frames and queues only the frames the
-module uses: scene changes, the navball status signal, and the five marker
+module uses: scene status, the navball status signal, and the five marker
 vectors. A separate display task updates the navball
 at 10 Hz so SPI transfers do not block CAN reception. TWAI runs in normal mode
-to acknowledge valid bus traffic; this module does not transmit KCAN
-application frames.
+to acknowledge valid bus traffic and send snapshot requests. Its transmit queue
+handles navball snapshot requests. The adapter recovers from bus-off and
+restarts TWAI after recovery.
 
 To test the display before CAN hardware is available, enable **Run display demo
 without CAN hardware** in `idf.py menuconfig` under **KCAN Navball hardware**.
@@ -80,10 +82,10 @@ the lower left.
 
 The warning pill covers only the navball's own link: `NO CAN` (no bus traffic
 for 500 ms) or `NO DATA` (in Flight, no navball status or marker for 3 s).
-The module does not read ControllerStatus; Wi-Fi, kRPC and silent-controller
-problems are shown by the controller's own status display. Markers and status
+Scene status carries no Wi-Fi or kRPC details; controller problems are shown
+by the controller's own status display. Markers and status
 badges are hidden once their data
-is older than 3 s. While the scene or flight data is missing, the module
+is older than 3 s. While flight data is missing, the module
 re-requests snapshots with a back-off from 2 s up to 30 s.
 The shared timing helpers are in `include/kcan/freshness.h`.
 
@@ -95,10 +97,8 @@ The controller supplies navball status and direction streams in every build.
   right, Y up, and positive Z toward the viewer.
 - Quaternion frames are not applied because their reference frame and
   relationship to navball vectors are unspecified.
-- Cached readings, including target markers, remain visible until replaced or
-  the module leaves Flight; no per-marker freshness timeout is defined.
-- A `SceneChange` frame must arrive after module startup before flight data is
-  displayed. The protocol does not provide a current-scene request/replay.
+- A scene-status heartbeat must arrive after module startup before flight data
+  is displayed. The controller repeats it once per second.
 
 ## Host test
 

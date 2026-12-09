@@ -15,7 +15,7 @@ namespace features {
 
 struct FlightTelemetryUpdate {
     bool valid;
-    enum class Kind : std::uint8_t { Altitude, Speed, VerticalSpeed };
+    enum class Kind : std::uint8_t { Altitude, VerticalSpeed };
     Kind kind;
     double value;
 };
@@ -26,8 +26,7 @@ public:
                    std::uint64_t surface_flight_object_id,
                    std::uint64_t vessel_id,
                    VesselSession& session,
-                   StreamOperations& operations,
-                   bool* rollback_succeeded = nullptr);
+                   StreamOperations& operations);
 
     FlightTelemetryUpdate decode(
         FeatureKind feature,

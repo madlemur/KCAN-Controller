@@ -5,16 +5,6 @@ This document defines the CAN frames exchanged by the KCAN Controller.
 The controller includes flight, maneuver, resource, navball, and readout
 telemetry in every build. CAN modules can consume only the frames they need.
 
-For example, the vessel telemetry frame uses identifier `08010001` and eight
-bytes of little-endian payload:
-
-```text
-ID:   08010001
-Data: 15 CD 5B 07 06 12 0F 00
-```
-
-Those bytes encode altitude `123456789 cm` and speed `987654 cm/s`.
-
 The wire-format implementation is in
 [`include/kcan/protocol.h`](../include/kcan/protocol.h).
 
@@ -70,20 +60,20 @@ automatically use other priority values.
 
 | Name | Value | Payload |
 |---|---:|---|
-| Telemetry | 1 | 8 bytes |
+| Telemetry | 1 | 0–8 bytes, depending on signal |
 | ButtonEvent | 2 | 3 bytes |
 | EncoderEvent | 3 | 4 bytes |
 | Vector3 | 4 | 6 bytes |
 | Quaternion | 5 | 8 bytes |
-| SceneChange | 6 | 1 byte |
+| Reserved | 6 | — |
 | ResourceCatalog | 7 | 5-byte begin or 6–8-byte name fragment |
 | ResourceValue | 8 | 8 bytes |
 | ActionGroupEvent | 9 | 3 bytes |
 | JoystickEvent | 10 | 8 bytes |
 | SnapshotRequest | 11 | 0 bytes |
 
-Message-type values 1 through 11 are the complete supported range. Values
-outside that range are invalid.
+Message-type values 1 through 11 can be represented; type 6 is reserved.
+Values outside that range are invalid.
 
 ## Integer encoding
 
@@ -103,55 +93,11 @@ For example, `uint32_t 0x075BCD15` is transmitted as:
 
 ## Telemetry
 
-Telemetry identifies the entire message by both:
-
-- Message type `Telemetry (1)`
-- Vessel telemetry signal ID `1`
-
-Identifier:
-
-```text
-priority = 8
-type     = 1
-signal   = 1
-
-08010001
-```
-
-Payload, in little-endian order:
-
-| Offset | Size | Type | Field |
-|---:|---:|---|---|
-| 0 | 4 | uint32 | Altitude above sea level in centimeters |
-| 4 | 4 | uint32 | Surface speed in centimeters per second |
-
-```text
-8 bytes:
-+-------------------------------+-------------------------------+
-| altitude_cm                   | speed_cm_per_s                |
-| uint32, little-endian         | uint32, little-endian         |
-+-------------------------------+-------------------------------+
-```
-
-Example:
-
-```text
-altitude_cm    = 123456789
-speed_cm_per_s = 987654
-
-ID:   08010001
-Data: 15 CD 5B 07 06 12 0F 00
-```
-
-While in Flight, vessel telemetry is checked every 250 ms and sent only while
-both altitude and speed have been validated within the 2-second freshness
-window. The controller re-queries active flight and navball readouts in a
-batch once per second because kRPC streams send only changed values. A failed
-query invalidates the affected reading; disconnects and vessel or scene
-changes clear the cached flight state.
-The speed uses a hybrid reference frame with the vessel's position and
-orientation and the surface-speed frame's velocity. This remains defined at
-zero surface speed and follows the vessel across sphere-of-influence changes.
+The controller re-queries active flight and navball readings once per second
+because kRPC streams send only changed values. A failed query invalidates the
+affected reading; disconnects and vessel or scene changes clear cached flight
+state. The former combined altitude/surface-speed signal `08010001` is retired;
+use the dedicated readout signals below.
 
 ### Four-row readout telemetry
 
@@ -179,7 +125,8 @@ or the controller's once-per-second validation query. Target and node values
 are invalidated when their source disappears or changes. The module also
 expires readings after three seconds without CAN updates. Target speed uses
 a hybrid frame whose velocity follows the target-speed frame without its
-singular rotation.
+singular rotation. Surface speed uses a hybrid frame with the vessel's position
+and orientation and the surface-speed frame's velocity.
 
 ### Navball edge-readout telemetry
 
@@ -187,15 +134,10 @@ These telemetry frames use the indicated signal IDs and are checked every
 250 ms while in Flight. Each value is fresh for 2 seconds after its most recent
 kRPC stream update or successful validation query, and the controller stops
 sending a signal when its source expires.
-The combined navball status is sent only while all of its status fields are
-fresh.
-
-The vessel telemetry frame contains altitude and speed, and the navball flight
-readout contains altitude and vertical speed. The controller sends either
-combined frame only while both of its values are fresh. Navball status fields
-age independently; expired status bits are treated as inactive, and a status
-frame is sent while at least one field remains fresh. Direction markers,
-maneuver delta-v, and stage are aged independently.
+The navball flight readout contains altitude and vertical speed and is sent
+only while both values are fresh. Navball status fields age independently;
+a status frame is sent only while all three fields remain fresh. Direction
+markers, maneuver delta-v, and stage are aged independently.
 
 | Signal ID | Length | Payload |
 |---:|---:|---|
@@ -466,14 +408,15 @@ ID:   040A0000
 Data: 00 40 01 80 00 00 01 00
 ```
 
-## Scene changes
+## Scene status and heartbeat
 
-Scene changes use control priority:
+The controller sends the current scene when it changes and once per second as
+a heartbeat. It sends `255` when no current scene is available.
 
 ```text
-priority = 4 (Control)
-type     = 6 (SceneChange)
-signal   = 1
+priority = 8 (Telemetry)
+type     = 1 (Telemetry)
+signal   = 0x0200
 ```
 
 The payload is one byte containing the decoded kRPC game scene value (not
@@ -491,25 +434,26 @@ the zigzag-encoded kRPC stream value):
 | 7 | MissionControl |
 | 8 | ResearchAndDevelopment |
 | 9 | Administration |
+| 255 | Unknown |
 
 For example, entering Flight uses:
 
 ```text
-ID:   04060001
+ID:   08010200
 Data: 01
 ```
 
 Leaving Flight for the space center uses:
 
 ```text
-ID:   04060001
+ID:   08010200
 Data: 00
 ```
 
-Values from 10 through 255 are invalid. The controller must not process flight
-telemetry or flight controls unless the most recently decoded scene is `Flight`.
-Until a valid scene-change frame arrives, the controller should treat flight
-activity as inactive. Pending control and joystick inputs are discarded when
+Values from 10 through 254 are invalid. Modules must not process flight
+telemetry unless the latest scene status is `Flight`; an unknown scene clears
+cached flight data. The controller does not process flight controls outside
+Flight. Pending control and joystick inputs are discarded when
 leaving Flight or when the controller loses its Wi-Fi or kRPC connection.
 
 ## Snapshot requests
@@ -527,54 +471,30 @@ length   = 0
 
 | Group | Signal | Frames the controller sends again |
 |---|---:|---|
-| Scene | 1 | SceneChange when known, and ControllerStatus |
 | Navball | 2 | Navball status and direction markers |
-| Flight | 3 | Altitude, speed and vertical speed |
+| Flight | 3 | Dedicated readout values and altitude/vertical-speed frame |
 | Maneuver | 4 | Stage and maneuver delta-v, when maneuver telemetry is enabled |
 | Resources | 5 | Resource catalog, names and values |
 
 The reply is broadcast like any other frame; there is no addressing, so other
 modules also see it. A request has no payload, so identical requests sent at the
 same moment by several modules are identical frames and do not conflict. A
-frame with a group outside 1 through 5, or with a payload, is invalid and
+frame with a group outside 2 through 5, or with a payload, is invalid and
 ignored. The controller coalesces requests and may rate-limit its replies, and
 it sends only values that are currently valid. Modules should back off between
 repeated requests.
 
 For a Resources request, the controller replays the current catalog and the
 latest amount/capacity pairs that have both been received. If no vessel
-catalog is available, it replies with an empty catalog. Periodic flight,
-navball, and maneuver telemetry and their snapshot replies omit values that
-have not yet been received or have expired.
+catalog is available, it replies with an empty catalog. Navball and maneuver
+telemetry and the combined altitude/vertical-speed frame are omitted when
+their values are unavailable. Dedicated readout signals instead send an
+unavailable frame for missing or expired values.
 
-As a safety net, the controller also replays the Scene and Resources groups
-every 30 seconds without being asked, so a module that missed an event-driven
-broadcast recovers even if it never sends a request.
-
-## Controller status
-
-The controller sends a status frame periodically so modules can tell a live
-controller from a silent one:
-
-```text
-priority = 8 (Telemetry)
-type     = 1 (Telemetry)
-signal   = 0x0200
-length   = 1
-```
-
-| Bit | Meaning |
-|---:|---|
-| 0 | Wi-Fi connected |
-| 1 | kRPC connected |
-| 2 | Scene known |
-| 3–7 | Reserved; must be zero |
-
-A frame with a reserved bit set is invalid. Modules should still decide for
-themselves how old a frame can be before treating its data as stale: when all
-updates for a signal stop, the controller stops sending that signal and does
-not send a separate expiry frame. A cleared Scene known bit indicates that
-the controller has no current scene; a set bit alone does not identify it.
+As a safety net, the controller also replays the Resources group every 30
+seconds without being asked. Scene status is repeated once per second.
+Modules decide for themselves when a signal has become stale: some expired
+signals simply stop, without a separate expiry frame.
 
 ## Vessel resource catalog
 
@@ -661,15 +581,15 @@ Encoding and decoding use a small neutral frame representation:
 
 ```cpp
 kcan::Frame frame = {};
-kcan::Telemetry telemetry = {123456789, 987654};
+kcan::NavballFlightReadout telemetry = {123456789, -250};
 
-if (kcan::encode_telemetry(telemetry, frame)) {
+if (kcan::encode_navball_flight_readout(telemetry, frame)) {
     // frame.id and frame.data[] are ready for a CAN driver.
 }
 
-kcan::Telemetry decoded = {};
-if (kcan::decode_telemetry(frame, decoded)) {
-    // Use decoded.altitude_cm and decoded.speed_cm_per_s.
+kcan::NavballFlightReadout decoded = {};
+if (kcan::decode_navball_flight_readout(frame, decoded)) {
+    // Use decoded.altitude_cm and decoded.vertical_speed_cm_per_s.
 }
 ```
 

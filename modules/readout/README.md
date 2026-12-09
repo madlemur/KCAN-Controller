@@ -6,12 +6,10 @@ is altitude above ground, orbital speed, surface speed, and mission elapsed
 time. `select()` changes a row at runtime. Rows may share a selection.
 Ground altitude means height above terrain or sea level, whichever is closer.
 
-`on_frame()` accepts scene changes and dedicated readout telemetry frames in
-Flight. The controller supplies all ten selectable values. Missing targets,
-maneuver nodes, or stale data are reported as unavailable. For older
-controllers, the existing vessel telemetry frame supplies sea-level altitude
-and surface speed until a dedicated frame for that value is received in the
-current scene.
+`on_frame()` accepts scene status and dedicated readout telemetry frames in
+Flight. Unknown scene status clears the cached readings. The controller
+supplies all ten selectable values. Missing targets,
+maneuver nodes, or stale data are reported as unavailable.
 
 An adapter can supply other measurements with `update()` in metres, metres per
 second, or seconds. It must use the named reference frame and call `invalidate()` when
@@ -55,8 +53,10 @@ idf.py -C modules/readout/esp32 flash monitor
 In **KCAN Readout hardware**, set distinct SPI DIN, CLK, and LOAD/CS GPIOs
 and CAN TX/RX GPIOs. All are unset by default and startup fails until valid
 pins are selected. Choose pins safe for the ESP32 board, avoiding flash and
-boot-strapping conflicts. Brightness is also configurable. ESP-IDF 5.3 or
-later is required.
+boot-strapping conflicts. Brightness is also configurable. ESP-IDF 6.x is
+required.
+Leave `CONFIG_TWAI_ISR_CACHE_SAFE` disabled; the module callbacks are not
+configured for cache-disabled operation.
 
 Connect the ESP32 SPI outputs to the first board's DIN, CLK and CS; connect
 each board's DOUT to the next board's DIN and share CLK and CS across the

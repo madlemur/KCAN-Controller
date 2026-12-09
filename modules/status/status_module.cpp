@@ -7,22 +7,6 @@
 
 namespace kcan::modules {
 
-const char* scene_name(Scene scene) {
-    switch (scene) {
-        case Scene::SpaceCenter: return "Space Center";
-        case Scene::Flight: return "Flight";
-        case Scene::TrackingStation: return "Tracking Station";
-        case Scene::EditorVAB: return "VAB";
-        case Scene::EditorSPH: return "SPH";
-        case Scene::MissionBuilder: return "Mission Builder";
-        case Scene::AstronautComplex: return "Astronaut Complex";
-        case Scene::MissionControl: return "Mission Control";
-        case Scene::ResearchAndDevelopment: return "R&D";
-        case Scene::Administration: return "Administration";
-    }
-    return "Unknown";
-}
-
 const char* bus_state_name(BusState state) {
     switch (state) {
         case BusState::Unknown: return "Unknown";
@@ -36,19 +20,11 @@ const char* bus_state_name(BusState state) {
 bool StatusModule::on_frame(const kcan::Frame& frame) {
     ++window_frames_;
 
-    kcan::SceneChange change = {};
-    if (kcan::decode_scene_change(frame, change)) {
-        scene_known_ = true;
-        scene_ = change.scene;
-        return true;
-    }
-    kcan::ControllerStatus status = {};
-    if (kcan::decode_controller_status(frame, status)) {
+    kcan::SceneStatus status = {};
+    if (kcan::decode_scene_status(frame, status)) {
         heartbeat_.mark(now_ms_);
-        last_heartbeat_ms_ = now_ms_;
-        if (!status.scene_known) {
-            scene_known_ = false;
-        }
+        scene_known_ = status.scene != kcan::Scene::Unknown;
+        scene_ = status.scene;
         return true;
     }
     return false;
@@ -85,7 +61,7 @@ StatusSnapshot StatusModule::snapshot() const {
     out.scene = scene_;
     out.heartbeat = heartbeat_.state(now_ms_);
     out.heartbeat_seen = heartbeat_.seen();
-    out.heartbeat_age_ms = heartbeat_.seen() ? now_ms_ - last_heartbeat_ms_ : 0;
+    out.heartbeat_age_ms = heartbeat_.age(now_ms_);
     out.frames_per_second = frames_per_second_;
     out.bus = bus_;
     return out;

@@ -119,13 +119,9 @@ bool setup_flight(SetupContext& context) {
         return false;
     }
     features::FlightTelemetryFeature flight_feature;
-    bool rollback_succeeded = true;
     if (!flight_feature.configure(
             flight_object_id, surface_flight_object_id, context.vessel_id,
-            context.session, context.stream_operations, &rollback_succeeded)) {
-        if (!rollback_succeeded) {
-            std::printf("Failed to roll back required flight streams\n");
-        }
+            context.session, context.stream_operations)) {
         remove_hybrid_on_failure();
         return false;
     }

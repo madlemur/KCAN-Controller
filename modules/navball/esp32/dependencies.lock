@@ -30,6 +30,6 @@ dependencies:
 direct_dependencies:
 - espressif/esp_lcd_spd2010
 - idf
-manifest_hash: cf67193ab9abe79f5ad11031853f558e6a5ebb46558cc88ecd72549c7e388325
+manifest_hash: 6d93cd7ba6c49ae4864e8f069dc75d876534156baa6c21a09a91dfdc90d138e5
 target: esp32s3
 version: 3.0.0

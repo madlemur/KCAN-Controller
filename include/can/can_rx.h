@@ -12,22 +12,18 @@ namespace kcan {
 
 enum class RxKind : std::uint8_t {
     Unsupported,
-    SceneChange,
     Button,
     ActionGroup,
     Joystick,
-    Telemetry,
     SnapshotRequest,
 };
 
 struct RxDispatch {
     RxKind kind = RxKind::Unsupported;
     union Payload {
-        SceneChange scene_change;
         ButtonEvent button;
         ActionGroupEvent action_group;
         JoystickEvent joystick;
-        Telemetry telemetry;
         SnapshotRequest snapshot_request;
     } payload = {};
 };

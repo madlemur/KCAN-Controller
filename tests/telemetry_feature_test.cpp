@@ -47,6 +47,7 @@ std::vector<std::uint8_t> encode_double(double value) {
 
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
 void can_clear_flight_value(CanFlightValue) {}
+bool can_set_readout_value(kcan::ReadoutValue, double) { return true; }
 bool can_clear_readout_value(kcan::ReadoutValue) { return true; }
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
@@ -56,10 +57,8 @@ int main() {
     FakeStreamOperations operations;
     kcan::features::FlightTelemetryFeature flight;
 
-    bool rollback = true;
-    assert(flight.configure(100, 101, 42, vessel, operations, &rollback));
-    assert(rollback);
-    assert(operations.add_count == 3);
+    assert(flight.configure(100, 101, 42, vessel, operations));
+    assert(operations.add_count == 2);
     assert(operations.procedures[0] == "Flight_get_MeanAltitude");
     assert(operations.arguments_by_stream[0][0] ==
            std::vector<std::uint8_t>{100});
@@ -75,12 +74,14 @@ int main() {
            altitude.kind ==
                kcan::features::FlightTelemetryUpdate::Kind::Altitude &&
            altitude.value == 1234.5);
+    assert(!flight.decode(kcan::FeatureKind::ControlStage,
+                          encode_double(1234.5), false).valid);
 
     kcan::features::ManeuverFeature maneuver;
     assert(maneuver.configure(88, vessel, operations));
-    assert(vessel.flight_streams.route(304) ==
+    assert(vessel.flight_streams.route(303) ==
            kcan::FeatureKind::ControlStage);
-    assert(vessel.flight_streams.route(305) ==
+    assert(vessel.flight_streams.route(304) ==
            kcan::FeatureKind::ControlNodes);
 
     std::vector<std::uint8_t> node;
@@ -90,7 +91,7 @@ int main() {
     assert(maneuver.handle(
         kcan::FeatureKind::ControlNodes, node_list, false,
         vessel, operations));
-    assert(operations.procedures[5] == "Node_get_DeltaV");
+    assert(operations.procedures[4] == "Node_get_DeltaV");
     const kcan::features::ManeuverUpdate delta_v =
         maneuver.decode(kcan::FeatureKind::ManeuverDeltaV,
                         encode_double(123.5), false);

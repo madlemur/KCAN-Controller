@@ -89,16 +89,14 @@ void transmit_protocol_frame(MCP2515& can,
 constexpr std::uint32_t kStatusPeriodMs = 1000;
 constexpr std::uint32_t kUnsupportedLogPeriodMs = 1000;
 
-kcan::ControllerStatus current_controller_status(bool scene_known) {
-    const bool wifi_connected =
-        controller_wifi_connected.load(std::memory_order_acquire);
-    const bool krpc_connected =
-        controller_krpc_connected.load(std::memory_order_acquire);
-    return {
-        wifi_connected,
-        krpc_connected,
-        wifi_connected && krpc_connected && scene_known,
-    };
+kcan::Scene current_scene() {
+    kcan::Scene scene = kcan::Scene::Unknown;
+    if (!controller_wifi_connected.load(std::memory_order_acquire) ||
+        !controller_krpc_connected.load(std::memory_order_acquire) ||
+        !event_hub.scene(scene)) {
+        return kcan::Scene::Unknown;
+    }
+    return scene;
 }
 
 // The Core 1 loop, one step per responsibility. Each pass of run() drains
@@ -112,7 +110,7 @@ public:
         while (true) {
             drain_tx_queue();
             const std::uint32_t now_ms = current_time_ms();
-            send_controller_status(now_ms);
+            send_scene_status(now_ms);
             send_periodic_signals(now_ms);
             snapshot_schedule_.queue_rebroadcast(now_ms);
             send_snapshot_replies(now_ms);
@@ -144,6 +142,8 @@ private:
                     continue;
                 }
                 apply_scene(message.payload.scene);
+                send_scene_status(current_time_ms());
+                continue;
             }
             if (!kcan::encode_queued_tx(message, frame)) {
                 std::printf("Rejected invalid message from Core 0\n");
@@ -153,17 +153,20 @@ private:
         }
     }
 
-    void send_controller_status(std::uint32_t now_ms) {
-        if (now_ms - last_status_ms_ < kStatusPeriodMs) {
+    void send_scene_status(std::uint32_t now_ms) {
+        const kcan::Scene scene = current_scene();
+        if (status_sent_ && scene == last_status_scene_ &&
+            now_ms - last_status_ms_ < kStatusPeriodMs) {
             return;
         }
+        status_sent_ = true;
+        last_status_scene_ = scene;
         last_status_ms_ = now_ms;
         kcan::Frame frame = {};
         send_or_stop(
-            kcan::encode_controller_status(
-                current_controller_status(event_hub.scene_known()), frame),
-            frame, "Failed to encode controller status",
-            "Failed to send controller status");
+            kcan::encode_scene_status({scene}, frame),
+            frame, "Failed to encode scene status",
+            "Failed to send scene status");
     }
 
     void send_periodic_signals(std::uint32_t now_ms) {
@@ -187,24 +190,6 @@ private:
         const std::uint32_t groups = snapshot_schedule_.take_due(now_ms);
         if (groups == 0) {
             return;
-        }
-
-        if (kcan::SnapshotSchedule::includes(groups, kcan::SnapshotGroup::Scene)) {
-            kcan::Frame frame = {};
-            kcan::Scene scene{};
-            const bool scene_known = event_hub.scene(scene);
-            const kcan::ControllerStatus status =
-                current_controller_status(scene_known);
-            if (status.scene_known) {
-                send_or_stop(
-                    kcan::encode_scene_change({scene}, frame), frame,
-                    "Failed to encode snapshot scene",
-                    "Failed to send snapshot scene");
-            }
-            send_or_stop(
-                kcan::encode_controller_status(status, frame),
-                frame, "Failed to encode snapshot status",
-                "Failed to send snapshot status");
         }
 
         // Navball, Flight and Maneuver replies come from the signal table;
@@ -258,9 +243,6 @@ private:
 
         const kcan::RxDispatch dispatch = kcan::dispatch_rx(protocol_rx);
         switch (dispatch.kind) {
-            case kcan::RxKind::SceneChange:
-                handle_scene_change(dispatch.payload.scene_change.scene);
-                break;
             case kcan::RxKind::SnapshotRequest:
                 if (!snapshot_schedule_.request(
                         dispatch.payload.snapshot_request.group, now_ms)) {
@@ -291,18 +273,6 @@ private:
                     }
                 }
                 break;
-            case kcan::RxKind::Telemetry:
-                if (event_hub.scene_active()) {
-                    std::printf(
-                        "RX altitude: %lu cm, speed: %lu cm/s\n",
-                        static_cast<unsigned long>(
-                            dispatch.payload.telemetry.altitude_cm),
-                        static_cast<unsigned long>(
-                            dispatch.payload.telemetry.speed_cm_per_s));
-                    break;
-                }
-                log_unsupported(now_ms);
-                break;
             default:
                 log_unsupported(now_ms);
                 break;
@@ -314,13 +284,6 @@ private:
         if (!kcan::is_flight_scene(scene)) {
             flight_state.clear();
         }
-    }
-
-    void handle_scene_change(kcan::Scene scene) {
-        apply_scene(scene);
-        std::printf("Scene changed: %u, flight active: %s\n",
-                    static_cast<unsigned>(scene),
-                    event_hub.scene_active() ? "yes" : "no");
     }
 
     void publish_control(const kcan::ControlEvent& event, const char* what) {
@@ -341,6 +304,8 @@ private:
     MCP2515& can_;
     kcan::PeriodicSignalSender signal_sender_;
     kcan::SnapshotSchedule snapshot_schedule_;
+    kcan::Scene last_status_scene_ = kcan::Scene::Unknown;
+    bool status_sent_ = false;
     std::uint32_t last_status_ms_ = 0;
     std::uint32_t last_unsupported_log_ms_ = 0;
 };
@@ -427,12 +392,6 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
                 static_cast<std::uint32_t>(amount), now_ms);
         }
         break;
-    case CanFlightValue::Speed:
-        if (amount >= 0 && amount <= UINT32_MAX) {
-            flight_state.set_speed(
-                static_cast<std::uint32_t>(amount), now_ms);
-        }
-        break;
     case CanFlightValue::VerticalSpeed:
         if (amount >= INT32_MIN && amount <= INT32_MAX) {
             flight_state.set_vertical_speed(
@@ -456,7 +415,6 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
 void can_clear_flight_value(CanFlightValue value) {
     switch (value) {
     case CanFlightValue::Altitude: flight_state.clear_altitude(); break;
-    case CanFlightValue::Speed: flight_state.clear_speed(); break;
     case CanFlightValue::VerticalSpeed: flight_state.clear_vertical_speed(); break;
     case CanFlightValue::ManeuverDeltaV: flight_state.clear_maneuver_delta_v(); break;
     case CanFlightValue::Stage: flight_state.clear_stage(); break;

@@ -66,7 +66,6 @@ bool FeatureHost::handle(
         return features::ResourceStreamFeature{}.handle(
             feature, stream_id, value, session);
     case FeatureKind::FlightAltitude:
-    case FeatureKind::FlightSpeed:
     case FeatureKind::FlightVerticalSpeed:
         return features::FlightTelemetryFeature{}.handle(
             feature, value, stream_is_null, session);
@@ -83,7 +82,6 @@ bool FeatureHost::handle(
     case FeatureKind::ReadoutPeriapsis:
     case FeatureKind::ReadoutTargetSpeed:
     case FeatureKind::ReadoutManeuverTime:
-    case FeatureKind::ReadoutSeaLevelAltitude:
     case FeatureKind::ReadoutTargetDistance:
     case FeatureKind::ReadoutTargetVessel:
     case FeatureKind::ReadoutTargetBody:

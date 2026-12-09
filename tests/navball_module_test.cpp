@@ -118,23 +118,25 @@ int main() {
     assert(display.circle_count == 0);
 
     kcan::Frame frame{};
-    assert(kcan::encode_telemetry({123456, 789}, frame));
+    assert(kcan::encode_readout_telemetry(
+        {kcan::ReadoutValue::SurfaceSpeed, 7.89, true}, frame));
     assert(!module.on_frame(frame));
 
     display.display_width = 412;
     display.display_height = 412;
-    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
     assert(module.on_frame(frame));
-    assert(kcan::encode_telemetry({123456, 789}, frame));
-    assert(!module.on_frame(frame));  // altitude and speed are not used
+    assert(kcan::encode_readout_telemetry(
+        {kcan::ReadoutValue::SurfaceSpeed, 7.89, true}, frame));
+    assert(!module.on_frame(frame));  // readout values are not used
 
     assert(kcan::encode_vector3(
         kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, frame));
     assert(module.on_frame(frame));
     assert(kcan::encode_navball_status({true, false, true}, frame));
     assert(module.on_frame(frame));
-    assert(kcan::encode_controller_status({true, true, true}, frame));
-    assert(!module.on_frame(frame));  // controller status is not used
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
+    assert(module.on_frame(frame));  // repeated heartbeat preserves data
     assert(kcan::encode_navball_flight_readout({234567, -1234}, frame));
     assert(!module.on_frame(frame));  // not used
     assert(kcan::encode_navball_maneuver_delta_v({123.6f}, frame));
@@ -179,7 +181,7 @@ int main() {
     assert(kcan::encode_vector3(99, {0.0f, 1.0f, 0.0f}, frame));
     assert(!module.on_frame(frame));
 
-    assert(kcan::encode_scene_change({kcan::Scene::SpaceCenter}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::SpaceCenter}, frame));
     assert(module.on_frame(frame));
     const unsigned marker_count = display.marker_count;
     module.render();
@@ -195,18 +197,17 @@ int main() {
         return kcan::decode_identifier(f.id, id) &&
                kcan::modules::NavballModule::uses_identifier(id);
     };
-    assert(kcan::encode_scene_change({kcan::Scene::Flight}, frame));
+    assert(kcan::encode_scene_status({kcan::Scene::Flight}, frame));
     assert(uses(frame));
     assert(kcan::encode_navball_status({true, true, false}, frame));
     assert(uses(frame));
-    assert(kcan::encode_controller_status({true, true, true}, frame));
-    assert(!uses(frame));
     assert(kcan::encode_vector3(kcan::kNavballManeuverSignalId,
                                 {0.0f, 1.0f, 0.0f}, frame));
     assert(uses(frame));
     assert(kcan::encode_vector3(99, {0.0f, 1.0f, 0.0f}, frame));
     assert(!uses(frame));
-    assert(kcan::encode_telemetry({1, 2}, frame));
+    assert(kcan::encode_readout_telemetry(
+        {kcan::ReadoutValue::SurfaceSpeed, 2, true}, frame));
     assert(!uses(frame));
     assert(kcan::encode_navball_flight_readout({1, 2}, frame));
     assert(!uses(frame));
@@ -224,8 +225,16 @@ int main() {
         using Link = kcan::modules::NavballModule::Link;
         kcan::Frame f{};
         m.tick(1000);
-        assert(m.needs_snapshot());  // scene unknown
-        assert(kcan::encode_scene_change({kcan::Scene::Flight}, f));
+        assert(!m.needs_snapshot());  // scene arrives in the heartbeat
+        assert(kcan::encode_scene_status({kcan::Scene::Flight}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoData);
+        assert(kcan::encode_vector3(
+            kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_scene_status({kcan::Scene::Unknown}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_scene_status({kcan::Scene::Flight}, f));
         assert(m.on_frame(f));
         assert(m.link() == Link::NoData);
         assert(m.needs_snapshot());
@@ -259,6 +268,39 @@ int main() {
 
         m.set_can_link_stale(true);
         assert(m.link() == Link::NoBus);
+    }
+    {
+        TestDisplay d;
+        kcan::modules::NavballModule m(d);
+        using Link = kcan::modules::NavballModule::Link;
+        kcan::Frame f{};
+        m.tick(1000);
+        assert(kcan::encode_scene_status({kcan::Scene::Flight}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_vector3(
+            kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_navball_status({true, false, false}, f));
+        assert(m.on_frame(f));
+        m.tick(2000);
+        assert(kcan::encode_scene_status({kcan::Scene::Flight}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::Ok);
+        m.render();
+        assert(d.marker_count == 1);
+        assert(d.pill_count == 2);
+        assert(d.pill_styles[0] == kcan::modules::NavballPillStyle::SasActive);
+        m.tick(4000);
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoData);
+        assert(kcan::encode_vector3(
+            kcan::kNavballProgradeSignalId, {1.0f, 0.0f, 0.0f}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_scene_status({kcan::Scene::SpaceCenter}, f));
+        assert(m.on_frame(f));
+        assert(kcan::encode_scene_status({kcan::Scene::Flight}, f));
+        assert(m.on_frame(f));
+        assert(m.link() == Link::NoData);
     }
     return 0;
 }

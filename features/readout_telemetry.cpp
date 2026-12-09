@@ -40,7 +40,6 @@ ReadoutValue readout_value(FeatureKind feature) {
     case FeatureKind::ReadoutPeriapsis: return ReadoutValue::Periapsis;
     case FeatureKind::ReadoutTargetSpeed: return ReadoutValue::TargetSpeed;
     case FeatureKind::ReadoutManeuverTime: return ReadoutValue::ManeuverTime;
-    case FeatureKind::ReadoutSeaLevelAltitude: return ReadoutValue::SeaLevelAltitude;
     case FeatureKind::ReadoutTargetDistance: return ReadoutValue::TargetDistance;
     default: return ReadoutValue::Count;
     }
@@ -58,8 +57,6 @@ bool ReadoutTelemetryFeature::configure(
     const auto vessel = krpc::encode_varint(session.active_vessel_id);
     ok = add(registry, FeatureKind::ReadoutGroundAltitude,
              "Flight_get_SurfaceAltitude", {flight}, operations) && ok;
-    ok = add(registry, FeatureKind::ReadoutSeaLevelAltitude,
-             "Flight_get_MeanAltitude", {flight}, operations) && ok;
     ok = add(registry, FeatureKind::ReadoutSurfaceSpeed,
              "Flight_get_Speed", {surface}, operations) && ok;
     ok = add(registry, FeatureKind::ReadoutMissionTime,
