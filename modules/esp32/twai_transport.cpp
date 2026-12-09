@@ -9,13 +9,37 @@
 namespace kcan::esp32 {
 
 esp_err_t TwaiTransport::start(gpio_num_t tx, gpio_num_t rx) {
+    if (node_ || received_ || free_tx_) return ESP_ERR_INVALID_STATE;
+
+    const auto fail = [this](esp_err_t error) {
+        if (node_) {
+            const esp_err_t result = twai_node_delete(node_);
+            if (result != ESP_OK) {
+                ESP_LOGE("kcan_twai", "TWAI startup failed (%d); node cleanup failed (%d)",
+                         static_cast<int>(error), static_cast<int>(result));
+                return result;
+            }
+            node_ = nullptr;
+        }
+        if (free_tx_) {
+            vQueueDelete(free_tx_);
+            free_tx_ = nullptr;
+        }
+        if (received_) {
+            vQueueDelete(received_);
+            received_ = nullptr;
+        }
+        return error;
+    };
+
     received_ = xQueueCreate(64, sizeof(ReceivedFrame));
+    if (!received_) return fail(ESP_ERR_NO_MEM);
     free_tx_ = xQueueCreate(kTxSlots, sizeof(twai_frame_t*));
-    if (!received_ || !free_tx_) return ESP_ERR_NO_MEM;
+    if (!free_tx_) return fail(ESP_ERR_NO_MEM);
     for (auto& slot : tx_) {
         slot.frame.buffer = slot.data;
         twai_frame_t* frame = &slot.frame;
-        if (xQueueSend(free_tx_, &frame, 0) != pdTRUE) return ESP_FAIL;
+        if (xQueueSend(free_tx_, &frame, 0) != pdTRUE) return fail(ESP_FAIL);
     }
 
     twai_onchip_node_config_t config{};
@@ -27,15 +51,25 @@ esp_err_t TwaiTransport::start(gpio_num_t tx, gpio_num_t rx) {
     config.fail_retry_cnt = -1;
     config.tx_queue_depth = kTxSlots - 1;
     esp_err_t result = twai_new_node_onchip(&config, &node_);
-    if (result != ESP_OK) return result;
+    if (result != ESP_OK) return fail(result);
 
     twai_event_callbacks_t callbacks{};
     callbacks.on_rx_done = on_receive;
     callbacks.on_tx_done = on_transmit;
     callbacks.on_state_change = on_state_change;
     result = twai_node_register_event_callbacks(node_, &callbacks, this);
-    if (result != ESP_OK) return result;
-    return twai_node_enable(node_);
+    if (result != ESP_OK) return fail(result);
+    result = twai_node_enable(node_);
+    if (result != ESP_OK) {
+        const esp_err_t disable_result = twai_node_disable(node_);
+        if (disable_result != ESP_OK && disable_result != ESP_ERR_INVALID_STATE) {
+            ESP_LOGE("kcan_twai", "TWAI startup failed (%d); node disable failed (%d)",
+                     static_cast<int>(result), static_cast<int>(disable_result));
+            return disable_result;
+        }
+        return fail(result);
+    }
+    return ESP_OK;
 }
 
 bool TwaiTransport::on_receive(twai_node_handle_t node,

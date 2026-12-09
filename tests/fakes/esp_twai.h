@@ -35,6 +35,8 @@ struct twai_event_callbacks_t {
 };
 esp_err_t twai_node_register_event_callbacks(twai_node_handle_t, const twai_event_callbacks_t*, void*);
 esp_err_t twai_node_enable(twai_node_handle_t);
+esp_err_t twai_node_disable(twai_node_handle_t);
+esp_err_t twai_node_delete(twai_node_handle_t);
 esp_err_t twai_node_receive_from_isr(twai_node_handle_t, twai_frame_t*);
 esp_err_t twai_node_transmit(twai_node_handle_t, const twai_frame_t*, int);
 esp_err_t twai_node_get_info(twai_node_handle_t, twai_node_status_t*, void*);
