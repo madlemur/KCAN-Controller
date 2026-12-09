@@ -7,16 +7,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(CTest)
 
+add_library(kcan_test_krpc STATIC
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../krpc_message_framer.cpp
+)
+target_include_directories(kcan_test_krpc PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}/../include
+)
+
 add_executable(kcan_protocol_test
     protocol_test.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../can_tx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../can_rx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
 )
-target_include_directories(kcan_protocol_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_protocol_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_protocol_test COMMAND kcan_protocol_test)
 
 add_executable(kcan_freshness_test freshness_test.cpp)
@@ -103,42 +109,28 @@ add_test(NAME kcan_readout_test COMMAND kcan_readout_test)
 
 add_executable(kcan_byte_stream_test
     byte_stream_test.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
-target_include_directories(kcan_byte_stream_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_byte_stream_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_byte_stream_test COMMAND kcan_byte_stream_test)
 
 add_executable(kcan_transport_framing_test
     transport_framing_test.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_message_framer.cpp
 )
-target_include_directories(kcan_transport_framing_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_transport_framing_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_transport_framing_test COMMAND kcan_transport_framing_test)
 
 add_executable(kcan_transport_backend_test
     transport_backend_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_transport.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_message_framer.cpp
 )
-target_include_directories(kcan_transport_backend_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_transport_backend_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_transport_backend_test COMMAND kcan_transport_backend_test)
 
 add_executable(kcan_stream_operations_test
     krpc_stream_operations_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../app/krpc_stream_operations.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
-target_include_directories(kcan_stream_operations_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_stream_operations_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_stream_operations_test
     COMMAND kcan_stream_operations_test)
 
@@ -157,11 +149,9 @@ add_executable(kcan_control_bridge_test
     control_bridge_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/control_bridge.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/control_handler.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_client.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
+target_link_libraries(kcan_control_bridge_test PRIVATE kcan_test_krpc)
 target_include_directories(kcan_control_bridge_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_control_bridge_test COMMAND kcan_control_bridge_test)
@@ -174,12 +164,11 @@ add_executable(kcan_vessel_stream_configurator_test
     ${CMAKE_CURRENT_LIST_DIR}/../features/resource_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_status.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/navball_direction.cpp
 )
+target_link_libraries(kcan_vessel_stream_configurator_test PRIVATE kcan_test_krpc)
 target_include_directories(kcan_vessel_stream_configurator_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_vessel_stream_configurator_test
@@ -195,10 +184,9 @@ add_executable(kcan_navball_status_feature_test
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/readout_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
+target_link_libraries(kcan_navball_status_feature_test PRIVATE kcan_test_krpc)
 target_include_directories(kcan_navball_status_feature_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_navball_status_feature_test
@@ -209,10 +197,9 @@ add_executable(kcan_telemetry_feature_test
     ${CMAKE_CURRENT_LIST_DIR}/../session/stream_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/flight_telemetry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../features/maneuver.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
+target_link_libraries(kcan_telemetry_feature_test PRIVATE kcan_test_krpc)
 target_include_directories(kcan_telemetry_feature_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
     ${CMAKE_CURRENT_LIST_DIR}/..
 )
 add_test(NAME kcan_telemetry_feature_test
@@ -222,11 +209,8 @@ add_executable(kcan_krpc_session_test
     krpc_session_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../session/krpc_session.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../krpc_connection_handshake.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../krpc_messages.cpp
 )
-target_include_directories(kcan_krpc_session_test PRIVATE
-    ${CMAKE_CURRENT_LIST_DIR}/../include
-)
+target_link_libraries(kcan_krpc_session_test PRIVATE kcan_test_krpc)
 add_test(NAME kcan_krpc_session_test
     COMMAND kcan_krpc_session_test)
 

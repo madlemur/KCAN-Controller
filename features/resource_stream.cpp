@@ -4,6 +4,7 @@
  */
 #include "features/resource_stream.h"
 
+#include "krpc/messages.h"
 #include "krpc/wire.h"
 #include "can_controller.h"
 
@@ -42,8 +43,7 @@ bool ResourceStreamFeature::configure(
                 : FeatureKind::ResourceAmount;
             std::uint64_t stream_id = kInvalidStreamId;
             if (!registry.add(
-                    {kind, StreamScope::Vessel,
-                     "SpaceCenter", procedure, 1.0f, false},
+                    {kind, "SpaceCenter", procedure, 1.0f},
                     {krpc::encode_varint(catalog.resources_id),
                      encode_resource_name(catalog.names[index])},
                     operations, &stream_id, rollback_succeeded)) {

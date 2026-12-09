@@ -113,6 +113,41 @@ bool parse_procedure_error(const std::uint8_t* result,
     return parse_procedure_result_error(result, result_length, error);
 }
 
+bool parse_procedure_result(const std::uint8_t* data,
+                            std::size_t length,
+                            ProcedureResult& result) {
+    FieldReader reader(data, length);
+    std::uint32_t field = 0;
+    std::uint32_t wire = 0;
+    while (reader.next(field, wire)) {
+        if (field == 1 && wire == 2) {
+            const std::uint8_t* error = nullptr;
+            std::size_t error_length = 0;
+            if (!reader.read_bytes(error, error_length) ||
+                !parse_rpc_error_fields(error, error_length, result.error)) {
+                return false;
+            }
+            result.has_error = true;
+        } else if (field == 2 && wire == 2) {
+            const std::uint8_t* value = nullptr;
+            std::size_t value_length = 0;
+            if (!reader.read_bytes(value, value_length)) {
+                return false;
+            }
+            result.result.value.assign(value, value + value_length);
+        } else if (field == 3 && wire == 0) {
+            std::uint64_t is_null = 0;
+            if (!reader.read_varint(is_null)) {
+                return false;
+            }
+            result.result.is_null = is_null != 0;
+        } else if (!reader.skip(wire)) {
+            return false;
+        }
+    }
+    return reader.done();
+}
+
 bool parse_connection_response(const std::vector<std::uint8_t>& message,
                                unsigned int expected_protocol) {
     ConnectionResponseInfo response;
@@ -321,34 +356,12 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                                    procedure_result_length)) {
             return false;
         }
-        FieldReader result_reader(procedure_result, procedure_result_length);
-        while (result_reader.next(field, wire_type)) {
-            if (field == 1 && wire_type == 2) {
-                if (!result_reader.skip(wire_type)) {
-                    return false;
-                }
-                return false;
-            }
-            if (field == 2 && wire_type == 2) {
-                const std::uint8_t* value = nullptr;
-                std::size_t value_length = 0;
-                if (!result_reader.read_bytes(value, value_length)) {
-                    return false;
-                }
-                result.value.assign(value, value + value_length);
-            } else if (field == 3 && wire_type == 0) {
-                std::uint64_t is_null = 0;
-                if (!result_reader.read_varint(is_null)) {
-                    return false;
-                }
-                result.is_null = is_null != 0;
-            } else if (!result_reader.skip(wire_type)) {
-                return false;
-            }
-        }
-        if (!result_reader.done()) {
+        ProcedureResult parsed;
+        if (!parse_procedure_result(procedure_result, procedure_result_length,
+                                    parsed) || parsed.has_error) {
             return false;
         }
+        result = std::move(parsed.result);
         return true;
     }
     return false;

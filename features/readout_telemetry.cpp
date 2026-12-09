@@ -16,8 +16,8 @@ namespace {
 bool add(StreamRegistry& registry, FeatureKind feature, const char* procedure,
          const std::vector<std::vector<std::uint8_t>>& arguments,
          StreamOperations& operations) {
-    if (registry.add({feature, StreamScope::Vessel, "SpaceCenter", procedure,
-                      0.0f, false}, arguments, operations)) {
+    if (registry.add({feature, "SpaceCenter", procedure, 0.0f},
+                     arguments, operations)) {
         return true;
     }
     std::printf("Failed to add readout stream %s\n", procedure);

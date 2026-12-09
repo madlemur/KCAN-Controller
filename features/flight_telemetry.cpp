@@ -25,16 +25,15 @@ bool FlightTelemetryFeature::configure(
     std::uint64_t stream_id = kInvalidStreamId;
 
     if (!session.flight_streams.add(
-            {FeatureKind::FlightAltitude, StreamScope::Vessel,
-             "SpaceCenter", "Flight_get_MeanAltitude", 0.0f, true},
+            {FeatureKind::FlightAltitude, "SpaceCenter",
+             "Flight_get_MeanAltitude", 0.0f},
             {krpc::encode_varint(flight_object_id)},
             operations, &stream_id)) {
         if (rollback_succeeded) *rollback_succeeded = true;
         return false;
     }
     if (!session.flight_streams.add(
-            {FeatureKind::FlightSpeed, StreamScope::Vessel,
-             "SpaceCenter", "Flight_get_Speed", 0.0f, true},
+            {FeatureKind::FlightSpeed, "SpaceCenter", "Flight_get_Speed", 0.0f},
             {krpc::encode_varint(surface_flight_object_id)},
             operations, &stream_id)) {
         const bool rolled_back =
@@ -43,8 +42,8 @@ bool FlightTelemetryFeature::configure(
         return false;
     }
     if (!session.flight_streams.add(
-            {FeatureKind::FlightVerticalSpeed, StreamScope::Vessel,
-             "SpaceCenter", "Flight_get_VerticalSpeed", 0.0f, false},
+            {FeatureKind::FlightVerticalSpeed, "SpaceCenter",
+             "Flight_get_VerticalSpeed", 0.0f},
             {krpc::encode_varint(surface_flight_object_id)},
             operations, &stream_id)) {
         std::uint64_t unused = kInvalidStreamId;

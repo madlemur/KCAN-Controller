@@ -320,8 +320,7 @@ bool add_session_streams(
     kcan::VesselSession& session,
     kcan::app::KrpcStreamOperations& stream_operations) {
     if (!session.session_streams.add(
-            {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-             "KRPC", "get_GameScene", 0.0f, false},
+            {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
             {}, stream_operations)) {
         std::printf("Failed to add game-scene stream\n");
         status_display_set_krpc_status("ERROR");
@@ -329,8 +328,7 @@ bool add_session_streams(
     }
     if (!session.session_streams.add(
             {kcan::FeatureKind::ActiveVessel,
-             kcan::StreamScope::Scene,
-             "SpaceCenter", "get_ActiveVessel", 0.0f, false},
+             "SpaceCenter", "get_ActiveVessel", 0.0f},
             {}, stream_operations)) {
         std::printf("Failed to add active-vessel stream\n");
         status_display_set_krpc_status("ERROR");

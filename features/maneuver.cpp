@@ -21,13 +21,12 @@ bool ManeuverFeature::configure(
     std::uint64_t stream_id = kInvalidStreamId;
     bool success = true;
     success = session.flight_streams.add(
-        {FeatureKind::ControlStage, StreamScope::Vessel,
-         "SpaceCenter", "Control_get_CurrentStage", 0.0f, false},
+        {FeatureKind::ControlStage, "SpaceCenter",
+         "Control_get_CurrentStage", 0.0f},
         {krpc::encode_varint(control_object_id)},
         operations, &stream_id) && success;
     success = session.flight_streams.add(
-        {FeatureKind::ControlNodes, StreamScope::Vessel,
-         "SpaceCenter", "Control_get_Nodes", 0.0f, false},
+        {FeatureKind::ControlNodes, "SpaceCenter", "Control_get_Nodes", 0.0f},
         {krpc::encode_varint(control_object_id)},
         operations, &stream_id) && success;
     return success;
@@ -107,10 +106,9 @@ bool ManeuverFeature::handle(
                     krpc::encode_varint(session.maneuver_node_id);
                 if (!session.flight_streams.add(
                         {FeatureKind::ManeuverDeltaV,
-                         StreamScope::Vessel,
                          "SpaceCenter",
                          "Node_get_DeltaV",
-                         0.0f, false},
+                         0.0f},
                         {argument}, operations, &delta_v_stream)) {
                     std::printf("Maneuver delta-v stream unavailable\n");
                 }
@@ -124,9 +122,8 @@ bool ManeuverFeature::handle(
                         session.navball_reference_frame_id);
                 if (!session.flight_streams.add(
                         {FeatureKind::NavballManeuverDirection,
-                         StreamScope::Vessel,
                          "SpaceCenter", "Node_Direction",
-                         0.0f, false},
+                         0.0f},
                         {node_argument, frame_argument}, operations)) {
                     std::printf("Maneuver direction stream unavailable\n");
                 }
@@ -136,8 +133,8 @@ bool ManeuverFeature::handle(
             session.flight_streams.find(FeatureKind::ReadoutManeuverTime) ==
                 kInvalidStreamId &&
             !session.flight_streams.add(
-                {FeatureKind::ReadoutManeuverTime, StreamScope::Vessel,
-                 "SpaceCenter", "Node_get_TimeTo", 0.0f, false},
+                {FeatureKind::ReadoutManeuverTime, "SpaceCenter",
+                 "Node_get_TimeTo", 0.0f},
                 {krpc::encode_varint(session.maneuver_node_id)},
                 operations)) {
             std::printf("Maneuver time stream unavailable\n");

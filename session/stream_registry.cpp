@@ -36,25 +36,6 @@ bool StreamRegistry::add(
     return true;
 }
 
-bool StreamRegistry::remove(
-    std::uint64_t& stream_id,
-    StreamOperations& operations) {
-    if (stream_id == kInvalidStreamId) {
-        return true;
-    }
-    const std::uint64_t removed_id = stream_id;
-    const bool removed = operations.remove_stream(removed_id);
-    stream_id = kInvalidStreamId;
-    for (std::size_t index = 0; index < bindings_.size();) {
-        if (bindings_[index].stream_id == removed_id) {
-            bindings_.erase(bindings_.begin() + index);
-        } else {
-            ++index;
-        }
-    }
-    return removed;
-}
-
 bool StreamRegistry::remove_all(StreamOperations& operations) {
     bool success = true;
     for (const StreamBinding& binding : bindings_) {

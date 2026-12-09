@@ -304,13 +304,11 @@ int main() {
         operations.next_stream_id = 12;
         assert(session.resource_streams.add(
             {kcan::FeatureKind::ResourceAmount,
-             kcan::StreamScope::Vessel,
-             "SpaceCenter", "Resources_Amount", 1.0f, false},
+             "SpaceCenter", "Resources_Amount", 1.0f},
             {}, operations));
         assert(session.resource_streams.add(
             {kcan::FeatureKind::ResourceCapacity,
-             kcan::StreamScope::Vessel,
-             "SpaceCenter", "Resources_Max", 1.0f, false},
+             "SpaceCenter", "Resources_Max", 1.0f},
             {}, operations));
         operations.failed_stream_id = 13;
         assert(!session.remove_vessel_streams(operations));
@@ -325,6 +323,15 @@ int main() {
         std::vector<std::uint8_t> procedure_result;
         std::vector<std::uint8_t> value = {'O', 'K'};
         krpc::append_bytes(procedure_result, 2, value);
+
+        krpc::ProcedureResult merged;
+        assert(krpc::parse_procedure_result(
+            procedure_result.data(), procedure_result.size(), merged));
+        std::vector<std::uint8_t> null_field;
+        krpc::append_u64_field(null_field, 3, 1);
+        assert(krpc::parse_procedure_result(
+            null_field.data(), null_field.size(), merged));
+        assert(merged.result.value == value && merged.result.is_null);
 
         std::vector<std::uint8_t> rpc_response;
         krpc::append_bytes(rpc_response, 2, procedure_result);

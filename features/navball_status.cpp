@@ -23,29 +23,27 @@ bool NavballStatusFeature::configure(
     bool success = true;
     if (control_object_id != 0) {
         success = registry.add(
-            {FeatureKind::NavballSAS, StreamScope::Vessel,
-             "SpaceCenter", "Control_get_SAS", 0.0f, false},
+            {FeatureKind::NavballSAS, "SpaceCenter", "Control_get_SAS", 0.0f},
             {krpc::encode_varint(control_object_id)}, operations) &&
             success;
         success = registry.add(
-            {FeatureKind::NavballRCS, StreamScope::Vessel,
-             "SpaceCenter", "Control_get_RCS", 0.0f, false},
+            {FeatureKind::NavballRCS, "SpaceCenter", "Control_get_RCS", 0.0f},
             {krpc::encode_varint(control_object_id)}, operations) &&
             success;
     }
     success = registry.add(
-        {FeatureKind::NavballStatusTargetVessel, StreamScope::Vessel,
-         "SpaceCenter", "get_TargetVessel", 0.0f, false},
+        {FeatureKind::NavballStatusTargetVessel, "SpaceCenter",
+         "get_TargetVessel", 0.0f},
         {}, operations) &&
         success;
     success = registry.add(
-        {FeatureKind::NavballStatusTargetBody, StreamScope::Vessel,
-         "SpaceCenter", "get_TargetBody", 0.0f, false},
+        {FeatureKind::NavballStatusTargetBody, "SpaceCenter",
+         "get_TargetBody", 0.0f},
         {}, operations) &&
         success;
     success = registry.add(
-        {FeatureKind::NavballStatusTargetDockingPort, StreamScope::Vessel,
-         "SpaceCenter", "get_TargetDockingPort", 0.0f, false},
+        {FeatureKind::NavballStatusTargetDockingPort, "SpaceCenter",
+         "get_TargetDockingPort", 0.0f},
         {}, operations) &&
         success;
     if (!success) {

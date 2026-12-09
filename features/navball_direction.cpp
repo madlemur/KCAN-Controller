@@ -49,7 +49,7 @@ bool add_optional_stream(StreamRegistry& registry,
                          const std::vector<std::vector<std::uint8_t>>& args,
                          StreamOperations& operations) {
     return registry.add(
-        {feature, StreamScope::Vessel, "SpaceCenter", procedure, 0.0f, false},
+        {feature, "SpaceCenter", procedure, 0.0f},
         args, operations);
 }
 
@@ -209,8 +209,8 @@ bool NavballDirectionFeature::handle_target_body_reference_frame(
         std::printf("Failed to replace target-body direction stream\n");
     }
     const bool added = session.navball_streams.add(
-        {FeatureKind::NavballTargetDirection, StreamScope::Vessel,
-         "SpaceCenter", "TransformPosition", 0.0f, false},
+        {FeatureKind::NavballTargetDirection, "SpaceCenter",
+         "TransformPosition", 0.0f},
         {encode_origin_argument(),
          krpc::encode_varint(frame_id),
          krpc::encode_varint(session.navball_reference_frame_id)},

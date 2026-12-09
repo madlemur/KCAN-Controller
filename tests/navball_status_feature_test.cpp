@@ -10,6 +10,7 @@
 #include "session/feature_host.h"
 #include "session/stream_update_processor.h"
 
+#include "krpc/messages.h"
 #include "krpc/wire.h"
 #include "can_controller.h"
 #include "can/flight_state.h"
@@ -130,8 +131,8 @@ void test_stream_error() {
     FakeStreamOperations operations;
     FakeUpdateHooks hooks;
     assert(session.session_streams.add(
-        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-         "KRPC", "get_GameScene", 0.0f, false}, {}, operations));
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
+        {}, operations));
 
     std::vector<std::uint8_t> error;
     krpc::append_string(error, 1, "KRPC");
@@ -241,11 +242,11 @@ void test_multiple_stream_results() {
     FakeStreamOperations operations;
     FakeUpdateHooks hooks;
     assert(session.session_streams.add(
-        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-         "KRPC", "get_GameScene", 0.0f, false}, {}, operations));
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
+        {}, operations));
     assert(session.session_streams.add(
-        {kcan::FeatureKind::ActiveVessel, kcan::StreamScope::Scene,
-         "SpaceCenter", "get_ActiveVessel", 0.0f, false}, {}, operations));
+        {kcan::FeatureKind::ActiveVessel, "SpaceCenter",
+         "get_ActiveVessel", 0.0f}, {}, operations));
     const auto scene = make_stream_update(200, {2});
     const auto vessel = make_stream_update(201, {42});
     const std::uint8_t* bytes = nullptr;
@@ -271,16 +272,14 @@ void test_telemetry_refresh() {
     FakeStreamOperations operations;
     FakeUpdateHooks hooks;
     assert(session.flight_streams.add(
-        {kcan::FeatureKind::FlightAltitude, kcan::StreamScope::Vessel,
-         "SpaceCenter", "Flight_get_MeanAltitude", 0.0f, true},
+        {kcan::FeatureKind::FlightAltitude, "SpaceCenter",
+         "Flight_get_MeanAltitude", 0.0f},
         {{42}}, operations));
     assert(session.flight_streams.add(
-        {kcan::FeatureKind::FlightSpeed, kcan::StreamScope::Vessel,
-         "SpaceCenter", "Flight_get_Speed", 0.0f, true},
+        {kcan::FeatureKind::FlightSpeed, "SpaceCenter", "Flight_get_Speed", 0.0f},
         {{43}}, operations));
     assert(session.flight_streams.add(
-        {kcan::FeatureKind::Unknown, kcan::StreamScope::Vessel,
-         "SpaceCenter", "unused", 0.0f, false},
+        {kcan::FeatureKind::Unknown, "SpaceCenter", "unused", 0.0f},
         {{44}}, operations));
     const auto bindings = kcan::telemetry_refresh_bindings(session);
     assert(bindings.size() == 2);
@@ -331,6 +330,13 @@ void test_telemetry_refresh() {
 
     assert(!kcan::process_telemetry_refresh(
         {0x12, 0x02, 0x12, 0x80}, bindings, session, operations, host, hooks));
+    auto malformed_result = failed_result;
+    malformed_result.push_back(0x80);
+    captured_now_ms = 3190;
+    assert(!kcan::process_telemetry_refresh(
+        response_with(malformed_result), bindings, session, operations,
+        host, hooks));
+    assert(captured_flight_state.load(3190).altitude_fresh);
     assert(session.flight_streams.remove_feature(
         kcan::FeatureKind::FlightAltitude, operations));
     captured_flight_state.clear_altitude();
@@ -348,12 +354,11 @@ void test_session_stream_update_processing() {
     FakeUpdateHooks hooks;
 
     assert(session.session_streams.add(
-        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-         "KRPC", "get_GameScene", 0.0f, false},
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
         {}, operations));
     assert(session.session_streams.add(
-        {kcan::FeatureKind::ActiveVessel, kcan::StreamScope::Scene,
-         "SpaceCenter", "get_ActiveVessel", 0.0f, false},
+        {kcan::FeatureKind::ActiveVessel, "SpaceCenter",
+         "get_ActiveVessel", 0.0f},
         {}, operations));
 
     const std::vector<std::uint8_t> flight_scene = {2};
@@ -392,8 +397,7 @@ void test_scene_enum_wire_values() {
     FakeStreamOperations operations;
     FakeUpdateHooks hooks;
     assert(session.session_streams.add(
-        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-         "KRPC", "get_GameScene", 0.0f, false},
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
         {}, operations));
 
     struct SceneCase {
@@ -469,12 +473,11 @@ void test_configuration_and_routing() {
 
     operations.next_stream_id = 300;
     assert(session.session_streams.add(
-        {kcan::FeatureKind::Scene, kcan::StreamScope::Scene,
-         "KRPC", "get_GameScene", 0.0f, false},
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
         {}, operations));
     assert(session.session_streams.add(
-        {kcan::FeatureKind::ActiveVessel, kcan::StreamScope::Scene,
-         "SpaceCenter", "get_ActiveVessel", 0.0f, false},
+        {kcan::FeatureKind::ActiveVessel, "SpaceCenter",
+         "get_ActiveVessel", 0.0f},
         {}, operations));
     assert(host.route(300, session) == kcan::FeatureKind::Scene);
     assert(host.route(301, session) ==
@@ -529,8 +532,7 @@ void test_registry_rollback() {
 
     const std::size_t checkpoint = registry.checkpoint();
     assert(registry.add(
-        {kcan::FeatureKind::NavballSAS, kcan::StreamScope::Vessel,
-         "SpaceCenter", "Control_get_SAS", 0.0f, false},
+        {kcan::FeatureKind::NavballSAS, "SpaceCenter", "Control_get_SAS", 0.0f},
         {}, operations));
     assert(registry.rollback(checkpoint, operations));
     assert(registry.size() == 0);

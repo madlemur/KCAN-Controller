@@ -105,11 +105,8 @@ bool dispatch_stream_update_result(
     StreamUpdateHooks& hooks) {
     std::size_t result_position = 0;
     std::uint64_t stream_id = 0;
-    std::vector<std::uint8_t> stream_value;
-    bool stream_is_null = false;
-    bool stream_error = false;
+    krpc::ProcedureResult parsed;
     bool has_result = false;
-    krpc::RpcErrorInfo error;
 
     while (result_position < result_length) {
         std::uint64_t result_key = 0;
@@ -138,57 +135,10 @@ bool dispatch_stream_update_result(
                 return false;
             }
             has_result = true;
-            std::size_t procedure_position = 0;
-            while (procedure_position < procedure_result_length) {
-                std::uint64_t procedure_key = 0;
-                if (!krpc::read_varint(
-                        procedure_result, procedure_result_length,
-                        procedure_position, procedure_key)) {
-                    std::printf("Malformed kRPC procedure result field\n");
-                    return false;
-                }
-                const std::uint32_t procedure_field =
-                    static_cast<std::uint32_t>(procedure_key >> 3);
-                const std::uint32_t procedure_wire =
-                    static_cast<std::uint32_t>(procedure_key & 7);
-                if (procedure_field == 1 && procedure_wire == 2) {
-                    stream_error = true;
-                    if (!krpc::parse_procedure_error(
-                            procedure_result, procedure_result_length, error) ||
-                        !krpc::skip_field(
-                            procedure_result, procedure_result_length,
-                            procedure_position, procedure_wire)) {
-                        std::printf("Malformed kRPC stream error\n");
-                        return false;
-                    }
-                } else if (procedure_field == 2 && procedure_wire == 2) {
-                    const std::uint8_t* bytes = nullptr;
-                    std::size_t bytes_length = 0;
-                    if (!krpc::read_bytes_field(
-                            procedure_result, procedure_result_length,
-                            procedure_position, bytes, bytes_length)) {
-                        std::printf("Malformed kRPC stream value\n");
-                        return false;
-                    }
-                    stream_value.clear();
-                    if (bytes_length != 0) {
-                        stream_value.assign(bytes, bytes + bytes_length);
-                    }
-                } else if (procedure_field == 3 && procedure_wire == 0) {
-                    std::uint64_t null_value = 0;
-                    if (!krpc::read_varint(
-                        procedure_result, procedure_result_length,
-                        procedure_position, null_value)) {
-                        std::printf("Malformed kRPC stream null flag\n");
-                        return false;
-                    }
-                    stream_is_null = null_value != 0;
-                } else if (!krpc::skip_field(
-                               procedure_result, procedure_result_length,
-                               procedure_position, procedure_wire)) {
-                    std::printf("Malformed kRPC procedure result field\n");
-                    return false;
-                }
+            if (!krpc::parse_procedure_result(
+                    procedure_result, procedure_result_length, parsed)) {
+                std::printf("Malformed kRPC procedure result\n");
+                return false;
             }
         } else if (!krpc::skip_field(
                        result, result_length, result_position, result_wire)) {
@@ -201,11 +151,11 @@ bool dispatch_stream_update_result(
         std::printf("Missing kRPC procedure result\n");
         return false;
     }
-    if (stream_error) {
+    if (parsed.has_error) {
         std::printf("kRPC stream %llu error in %s.%s: %s\n",
                     static_cast<unsigned long long>(stream_id),
-                    error.service.c_str(), error.exception.c_str(),
-                    error.description.c_str());
+                    parsed.error.service.c_str(), parsed.error.exception.c_str(),
+                    parsed.error.description.c_str());
         const FeatureKind feature = feature_host.route(stream_id, session);
         if (feature == FeatureKind::ControlNodes) {
             feature_host.handle(feature, stream_id, {}, true,
@@ -234,7 +184,7 @@ bool dispatch_stream_update_result(
         return feature_host.route(stream_id, session) == FeatureKind::Unknown;
     }
     return dispatch_stream_value(
-        stream_id, stream_value, stream_is_null,
+        stream_id, parsed.result.value, parsed.result.is_null,
         session, stream_operations, feature_host, hooks);
 }
 
@@ -301,12 +251,7 @@ bool process_telemetry_refresh(
         std::printf("Malformed telemetry refresh response\n");
         return false;
     }
-    struct Result {
-        krpc::RpcResult value;
-        krpc::RpcErrorInfo error;
-        bool failed = false;
-    };
-    std::vector<Result> results;
+    std::vector<krpc::ProcedureResult> results;
     krpc::FieldReader reader(rpc, rpc_length);
     std::uint32_t field = 0;
     std::uint32_t wire = 0;
@@ -329,17 +274,10 @@ bool process_telemetry_refresh(
                 results.size() >= bindings.size()) {
                 return false;
             }
-            std::vector<std::uint8_t> one_response;
-            krpc::append_bytes(one_response, 2, data, length);
-            std::vector<std::uint8_t> envelope;
-            krpc::append_bytes(envelope, 2, one_response);
-            Result result;
-            if (!krpc::parse_rpc_result(envelope, result.value)) {
-                if (!krpc::parse_procedure_error(data, length, result.error)) {
-                    std::printf("Malformed telemetry refresh result\n");
-                    return false;
-                }
-                result.failed = true;
+            krpc::ProcedureResult result;
+            if (!krpc::parse_procedure_result(data, length, result)) {
+                std::printf("Malformed telemetry refresh result\n");
+                return false;
             }
             results.push_back(std::move(result));
         } else if (!reader.skip(wire)) {
@@ -356,8 +294,8 @@ bool process_telemetry_refresh(
             binding.spec.feature) {
             continue;
         }
-        const Result& result = results[index];
-        if (result.failed) {
+        const krpc::ProcedureResult& result = results[index];
+        if (result.has_error) {
             std::printf("Telemetry refresh failed in %s.%s: %s\n",
                         result.error.service.c_str(),
                         result.error.exception.c_str(),
@@ -368,8 +306,8 @@ bool process_telemetry_refresh(
             }
             hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         } else if (!feature_host.handle(
-                       binding.spec.feature, binding.stream_id, result.value.value,
-                       result.value.is_null, session, stream_operations)) {
+                       binding.spec.feature, binding.stream_id, result.result.value,
+                       result.result.is_null, session, stream_operations)) {
             std::printf("Invalid telemetry refresh value for stream %llu\n",
                         static_cast<unsigned long long>(binding.stream_id));
             if (binding.spec.feature == FeatureKind::ControlNodes) {

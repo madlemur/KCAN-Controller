@@ -29,8 +29,6 @@ public:
              StreamOperations& operations,
              std::uint64_t* stream_id = nullptr,
              bool* rollback_succeeded = nullptr);
-    bool remove(std::uint64_t& stream_id,
-                StreamOperations& operations);
     bool remove_all(StreamOperations& operations);
     FeatureKind route(std::uint64_t stream_id) const;
     std::uint64_t find(FeatureKind feature) const;

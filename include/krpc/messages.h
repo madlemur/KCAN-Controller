@@ -36,6 +36,12 @@ struct RpcErrorInfo {
     std::string stack_trace;
 };
 
+struct ProcedureResult {
+    RpcResult result;
+    RpcErrorInfo error;
+    bool has_error = false;
+};
+
 bool find_nested_field(const std::vector<std::uint8_t>& message,
                        std::uint32_t field_number,
                        const std::uint8_t*& nested,
@@ -58,6 +64,10 @@ bool parse_rpc_error(const std::vector<std::uint8_t>& message,
 bool parse_procedure_error(const std::uint8_t* result,
                            std::size_t result_length,
                            RpcErrorInfo& error);
+// Merges fields into result so repeated embedded results retain earlier fields.
+bool parse_procedure_result(const std::uint8_t* data,
+                            std::size_t length,
+                            ProcedureResult& result);
 bool parse_response_id(const std::vector<std::uint8_t>& envelope,
                        std::uint64_t& response_id);
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,
