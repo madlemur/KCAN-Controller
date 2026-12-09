@@ -4,33 +4,14 @@
  */
 #include "app/resource_catalog_publisher.h"
 
+#include "app/can_publish.h"
 #include "can_controller.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <limits>
 
 namespace kcan {
 namespace app {
-
-namespace {
-constexpr std::uint32_t kPublishTimeoutMs = 100;
-
-template <typename Message, typename Publisher>
-bool enqueue(krpc::Clock& clock,
-             Publisher publisher,
-             const Message& message) {
-    const std::uint32_t started_ms = clock.now_ms();
-    while (!publisher(message)) {
-        if (clock.now_ms() - started_ms >= kPublishTimeoutMs) {
-            std::printf("Dropped CAN publish message: queue timeout\n");
-            return false;
-        }
-        clock.sleep_ms(1);
-    }
-    return true;
-}
-}  // namespace
 
 ResourceCatalogPublisher::ResourceCatalogPublisher(krpc::Clock& clock)
     : clock_(clock) {}
@@ -52,7 +33,7 @@ bool ResourceCatalogPublisher::publish(
         generation,
         static_cast<std::uint16_t>(names.size()),
     };
-    if (!enqueue(clock_, can_publish_resource_catalog, begin)) {
+    if (!enqueue_can_message(clock_, can_publish_resource_catalog, begin)) {
         return false;
     }
 
@@ -73,7 +54,7 @@ bool ResourceCatalogPublisher::publish(
                 fragment.bytes[byte] =
                     static_cast<std::uint8_t>(name[offset + byte]);
             }
-            if (!enqueue(clock_, can_publish_resource_name, fragment)) {
+            if (!enqueue_can_message(clock_, can_publish_resource_name, fragment)) {
                 return false;
             }
             offset += fragment.length;
@@ -99,7 +80,7 @@ bool ResourceCatalogPublisher::publish_snapshot(
             reading.amount,
             reading.capacity,
         };
-        if (!enqueue(clock_, can_publish_resource_value, value)) {
+        if (!enqueue_can_message(clock_, can_publish_resource_value, value)) {
             return false;
         }
     }

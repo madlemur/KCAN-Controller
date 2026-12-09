@@ -22,9 +22,7 @@ public:
         flight_scene_known = true;
         flight_scene_active = kcan::is_flight_scene(scene);
         if (!flight_scene_active) {
-            for (JoystickSlot& slot : joystick_mailbox) {
-                slot.pending = false;
-            }
+            clear_controls();
         }
     }
 
@@ -46,9 +44,7 @@ public:
         SharedLock::Guard guard(lock_);
         flight_scene_active = false;
         flight_scene_known = false;
-        for (JoystickSlot& slot : joystick_mailbox) {
-            slot.pending = false;
-        }
+        clear_controls();
     }
 
     bool scene_active() const {
@@ -137,7 +133,20 @@ private:
             --count;
             return true;
         }
+
+        void clear() {
+            head = 0;
+            tail = 0;
+            count = 0;
+        }
     };
+
+    void clear_controls() {
+        control_event_queue.clear();
+        for (JoystickSlot& slot : joystick_mailbox) {
+            slot.pending = false;
+        }
+    }
 
     mutable SharedLock lock_;
     bool flight_scene_active = false;

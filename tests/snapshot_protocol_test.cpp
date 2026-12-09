@@ -5,10 +5,12 @@
  */
 #include "kcan/protocol.h"
 #include "can/can_event_hub.h"
+#include "can/snapshot_schedule.h"
 #include "navball_module.h"
 
 #include <cassert>
 #include <cstdint>
+#include <limits>
 
 namespace {
 
@@ -147,6 +149,73 @@ void test_scene_snapshot_requires_a_known_scene() {
     assert(!event_hub.scene(scene));
 }
 
+void test_snapshot_schedule() {
+    using kcan::SnapshotGroup;
+    using kcan::SnapshotSchedule;
+    SnapshotSchedule schedule;
+    assert(!schedule.request(static_cast<SnapshotGroup>(0), 0));
+    assert(!schedule.request(static_cast<SnapshotGroup>(6), 0));
+    assert(!SnapshotSchedule::includes(0xFFFFFFFFU, static_cast<SnapshotGroup>(0)));
+    assert(schedule.take_due(200) == 0);
+
+    assert(schedule.request(SnapshotGroup::Flight, 200));
+    assert(schedule.request(SnapshotGroup::Flight, 210));
+    assert(schedule.request(SnapshotGroup::Navball, 220));
+    assert(schedule.take_due(249) == 0);
+    assert(schedule.take_due(250) == 0);
+    assert(schedule.take_due(269) == 0);
+    assert(!schedule.request(static_cast<SnapshotGroup>(6), 269));
+    const std::uint32_t first = schedule.take_due(270);
+    assert(first == 0x06U);
+    assert(SnapshotSchedule::includes(first, SnapshotGroup::Flight));
+    assert(SnapshotSchedule::includes(first, SnapshotGroup::Navball));
+    assert(!SnapshotSchedule::includes(first, SnapshotGroup::Scene));
+    assert(schedule.take_due(270) == 0);
+
+    assert(schedule.request(SnapshotGroup::Scene, 280));
+    assert(schedule.request(SnapshotGroup::Resources, 300));
+    assert(schedule.take_due(519) == 0);
+    const std::uint32_t second = schedule.take_due(520);
+    assert(second == 0x11U);
+    assert(SnapshotSchedule::includes(second, SnapshotGroup::Scene));
+    assert(SnapshotSchedule::includes(second, SnapshotGroup::Resources));
+    assert(!SnapshotSchedule::includes(second, SnapshotGroup::Flight));
+}
+
+void test_snapshot_rebroadcast_and_wraparound() {
+    using kcan::SnapshotGroup;
+    using kcan::SnapshotSchedule;
+    SnapshotSchedule schedule;
+    schedule.queue_rebroadcast(29979);
+    assert(schedule.take_due(29979) == 0);
+    assert(schedule.request(SnapshotGroup::Navball, 29980));
+    schedule.queue_rebroadcast(29999);
+    assert(schedule.take_due(29999) == 0);
+    schedule.queue_rebroadcast(30000);
+    assert(schedule.take_due(30029) == 0);
+    const std::uint32_t first = schedule.take_due(30030);
+    assert(first == 0x13U);
+    assert(SnapshotSchedule::includes(first, SnapshotGroup::Scene));
+    assert(SnapshotSchedule::includes(first, SnapshotGroup::Resources));
+    assert(SnapshotSchedule::includes(first, SnapshotGroup::Navball));
+    schedule.queue_rebroadcast(59999);
+    assert(schedule.take_due(59999) == 0);
+    schedule.queue_rebroadcast(60000);
+    const std::uint32_t second = schedule.take_due(60000);
+    assert(second == 0x11U);
+    assert(SnapshotSchedule::includes(second, SnapshotGroup::Scene));
+    assert(SnapshotSchedule::includes(second, SnapshotGroup::Resources));
+    assert(!SnapshotSchedule::includes(second, SnapshotGroup::Navball));
+
+    SnapshotSchedule wrap;
+    const std::uint32_t max = std::numeric_limits<std::uint32_t>::max();
+    assert(wrap.request(SnapshotGroup::Flight, max - 1000));
+    assert(SnapshotSchedule::includes(wrap.take_due(max - 950), SnapshotGroup::Flight));
+    assert(wrap.request(SnapshotGroup::Maneuver, max - 20));
+    assert(wrap.take_due(28) == 0);
+    assert(SnapshotSchedule::includes(wrap.take_due(29), SnapshotGroup::Maneuver));
+}
+
 }  // namespace
 
 int main() {
@@ -157,5 +226,7 @@ int main() {
     test_navball_ignores_new_frames();
     test_resource_snapshot_requests_are_coalesced();
     test_scene_snapshot_requires_a_known_scene();
+    test_snapshot_schedule();
+    test_snapshot_rebroadcast_and_wraparound();
     return 0;
 }

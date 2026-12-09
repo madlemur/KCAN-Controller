@@ -509,7 +509,8 @@ Data: 00
 Values from 10 through 255 are invalid. The controller must not process flight
 telemetry or flight controls unless the most recently decoded scene is `Flight`.
 Until a valid scene-change frame arrives, the controller should treat flight
-activity as inactive.
+activity as inactive. Pending control and joystick inputs are discarded when
+leaving Flight or when the controller loses its Wi-Fi or kRPC connection.
 
 ## Snapshot requests
 

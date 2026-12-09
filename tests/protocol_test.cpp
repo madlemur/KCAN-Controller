@@ -79,6 +79,45 @@ int main() {
         assert(!hub.publish_control(button));
     }
     {
+        kcan::CanEventHub hub;
+        hub.set_scene(kcan::Scene::Flight);
+        kcan::ControlEvent button{};
+        button.type = kcan::ControlEventType::Button;
+        button.payload.button = {42, kcan::ButtonState::Pressed, 1};
+        const kcan::JoystickEvent joystick{
+            kcan::Joystick::Rotation, 1.0f, 0.0f, 0.0f, 1};
+        for (int i = 0; i < 32; ++i) {
+            assert(hub.publish_control(button));
+        }
+        assert(!hub.publish_control(button));
+        assert(hub.publish_joystick(joystick));
+        hub.set_scene(kcan::Scene::Flight);
+        kcan::ControlEvent received{};
+        assert(hub.receive_control(received));
+        assert(received.payload.button.button_id == 42);
+        hub.set_scene(kcan::Scene::SpaceCenter);
+        hub.set_scene(kcan::Scene::Flight);
+        kcan::JoystickEvent received_joystick{};
+        assert(!hub.receive_control(received));
+        assert(!hub.receive_joystick(received_joystick));
+        assert(hub.publish_control(button));
+        kcan::ControlEvent action{};
+        action.type = kcan::ControlEventType::ActionGroup;
+        action.payload.action_group = {10, kcan::ButtonState::Pressed, 2};
+        assert(hub.publish_control(action));
+        assert(hub.publish_joystick(joystick));
+        hub.clear_scene_state();
+        hub.set_scene(kcan::Scene::Flight);
+        assert(!hub.receive_control(received));
+        assert(!hub.receive_joystick(received_joystick));
+        for (int i = 0; i < 32; ++i) {
+            assert(hub.publish_control(button));
+        }
+        assert(!hub.publish_control(button));
+        assert(hub.receive_control(received));
+        assert(received.payload.button.sequence == 1);
+    }
+    {
         kcan::Frame frame = {};
 
         assert(kcan::encode_scene_change(

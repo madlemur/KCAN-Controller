@@ -14,6 +14,7 @@
 #include "can/can_tx.h"
 #include "can/can_rx.h"
 #include "can/can_event_hub.h"
+#include "can/snapshot_schedule.h"
 #include "mcp2515/mcp2515.h"
 #include "pico/stdlib.h"
 #include "pico/util/queue.h"
@@ -86,16 +87,9 @@ void transmit_protocol_frame(MCP2515& can,
 }
 
 constexpr std::uint32_t kStatusPeriodMs = 1000;
-constexpr std::uint32_t kRebroadcastPeriodMs = 30000;
-constexpr std::uint32_t kSnapshotSettleMs = 50;
-constexpr std::uint32_t kSnapshotReplyGapMs = 250;
 constexpr std::uint32_t kUnsupportedLogPeriodMs = 1000;
 
-constexpr std::uint32_t group_bit(kcan::SnapshotGroup group) {
-    return 1U << (static_cast<std::uint32_t>(group) - 1U);
-}
-
-kcan::ControllerStatus current_controller_status() {
+kcan::ControllerStatus current_controller_status(bool scene_known) {
     const bool wifi_connected =
         controller_wifi_connected.load(std::memory_order_acquire);
     const bool krpc_connected =
@@ -103,7 +97,7 @@ kcan::ControllerStatus current_controller_status() {
     return {
         wifi_connected,
         krpc_connected,
-        wifi_connected && krpc_connected && event_hub.scene_known(),
+        wifi_connected && krpc_connected && scene_known,
     };
 }
 
@@ -120,7 +114,7 @@ public:
             const std::uint32_t now_ms = current_time_ms();
             send_controller_status(now_ms);
             send_periodic_signals(now_ms);
-            queue_rebroadcast(now_ms);
+            snapshot_schedule_.queue_rebroadcast(now_ms);
             send_snapshot_replies(now_ms);
             receive_frames(now_ms);
             sleep_ms(1);
@@ -149,10 +143,7 @@ private:
                     !controller_krpc_connected.load(std::memory_order_acquire)) {
                     continue;
                 }
-                event_hub.set_scene(message.payload.scene);
-                if (!kcan::is_flight_scene(message.payload.scene)) {
-                    flight_state.clear();
-                }
+                apply_scene(message.payload.scene);
             }
             if (!kcan::encode_queued_tx(message, frame)) {
                 std::printf("Rejected invalid message from Core 0\n");
@@ -169,7 +160,8 @@ private:
         last_status_ms_ = now_ms;
         kcan::Frame frame = {};
         send_or_stop(
-            kcan::encode_controller_status(current_controller_status(), frame),
+            kcan::encode_controller_status(
+                current_controller_status(event_hub.scene_known()), frame),
             frame, "Failed to encode controller status",
             "Failed to send controller status");
     }
@@ -191,32 +183,19 @@ private:
         }
     }
 
-    // Safety net for modules that missed an event-driven broadcast and
-    // cannot ask: replay scene state and the resource catalog slowly.
-    void queue_rebroadcast(std::uint32_t now_ms) {
-        if (now_ms - last_rebroadcast_ms_ < kRebroadcastPeriodMs) {
-            return;
-        }
-        last_rebroadcast_ms_ = now_ms;
-        pending_groups_ |= group_bit(kcan::SnapshotGroup::Scene) |
-                           group_bit(kcan::SnapshotGroup::Resources);
-    }
-
     void send_snapshot_replies(std::uint32_t now_ms) {
-        if (pending_groups_ == 0 ||
-            now_ms - last_snapshot_request_ms_ < kSnapshotSettleMs ||
-            now_ms - last_snapshot_reply_ms_ < kSnapshotReplyGapMs) {
+        const std::uint32_t groups = snapshot_schedule_.take_due(now_ms);
+        if (groups == 0) {
             return;
         }
-        last_snapshot_reply_ms_ = now_ms;
-        const std::uint32_t groups = pending_groups_;
-        pending_groups_ = 0;
 
-        if ((groups & group_bit(kcan::SnapshotGroup::Scene)) != 0) {
+        if (kcan::SnapshotSchedule::includes(groups, kcan::SnapshotGroup::Scene)) {
             kcan::Frame frame = {};
-            const kcan::ControllerStatus status = current_controller_status();
-            kcan::Scene scene;
-            if (status.scene_known && event_hub.scene(scene)) {
+            kcan::Scene scene{};
+            const bool scene_known = event_hub.scene(scene);
+            const kcan::ControllerStatus status =
+                current_controller_status(scene_known);
+            if (status.scene_known) {
                 send_or_stop(
                     kcan::encode_scene_change({scene}, frame), frame,
                     "Failed to encode snapshot scene",
@@ -234,7 +213,7 @@ private:
         for (const kcan::SnapshotGroup group :
              {kcan::SnapshotGroup::Navball, kcan::SnapshotGroup::Flight,
               kcan::SnapshotGroup::Maneuver}) {
-            if ((groups & group_bit(group)) == 0) {
+            if (!kcan::SnapshotSchedule::includes(groups, group)) {
                 continue;
             }
             const bool encoded = kcan::PeriodicSignalSender::send_group(
@@ -247,7 +226,7 @@ private:
             }
         }
 
-        if ((groups & group_bit(kcan::SnapshotGroup::Resources)) != 0) {
+        if (kcan::SnapshotSchedule::includes(groups, kcan::SnapshotGroup::Resources)) {
             event_hub.request_resource_snapshot();
         }
     }
@@ -283,8 +262,10 @@ private:
                 handle_scene_change(dispatch.payload.scene_change.scene);
                 break;
             case kcan::RxKind::SnapshotRequest:
-                queue_snapshot_request(
-                    dispatch.payload.snapshot_request.group, now_ms);
+                if (!snapshot_schedule_.request(
+                        dispatch.payload.snapshot_request.group, now_ms)) {
+                    std::printf("Received invalid snapshot request group\n");
+                }
                 break;
             case kcan::RxKind::Button: {
                 kcan::ControlEvent event{};
@@ -328,24 +309,18 @@ private:
         }
     }
 
-    void handle_scene_change(kcan::Scene scene) {
+    void apply_scene(kcan::Scene scene) {
         event_hub.set_scene(scene);
         if (!kcan::is_flight_scene(scene)) {
             flight_state.clear();
         }
+    }
+
+    void handle_scene_change(kcan::Scene scene) {
+        apply_scene(scene);
         std::printf("Scene changed: %u, flight active: %s\n",
                     static_cast<unsigned>(scene),
                     event_hub.scene_active() ? "yes" : "no");
-    }
-
-    void queue_snapshot_request(kcan::SnapshotGroup group,
-                                std::uint32_t now_ms) {
-        const std::uint16_t value = static_cast<std::uint16_t>(group);
-        if (!kcan::is_valid_snapshot_group(value)) {
-            return;
-        }
-        pending_groups_ |= group_bit(group);
-        last_snapshot_request_ms_ = now_ms;
     }
 
     void publish_control(const kcan::ControlEvent& event, const char* what) {
@@ -365,11 +340,8 @@ private:
 
     MCP2515& can_;
     kcan::PeriodicSignalSender signal_sender_;
-    std::uint32_t pending_groups_ = 0;
+    kcan::SnapshotSchedule snapshot_schedule_;
     std::uint32_t last_status_ms_ = 0;
-    std::uint32_t last_rebroadcast_ms_ = 0;
-    std::uint32_t last_snapshot_reply_ms_ = 0;
-    std::uint32_t last_snapshot_request_ms_ = 0;
     std::uint32_t last_unsupported_log_ms_ = 0;
 };
 

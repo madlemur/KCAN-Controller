@@ -102,6 +102,15 @@ void test_scene_changes() {
         hub.publish_joystick({kcan::Joystick::Rotation, 1, 0, 0, 1});
         kcan::JoystickEvent event{};
         hub.receive_joystick(event);
+        kcan::ControlEvent button{};
+        button.type = kcan::ControlEventType::Button;
+        button.payload.button = {42, kcan::ButtonState::Pressed, 1};
+        hub.publish_control(button);
+        kcan::ControlEvent received{};
+        if (hub.receive_control(received)) {
+            CHECK(received.type == kcan::ControlEventType::Button);
+            CHECK(received.payload.button.button_id == 42);
+        }
     } while (!done.load(std::memory_order_acquire));
     producer.join();
 }

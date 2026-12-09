@@ -4,6 +4,7 @@
  */
 #include "app/pico_stream_update_hooks.h"
 
+#include "app/can_publish.h"
 #include "can_controller.h"
 #include "krpc/wire.h"
 #include "session/vessel_stream_configurator.h"
@@ -13,27 +14,6 @@
 
 namespace kcan {
 namespace app {
-
-namespace {
-
-constexpr std::uint32_t kCanPublishTimeoutMs = 100;
-
-template <typename Message, typename Publisher>
-void enqueue_can_message(
-    krpc::Clock& clock,
-    Publisher publisher,
-    const Message& message) {
-    const std::uint32_t started_ms = clock.now_ms();
-    while (!publisher(message)) {
-        if (clock.now_ms() - started_ms >= kCanPublishTimeoutMs) {
-            std::printf("Dropped CAN publish message: queue timeout\n");
-            return;
-        }
-        clock.sleep_ms(1);
-    }
-}
-
-}  // namespace
 
 PicoStreamUpdateHooks::PicoStreamUpdateHooks(
     krpc::Clock& clock,
