@@ -34,14 +34,16 @@ direct assignment, and duplicate selections are allowed.
 
 The target uses a classic ESP32, a HiLetGo MAX7219 eight-digit SPI display,
 and the EC Buying B0C1C6LKDB four-character 14-segment I2C display. The first
-row shows ground altitude (`AGL`). Demo mode is enabled by default and shows
-the fixed example **123.45 metres** without CAN. Live mode uses an SN65HVD230
-CAN transceiver and shows the controller's AGL telemetry.
+row initially shows ground altitude (`AGL`). Demo mode is enabled by default;
+it cycles through all ten legends every five seconds and updates sample values
+every 100 ms without CAN. Other connected numeric rows cycle through subsequent
+selections. Live mode uses an SN65HVD230 CAN transceiver and shows the
+controller's AGL telemetry.
 
-The legend encoder supports only `AGL ` for now. Rotary encoders and unit
-indicators remain to be implemented. **Live values automatically scale between
-metres and kilometres, but their unit is not displayed**. Do not rely on the
-live display for interpreting altitude until unit indicators are implemented.
+Rotary encoders and unit indicators remain to be implemented. **Live values
+automatically scale between metres and kilometres, but their unit is not
+displayed**. Do not rely on the live display for interpreting altitude until
+unit indicators are implemented.
 The firmware has not yet been verified on physical devices.
 
 From the repository root:
@@ -65,8 +67,9 @@ configured for cache-disabled operation.
 Connect the ESP32 SPI outputs to the numeric board's DIN, CLK and CS. The
 MAX7219 count defaults to one. To use up to four chained numeric boards, set
 the count to match, connect each DOUT to the next DIN, and share CLK and CS.
-The first board is row 0 (AGL); subsequent rows show orbital speed, surface
-speed, and mission time. Only row 0 has a legend. Digit register 1 is assumed
+The first board is row 0; in live mode it shows AGL and subsequent rows show
+orbital speed, surface speed, and mission time. Only row 0 has a legend.
+Digit register 1 is assumed
 to be the rightmost digit on each board; verify its pinout and ordering.
 Power the MAX7219 board from a suitably sized 5 V supply and share ground
 with the ESP32. A 5 V-powered MAX7219 does not guarantee a 3.3 V high input:

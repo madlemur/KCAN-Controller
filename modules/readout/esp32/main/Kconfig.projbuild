@@ -4,8 +4,8 @@ menu "KCAN Readout hardware"
         bool "Run readout demo without CAN"
         default y
         help
-            Show a fixed 123.45 m ground-altitude example without initializing
-            CAN. Disable this option to receive live telemetry.
+            Cycle through the readout legends with changing sample values
+            without initializing CAN. Disable to receive live telemetry.
 
     config KCAN_READOUT_DISPLAY_COUNT
         int "Number of chained MAX7219 displays"

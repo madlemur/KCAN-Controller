@@ -5,6 +5,7 @@
 #include "readout_module.h"
 #include "max7219.h"
 #include "legend.h"
+#include "demo.h"
 
 #include <cassert>
 #include <cstring>
@@ -209,8 +210,36 @@ int main() {
     assert(encode_legend(rows[0].label, legend));
     const std::uint8_t agl[] = {0, 0xf7, 0, 0xbd, 0, 0x38, 0, 0, 0};
     assert(std::memcmp(legend, agl, sizeof(legend)) == 0);
-    const char unsupported[5] = "ORBT";
+    const char orbit[5] = "ORBT";
+    assert(encode_legend(orbit, legend));
+    const std::uint8_t orbit_glyphs[] = {0, 0x3f, 0, 0xf3, 0x20,
+                                         0x8f, 0x12, 0x01, 0x12};
+    assert(std::memcmp(legend, orbit_glyphs, sizeof(legend)) == 0);
+    const char unsupported[5] = "Z   ";
     assert(!encode_legend(unsupported, legend));
+
+    ReadoutModule demo;
+    const char* labels[] = {"AGL ", "ORBT", "SURF", "MET ", "AP  ",
+                            "PE  ", "TSPD", "NODE", "ASL ", "DIST"};
+    for (std::size_t i = 0; i < kcan::kReadoutValueCount; ++i) {
+        const auto elapsed = static_cast<std::uint32_t>(i * 5000);
+        assert(update_readout_demo(demo, elapsed, elapsed));
+        for (std::size_t j = 0; j < ReadoutModule::kRows; ++j) {
+            assert(demo.row(j, elapsed, row));
+            assert(row.state == ReadoutState::Available);
+            assert(std::strcmp(row.label, labels[(i + j) % kcan::kReadoutValueCount]) == 0);
+            assert(encode_legend(row.label, legend));
+        }
+    }
+    assert(update_readout_demo(demo, 0, 0xfffffff0U));
+    assert(demo.row(0, 0xfffffff0U, row));
+    char initial_digits[sizeof(row.digits)];
+    std::memcpy(initial_digits, row.digits, sizeof(initial_digits));
+    assert(update_readout_demo(demo, 100, 84));
+    assert(demo.row(0, 84, row));
+    assert(std::strcmp(row.digits, initial_digits) != 0);
+    assert(update_readout_demo(demo, 50000, 50000));
+    assert(demo.selection(0) == ReadoutValue::GroundAltitude);
 
     int attempts = 0;
     int waits = 0;

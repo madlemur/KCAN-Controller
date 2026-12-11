@@ -6,6 +6,9 @@
 #include "legend.h"
 #include "readout_module.h"
 #include "twai_transport.h"
+#ifdef CONFIG_KCAN_READOUT_DEMO_MODE
+#include "demo.h"
+#endif
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -241,10 +244,13 @@ extern "C" void app_main() {
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
     start_can();
 #else
-    ESP_LOGI(kTag, "Demo mode: AGL 123.45 m (no CAN)");
+    ESP_LOGI(kTag, "Demo mode: cycling legends and values (no CAN)");
 #endif
 
     kcan::modules::ReadoutModule module;
+#ifdef CONFIG_KCAN_READOUT_DEMO_MODE
+    const std::uint32_t demo_start = now_ms();
+#endif
     std::uint32_t last_display = now_ms() - kDisplayPeriodMs;
     for (;;) {
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
@@ -268,8 +274,10 @@ extern "C" void app_main() {
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
             service_can();
 #else
-            if (!module.update(kcan::modules::ReadoutValue::GroundAltitude,
-                               123.45, now)) abort();
+            if (!kcan::modules::update_readout_demo(module, now - demo_start, now)) {
+                ESP_LOGE(kTag, "Demo update failed");
+                abort();
+            }
 #endif
             kcan::modules::ReadoutRow rows[kcan::modules::ReadoutModule::kRows];
             for (std::size_t i = 0; i < kcan::modules::ReadoutModule::kRows; ++i) {
