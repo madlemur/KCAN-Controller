@@ -19,6 +19,7 @@ idf_component_register(
         esp_driver_spi
         esp_driver_gpio
         esp_common
+        esp_psram
         heap
         esp_lcd_spd2010
         freertos

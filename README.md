@@ -57,6 +57,9 @@ The scene-status frame is both the scene announcement and the controller
 heartbeat. This wire format is incompatible with the earlier separate scene
 and controller-status frames: update the controller and modules together.
 
+The ESP32 module targets use ESP-IDF minimal builds and do not include Wi-Fi
+or Bluetooth components. The controller's Wi-Fi connection is unaffected.
+
 ## Requirements
 
 - Raspberry Pi Pico SDK 2.3.1
