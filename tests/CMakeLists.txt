@@ -120,6 +120,7 @@ add_executable(kcan_readout_test
     readout_module_test.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/readout_module.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/max7219.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../modules/readout/legend.cpp
 )
 target_include_directories(kcan_readout_test PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../include

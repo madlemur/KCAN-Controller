@@ -4,6 +4,7 @@
  */
 #include "readout_module.h"
 #include "max7219.h"
+#include "legend.h"
 
 #include <cassert>
 #include <cstring>
@@ -186,7 +187,52 @@ int main() {
     assert(!max7219_digit_command(rows, 8, command));
     rows[1].digits[7] = '?';
     assert(!max7219_digit_command(rows, 0, command));
-    max7219_broadcast_command(0x0b, 7, command);
+    assert(max7219_broadcast_command(0x0b, 7, command));
     const std::uint8_t broadcast[] = {0x0b, 7, 0x0b, 7, 0x0b, 7, 0x0b, 7};
     assert(std::memcmp(command, broadcast, sizeof(command)) == 0);
+
+    assert(display_module.update(ReadoutValue::GroundAltitude, 123.45, 4000));
+    assert(display_module.update(ReadoutValue::OrbitalSpeed, 42, 4000));
+    assert(display_module.row(0, 4000, rows[0]));
+    assert(display_module.row(1, 4000, rows[1]));
+    assert(max7219_digit_command(rows, 2, command, 1));
+    assert(command[0] == 3 && command[1] == (0x80 | 3));
+    assert(max7219_digit_command(rows, 2, command, 2));
+    assert(command[0] == 3 && command[1] == (0x80 | 2));
+    assert(command[2] == 3 && command[3] == (0x80 | 3));
+    assert(max7219_broadcast_command(0x0a, 3, command, 1));
+    assert(command[0] == 0x0a && command[1] == 3);
+    assert(!max7219_digit_command(rows, 0, command, 0));
+    assert(!max7219_broadcast_command(0, 0, command, 5));
+
+    std::uint8_t legend[kLegendBytes];
+    assert(encode_legend(rows[0].label, legend));
+    const std::uint8_t agl[] = {0, 0xf7, 0, 0xbd, 0, 0x38, 0, 0, 0};
+    assert(std::memcmp(legend, agl, sizeof(legend)) == 0);
+    const char unsupported[5] = "ORBT";
+    assert(!encode_legend(unsupported, legend));
+
+    int attempts = 0;
+    int waits = 0;
+    const auto wait = [&waits](std::uint32_t ms) {
+        assert(ms == 1500);
+        ++waits;
+    };
+    assert(retry_legend_init([&attempts](int number) {
+        assert(number == ++attempts);
+        return 0;
+    }, wait) == 0);
+    assert(attempts == 1 && waits == 0);
+    attempts = waits = 0;
+    assert(retry_legend_init([&attempts](int number) {
+        assert(number == ++attempts);
+        return attempts == 2 ? 0 : 7;
+    }, wait) == 0);
+    assert(attempts == 2 && waits == 1);
+    attempts = waits = 0;
+    assert(retry_legend_init([&attempts](int number) {
+        assert(number == ++attempts);
+        return 7;
+    }, wait) == 7);
+    assert(attempts == 3 && waits == 2);
 }

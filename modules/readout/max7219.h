@@ -15,8 +15,10 @@ namespace kcan::modules {
 constexpr std::size_t kMax7219ChainBytes = ReadoutModule::kRows * 2;
 bool max7219_digit_command(const ReadoutRow (&rows)[ReadoutModule::kRows],
                            std::size_t digit,
-                           std::uint8_t (&command)[kMax7219ChainBytes]);
-void max7219_broadcast_command(std::uint8_t address, std::uint8_t value,
-                               std::uint8_t (&command)[kMax7219ChainBytes]);
+                           std::uint8_t (&command)[kMax7219ChainBytes],
+                           std::size_t count = ReadoutModule::kRows);
+bool max7219_broadcast_command(std::uint8_t address, std::uint8_t value,
+                               std::uint8_t (&command)[kMax7219ChainBytes],
+                               std::size_t count = ReadoutModule::kRows);
 
 }  // namespace kcan::modules

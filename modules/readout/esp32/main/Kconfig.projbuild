@@ -1,5 +1,17 @@
 menu "KCAN Readout hardware"
 
+    config KCAN_READOUT_DEMO_MODE
+        bool "Run readout demo without CAN"
+        default y
+        help
+            Show a fixed 123.45 m ground-altitude example without initializing
+            CAN. Disable this option to receive live telemetry.
+
+    config KCAN_READOUT_DISPLAY_COUNT
+        int "Number of chained MAX7219 displays"
+        range 1 4
+        default 1
+
     config KCAN_READOUT_SPI_MOSI_GPIO
         int "MAX7219 DIN GPIO"
         default -1
@@ -14,6 +26,24 @@ menu "KCAN Readout hardware"
 
     config KCAN_READOUT_INTENSITY
         int "MAX7219 intensity (0-15)"
+        range 0 15
+        default 3
+
+    config KCAN_READOUT_I2C_SDA_GPIO
+        int "Legend SDA GPIO"
+        default -1
+
+    config KCAN_READOUT_I2C_SCL_GPIO
+        int "Legend SCL GPIO"
+        default -1
+
+    config KCAN_READOUT_LEGEND_ADDRESS
+        hex "Legend I2C address"
+        range 0x70 0x77
+        default 0x70
+
+    config KCAN_READOUT_LEGEND_INTENSITY
+        int "Legend intensity (0-15)"
         range 0 15
         default 3
 

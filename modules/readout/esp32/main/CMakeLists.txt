@@ -7,6 +7,7 @@ idf_component_register(
         "${KCAN_ROOT}/modules/esp32/twai_transport.cpp"
         "${READOUT_MODULE}/readout_module.cpp"
         "${READOUT_MODULE}/max7219.cpp"
+        "${READOUT_MODULE}/legend.cpp"
     INCLUDE_DIRS
         "${READOUT_MODULE}"
         "${KCAN_ROOT}/include"
@@ -14,6 +15,7 @@ idf_component_register(
     REQUIRES
         esp_driver_twai
         esp_driver_gpio
+        esp_driver_i2c
         esp_driver_spi
         esp_timer
         freertos

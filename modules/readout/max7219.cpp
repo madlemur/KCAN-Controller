@@ -8,10 +8,11 @@ namespace kcan::modules {
 
 bool max7219_digit_command(const ReadoutRow (&rows)[ReadoutModule::kRows],
                            std::size_t digit,
-                           std::uint8_t (&command)[kMax7219ChainBytes]) {
-    if (digit >= 8) return false;
-    for (std::size_t slot = 0; slot < ReadoutModule::kRows; ++slot) {
-        const ReadoutRow& row = rows[ReadoutModule::kRows - 1 - slot];
+                           std::uint8_t (&command)[kMax7219ChainBytes],
+                           std::size_t count) {
+    if (digit >= 8 || count == 0 || count > ReadoutModule::kRows) return false;
+    for (std::size_t slot = 0; slot < count; ++slot) {
+        const ReadoutRow& row = rows[count - 1 - slot];
         const std::size_t position = 7 - digit;
         std::uint8_t value = 0x0f;  // Code B blank.
         if (row.state == ReadoutState::Overflow) {
@@ -35,12 +36,15 @@ bool max7219_digit_command(const ReadoutRow (&rows)[ReadoutModule::kRows],
     return true;
 }
 
-void max7219_broadcast_command(std::uint8_t address, std::uint8_t value,
-                               std::uint8_t (&command)[kMax7219ChainBytes]) {
-    for (std::size_t slot = 0; slot < ReadoutModule::kRows; ++slot) {
+bool max7219_broadcast_command(std::uint8_t address, std::uint8_t value,
+                               std::uint8_t (&command)[kMax7219ChainBytes],
+                               std::size_t count) {
+    if (count == 0 || count > ReadoutModule::kRows) return false;
+    for (std::size_t slot = 0; slot < count; ++slot) {
         command[slot * 2] = address;
         command[slot * 2 + 1] = value;
     }
+    return true;
 }
 
 }  // namespace kcan::modules

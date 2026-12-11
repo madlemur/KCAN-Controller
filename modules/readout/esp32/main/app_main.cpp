@@ -1,12 +1,14 @@
 /*
- * ESP32 CAN receiver and MAX7219 display chain for the readout module.
+ * ESP32 readout with MAX7219 numeric and I2C alphanumeric displays.
  * SPDX-License-Identifier: GPL-3.0-only
  */
 #include "max7219.h"
+#include "legend.h"
 #include "readout_module.h"
 #include "twai_transport.h"
 
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -20,8 +22,11 @@ namespace {
 
 constexpr char kTag[] = "kcan_readout";
 constexpr std::uint32_t kDisplayPeriodMs = 100;
+constexpr std::size_t kDisplayCount = CONFIG_KCAN_READOUT_DISPLAY_COUNT;
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
 constexpr TickType_t kReceiveWait = pdMS_TO_TICKS(20);
 kcan::esp32::TwaiTransport can;
+#endif
 
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
@@ -30,20 +35,29 @@ std::uint32_t now_ms() {
 void validate_pins() {
     const int pins[] = {
         CONFIG_KCAN_READOUT_SPI_MOSI_GPIO, CONFIG_KCAN_READOUT_SPI_CLOCK_GPIO,
-        CONFIG_KCAN_READOUT_SPI_CS_GPIO, CONFIG_KCAN_READOUT_CAN_TX_GPIO,
+        CONFIG_KCAN_READOUT_SPI_CS_GPIO, CONFIG_KCAN_READOUT_I2C_SDA_GPIO,
+        CONFIG_KCAN_READOUT_I2C_SCL_GPIO,
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
+        CONFIG_KCAN_READOUT_CAN_TX_GPIO,
         CONFIG_KCAN_READOUT_CAN_RX_GPIO,
+#endif
     };
     for (std::size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); ++i) {
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
+        const bool input_only = i == 6;
+#else
+        const bool input_only = false;
+#endif
         const bool valid = pins[i] >= 0 && pins[i] < GPIO_PIN_COUNT &&
-            (i == 4 ? GPIO_IS_VALID_GPIO(pins[i])
-                    : GPIO_IS_VALID_OUTPUT_GPIO(pins[i]));
+            (input_only ? GPIO_IS_VALID_GPIO(pins[i])
+                        : GPIO_IS_VALID_OUTPUT_GPIO(pins[i]));
         if (!valid) {
-            ESP_LOGE(kTag, "Set valid SPI and CAN GPIOs in menuconfig");
+            ESP_LOGE(kTag, "Set valid SPI, I2C and (in live mode) CAN GPIOs");
             abort();
         }
         for (std::size_t j = 0; j < i; ++j) {
             if (pins[i] == pins[j]) {
-                ESP_LOGE(kTag, "SPI and CAN GPIOs must be distinct");
+                ESP_LOGE(kTag, "SPI, I2C and CAN GPIOs must be distinct");
                 abort();
             }
         }
@@ -97,7 +111,8 @@ public:
         const kcan::modules::ReadoutRow (&rows)[kcan::modules::ReadoutModule::kRows]) {
         for (std::size_t digit = 0; digit < 8; ++digit) {
             std::uint8_t command[kcan::modules::kMax7219ChainBytes];
-            if (!kcan::modules::max7219_digit_command(rows, digit, command)) {
+            if (!kcan::modules::max7219_digit_command(rows, digit, command,
+                                                       kDisplayCount)) {
                 return ESP_ERR_INVALID_ARG;
             }
             const esp_err_t result = transmit(command);
@@ -109,20 +124,92 @@ public:
 private:
     esp_err_t transmit(const std::uint8_t (&command)[kcan::modules::kMax7219ChainBytes]) {
         spi_transaction_t transaction{};
-        transaction.length = sizeof(command) * 8;
+        transaction.length = kDisplayCount * 2 * 8;
         transaction.tx_buffer = command;
         return spi_device_polling_transmit(device_, &transaction);
     }
 
     esp_err_t broadcast(std::uint8_t address, std::uint8_t value) {
         std::uint8_t command[kcan::modules::kMax7219ChainBytes];
-        kcan::modules::max7219_broadcast_command(address, value, command);
+        if (!kcan::modules::max7219_broadcast_command(address, value, command,
+                                                      kDisplayCount)) {
+            return ESP_ERR_INVALID_ARG;
+        }
         return transmit(command);
     }
 
     spi_device_handle_t device_ = nullptr;
 };
 
+class LegendDisplay {
+public:
+    esp_err_t setup() {
+        i2c_master_bus_config_t bus_config{};
+        bus_config.i2c_port = I2C_NUM_0;
+        bus_config.sda_io_num = static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_I2C_SDA_GPIO);
+        bus_config.scl_io_num = static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_I2C_SCL_GPIO);
+        bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
+        bus_config.glitch_ignore_cnt = 7;
+        bus_config.flags.enable_internal_pullup = true;
+        i2c_master_bus_handle_t bus = nullptr;
+        esp_err_t result = i2c_new_master_bus(&bus_config, &bus);
+        if (result != ESP_OK) return result;
+
+        i2c_device_config_t config{};
+        config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+        config.device_address = CONFIG_KCAN_READOUT_LEGEND_ADDRESS;
+        config.scl_speed_hz = 100000;
+        result = i2c_master_bus_add_device(bus, &config, &device_);
+        return result;
+    }
+
+    esp_err_t init() {
+        const std::uint8_t commands[] = {
+            0x21, 0x80,
+            static_cast<std::uint8_t>(0xe0 | CONFIG_KCAN_READOUT_LEGEND_INTENSITY),
+        };
+        for (const std::uint8_t command : commands) {
+            const esp_err_t result = i2c_master_transmit(device_, &command, 1, 100);
+            if (result != ESP_OK) return result;
+        }
+        const std::uint8_t clear[17]{};
+        const esp_err_t result = i2c_master_transmit(device_, clear, sizeof(clear), 100);
+        if (result != ESP_OK) return result;
+        const std::uint8_t enable = 0x81;
+        return i2c_master_transmit(device_, &enable, 1, 100);
+    }
+
+    esp_err_t present(const kcan::modules::ReadoutRow& row) {
+        std::uint8_t data[kcan::modules::kLegendBytes];
+        if (!kcan::modules::encode_legend(row.label, data)) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        return i2c_master_transmit(device_, data, sizeof(data), 100);
+    }
+
+private:
+    i2c_master_dev_handle_t device_ = nullptr;
+};
+
+bool connect_legend(LegendDisplay& legend) {
+    const int result = kcan::modules::retry_legend_init(
+        [&legend](int attempt) {
+            const esp_err_t error = legend.init();
+            if (error != ESP_OK) {
+                ESP_LOGE(kTag, "Legend initialization attempt %d failed: %s",
+                         attempt, esp_err_to_name(error));
+            }
+            return error;
+        },
+        [](std::uint32_t delay_ms) { vTaskDelay(pdMS_TO_TICKS(delay_ms)); });
+    if (result != ESP_OK) {
+        ESP_LOGE(kTag, "Legend unavailable; readout stopped. Reset to retry.");
+        return false;
+    }
+    return true;
+}
+
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
 void start_can() {
     ESP_ERROR_CHECK(can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_TX_GPIO),
@@ -135,6 +222,7 @@ void service_can() {
     ESP_ERROR_CHECK(can.recover(status.state));
     can.report_errors(kTag);
 }
+#endif
 
 }  // namespace
 
@@ -142,11 +230,24 @@ extern "C" void app_main() {
     validate_pins();
     Max7219Display display;
     ESP_ERROR_CHECK(display.init());
+    LegendDisplay legend;
+    const esp_err_t legend_setup = legend.setup();
+    if (legend_setup != ESP_OK) {
+        ESP_LOGE(kTag, "Legend I2C setup failed: %s; readout stopped",
+                 esp_err_to_name(legend_setup));
+        return;
+    }
+    if (!connect_legend(legend)) return;
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
     start_can();
+#else
+    ESP_LOGI(kTag, "Demo mode: AGL 123.45 m (no CAN)");
+#endif
 
     kcan::modules::ReadoutModule module;
     std::uint32_t last_display = now_ms() - kDisplayPeriodMs;
     for (;;) {
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
         kcan::esp32::ReceivedFrame received{};
         const esp_err_t result = can.receive(received, kReceiveWait);
         if (result == ESP_OK) {
@@ -157,11 +258,19 @@ extern "C" void app_main() {
             ESP_LOGE(kTag, "CAN receive failed: %s", esp_err_to_name(result));
             vTaskDelay(pdMS_TO_TICKS(20));
         }
+#else
+        vTaskDelay(pdMS_TO_TICKS(20));
+#endif
 
         const std::uint32_t now = now_ms();
         if (now - last_display >= kDisplayPeriodMs) {
             last_display = now;
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
             service_can();
+#else
+            if (!module.update(kcan::modules::ReadoutValue::GroundAltitude,
+                               123.45, now)) abort();
+#endif
             kcan::modules::ReadoutRow rows[kcan::modules::ReadoutModule::kRows];
             for (std::size_t i = 0; i < kcan::modules::ReadoutModule::kRows; ++i) {
                 if (!module.row(i, now, rows[i])) abort();
@@ -170,6 +279,20 @@ extern "C" void app_main() {
             if (display_result != ESP_OK) {
                 ESP_LOGE(kTag, "Display update failed: %s",
                          esp_err_to_name(display_result));
+            }
+            const esp_err_t legend_result = legend.present(rows[0]);
+            if (legend_result != ESP_OK) {
+                ESP_LOGE(kTag, "Legend update failed: %s",
+                         esp_err_to_name(legend_result));
+                if (!connect_legend(legend)) {
+                    kcan::modules::ReadoutRow blank[kcan::modules::ReadoutModule::kRows];
+                    const esp_err_t blank_result = display.present(blank);
+                    if (blank_result != ESP_OK) {
+                        ESP_LOGE(kTag, "Failed to blank displays: %s",
+                                 esp_err_to_name(blank_result));
+                    }
+                    return;
+                }
             }
         }
     }
