@@ -34,6 +34,7 @@ namespace {
 
 class FakeStreamOperations final : public kcan::StreamOperations {
 public:
+    /// Records a stream and assigns an ID, unless its procedure is set to fail once.
     bool add_stream(
         const char* service, const char* procedure,
         const std::vector<std::vector<std::uint8_t>>& arguments,
@@ -49,11 +50,13 @@ public:
         return true;
     }
 
+    /// Records a stream removal and reports success.
     bool remove_stream(std::uint64_t stream_id) override {
         removed.push_back(stream_id);
         return true;
     }
 
+    /// Accepts any requested rate without recording it.
     bool set_stream_rate(std::uint64_t, float) override {
         return true;
     }
@@ -68,11 +71,13 @@ public:
 
 class FakeUpdateHooks final : public kcan::StreamUpdateHooks {
 public:
+    /// Records the published scene and reports success.
     bool publish_scene_change(std::uint32_t scene) override {
         published_scenes.push_back(scene);
         return true;
     }
 
+    /// Counts the clear and removes vessel streams, asserting successful removal.
     void clear_vessel_streams(
         kcan::VesselSession& session,
         kcan::StreamOperations& operations) override {
@@ -80,6 +85,7 @@ public:
         assert(session.remove_vessel_streams(operations));
     }
 
+    /// Records the vessel and marks its flight streams configured.
     bool configure_vessel(
         kcan::VesselSession& session,
         std::uint64_t vessel_id,
@@ -90,6 +96,7 @@ public:
         return true;
     }
 
+    /// Records the invalidated feature and clears captured altitude or speed.
     void invalidate_feature(kcan::FeatureKind feature,
                             kcan::VesselSession&,
                             kcan::StreamOperations&) override {
@@ -108,6 +115,7 @@ public:
     std::vector<kcan::FeatureKind> invalidated;
 };
 
+/// Encodes one stream value in an update envelope.
 std::vector<std::uint8_t> make_stream_update(
     std::uint64_t stream_id, const std::vector<std::uint8_t>& value) {
     std::vector<std::uint8_t> procedure_result;
@@ -125,6 +133,7 @@ std::vector<std::uint8_t> make_stream_update(
     return update;
 }
 
+/// Checks that an error on the scene stream fails update processing.
 void test_stream_error() {
     kcan::VesselSession session;
 
@@ -153,6 +162,7 @@ void test_stream_error() {
     assert(hooks.published_scenes.empty());
 }
 
+/// Checks maneuver-node error handling, refresh recovery, and a later time error.
 void test_node_stream_error_and_poll_recovery() {
     kcan::VesselSession session;
     session.last_scene = static_cast<std::uint32_t>(kcan::Scene::Flight);
@@ -236,6 +246,7 @@ void test_node_stream_error_and_poll_recovery() {
     assert(session.maneuver_node_id == 0);
 }
 
+/// Checks that scene and active-vessel results in one update are both dispatched.
 void test_multiple_stream_results() {
     kcan::VesselSession session;
 
@@ -265,6 +276,7 @@ void test_multiple_stream_results() {
     assert(session.active_vessel_id == 42);
 }
 
+/// Checks refresh dispatch, invalidation, recovery, malformed results, and stale bindings.
 void test_telemetry_refresh() {
     kcan::VesselSession session;
     session.last_scene = static_cast<std::uint32_t>(kcan::Scene::Flight);
@@ -287,16 +299,19 @@ void test_telemetry_refresh() {
     assert(bindings.size() == 2);
     assert(bindings[0].arguments == std::vector<std::vector<std::uint8_t>>{{42}});
 
+    /// Encodes the host representation of a double for a test result.
     auto number_value = [](double number) {
         std::vector<std::uint8_t> bytes(sizeof(number));
         std::memcpy(bytes.data(), &number, sizeof(number));
         return bytes;
     };
+    /// Wraps a double value as an encoded procedure result.
     auto procedure_value = [&](double number) {
         std::vector<std::uint8_t> result;
         krpc::append_bytes(result, 2, number_value(number));
         return result;
     };
+    /// Builds a response containing the supplied altitude and a fixed vertical speed.
     auto response_with = [&](const std::vector<std::uint8_t>& altitude) {
         std::vector<std::uint8_t> rpc;
         krpc::append_bytes(rpc, 2, altitude);
@@ -374,6 +389,7 @@ void test_telemetry_refresh() {
     assert(!captured_flight_state.load(3200).altitude_fresh);
 }
 
+/// Checks scene changes configure and clear vessel state through the hooks.
 void test_session_stream_update_processing() {
     kcan::VesselSession session;
 
@@ -418,6 +434,7 @@ void test_session_stream_update_processing() {
     assert(hooks.clear_count == 2);
 }
 
+/// Checks supported scene wire values and rejects invalid encodings.
 void test_scene_enum_wire_values() {
     kcan::VesselSession session;
 
@@ -473,6 +490,7 @@ void test_scene_enum_wire_values() {
     }
 }
 
+/// Checks navball status stream configuration, removal, and session routing.
 void test_configuration_and_routing() {
     kcan::StreamRegistry registry;
     FakeStreamOperations operations;
@@ -512,6 +530,7 @@ void test_configuration_and_routing() {
            kcan::FeatureKind::ActiveVessel);
 }
 
+/// Checks status decoding and target-state changes, including null values.
 void test_decoding() {
     kcan::features::NavballStatusFeature feature;
 
@@ -554,6 +573,7 @@ void test_decoding() {
     assert(!session.has_target);
 }
 
+/// Checks rollback removes bindings and requests remote stream removal.
 void test_registry_rollback() {
     kcan::StreamRegistry registry;
     FakeStreamOperations operations;
@@ -567,6 +587,7 @@ void test_registry_rollback() {
     assert(operations.removed == std::vector<std::uint64_t>{200});
 }
 
+/// Checks resource amount and capacity streams are configured and routed.
 void test_resource_feature() {
     kcan::ResourceCatalog catalog;
     kcan::StreamRegistry registry;
@@ -584,6 +605,7 @@ void test_resource_feature() {
     assert(registry.route(203) == kcan::FeatureKind::ResourceCapacity);
 }
 
+/// Encodes three double components as a kRPC vector value.
 std::vector<std::uint8_t> encode_vector3(
     double x, double y, double z) {
     std::vector<std::uint8_t> value;
@@ -603,6 +625,7 @@ std::vector<std::uint8_t> encode_vector3(
     return value;
 }
 
+/// Checks target readout setup, failure recovery, values, and target replacement.
 void test_readout_target_lifecycle() {
     kcan::VesselSession session;
     session.last_scene = static_cast<std::uint32_t>(kcan::Scene::Flight);
@@ -664,6 +687,7 @@ void test_readout_target_lifecycle() {
     assert(session.readout_target_id == 0);
 }
 
+/// Checks direction routing, normalization, and target stream replacement.
 void test_direction_feature_routing_and_targets() {
     kcan::VesselSession session;
     session.last_scene =
@@ -754,6 +778,7 @@ void test_direction_feature_routing_and_targets() {
 
 }  // namespace
 
+/// Stores a fake altitude or vertical speed with the simulated timestamp.
 void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
     if (value == CanFlightValue::Altitude) {
         captured_flight_state.set_altitude(
@@ -763,31 +788,40 @@ void can_set_flight_value(CanFlightValue value, std::int64_t amount) {
             static_cast<std::int32_t>(amount), captured_now_ms);
     }
 }
+/// Clears the captured altitude or vertical speed.
 void can_clear_flight_value(CanFlightValue value) {
     if (value == CanFlightValue::Altitude) captured_flight_state.clear_altitude();
     if (value == CanFlightValue::VerticalSpeed) captured_flight_state.clear_vertical_speed();
 }
+/// Stores a readout measurement in the captured flight state.
 bool can_set_readout_value(kcan::ReadoutValue value, double measurement) {
     return captured_flight_state.set_readout(value, measurement, captured_now_ms);
 }
+/// Clears a readout measurement in the captured flight state.
 bool can_clear_readout_value(kcan::ReadoutValue value) {
     return captured_flight_state.clear_readout(value);
 }
+/// Counts target-status publications and ignores other status fields.
 void can_set_navball_status(
     const kcan::NavballStatus&, kcan::NavballStatusField field) {
     if (field == kcan::NavballStatusField::Target) {
         ++published_target_status_count;
     }
 }
+/// Ignores status-clear requests in this fake.
 void can_clear_navball_status(kcan::NavballStatusField) {}
+/// Accepts resource publications without recording them.
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
+/// Records a published navball direction.
 bool can_set_navball_direction(
     std::uint16_t signal_id, const kcan::NormalizedVector3& direction) {
     captured_directions.emplace_back(signal_id, direction);
     return true;
 }
+/// Accepts direction-clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
+/// Runs the feature, routing, update, and registry checks.
 int main() {
     test_readout_target_lifecycle();
     test_node_stream_error_and_poll_recovery();

@@ -43,7 +43,7 @@ inline constexpr Glyph kGlyphs[] = {
     {'Y', {5, 5, 2, 2, 2}}, {'Z', {7, 1, 2, 4, 7}},
 };
 
-// Lower case maps to upper case; unknown characters render as a space.
+/// Find a static glyph, folding lowercase to uppercase and unknowns to space.
 inline const Glyph& find_glyph(char character) {
     if (character >= 'a' && character <= 'z') {
         character = static_cast<char>(character - 'a' + 'A');
@@ -56,6 +56,7 @@ inline const Glyph& find_glyph(char character) {
     return kGlyphs[0];
 }
 
+/// Test a glyph pixel; row and column must be within the 3x5 glyph.
 inline bool glyph_pixel(const Glyph& glyph, int row, int column) {
     return (glyph.rows[row] & (1U << (kGlyphWidth - 1 - column))) != 0;
 }

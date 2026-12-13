@@ -26,6 +26,7 @@ struct ResourceReading {
 
 class ResourceCatalog {
 public:
+    /// Clears the resource ID, generation, names, stream bindings, and readings.
     void reset() {
         resources_id = 0;
         generation = 0;
@@ -34,6 +35,8 @@ public:
         names.clear();
     }
 
+    /// Replaces names and initializes one empty reading per name.
+    /// Existing stream bindings, resource ID, and generation are retained.
     void set_names(const std::vector<std::string>& names) {
         this->names = names;
         readings.assign(names.size(), {0.0f, 0.0f, false, false});

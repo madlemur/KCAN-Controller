@@ -39,10 +39,12 @@ class FlightState {
 public:
     static constexpr std::uint32_t kFreshnessTimeoutMs = 2000;
 
+    /// Clears all stored values and availability under the state lock.
     void clear() {
         update([](Data& data) { data = Data{}; });
     }
 
+    /// Stores a finite readout measurement and timestamp; rejects invalid slots or values.
     bool set_readout(ReadoutValue value, double measurement,
                      std::uint32_t now_ms) {
         const auto index = static_cast<std::size_t>(value);
@@ -53,6 +55,7 @@ public:
         return true;
     }
 
+    /// Clears a readout slot, returning false for an invalid slot.
     bool clear_readout(ReadoutValue value) {
         const auto index = static_cast<std::size_t>(value);
         if (index >= kReadoutValueCount) return false;
@@ -60,6 +63,8 @@ public:
         return true;
     }
 
+    /// Normalizes and wire-quantizes a marker direction before storing it.
+    /// Returns false for an unknown marker or a direction that cannot be encoded.
     bool set_navball_direction(std::uint16_t signal_id,
                                const NormalizedVector3& direction,
                                std::uint32_t now_ms) {
@@ -85,6 +90,7 @@ public:
         return true;
     }
 
+    /// Marks a known marker unavailable; returns false for an unknown signal ID.
     bool clear_navball_direction(std::uint16_t signal_id) {
         const std::size_t index = marker_index(signal_id);
         if (index >= kNavballMarkerCount) {
@@ -94,22 +100,27 @@ public:
         return true;
     }
 
+    /// Stores altitude in centimetres with its update timestamp.
     void set_altitude(std::uint32_t altitude_cm, std::uint32_t now_ms) {
         update([&](Data& data) { data.altitude.set(altitude_cm, now_ms); });
     }
 
+    /// Clears the stored altitude and marks it unavailable.
     void clear_altitude() {
         update([](Data& data) { data.altitude.clear(); });
     }
 
+    /// Clears the stored vertical speed and marks it unavailable.
     void clear_vertical_speed() {
         update([](Data& data) { data.vertical_speed.clear(); });
     }
 
+    /// Clears the stored stage and marks it unavailable.
     void clear_stage() {
         update([](Data& data) { data.stage.clear(); });
     }
 
+    /// Stores vertical speed in centimetres per second with its timestamp.
     void set_vertical_speed(std::int32_t speed_cm_per_s,
                             std::uint32_t now_ms) {
         update([&](Data& data) {
@@ -117,6 +128,7 @@ public:
         });
     }
 
+    /// Stores maneuver delta-v in centimetres per second with its timestamp.
     void set_maneuver_delta_v(std::uint32_t delta_v_cm_per_s,
                               std::uint32_t now_ms) {
         update([&](Data& data) {
@@ -124,10 +136,13 @@ public:
         });
     }
 
+    /// Clears the stored maneuver delta-v and marks it unavailable.
     void clear_maneuver_delta_v() {
         update([](Data& data) { data.maneuver_delta_v.clear(); });
     }
 
+    /// Stores only the selected navball status field with its timestamp.
+    /// An unsupported field is ignored.
     void set_navball_status(const NavballStatus& status,
                             NavballStatusField updated_field,
                             std::uint32_t now_ms) {
@@ -154,10 +169,12 @@ public:
         });
     }
 
+    /// Stores the current stage with its timestamp.
     void set_stage(std::uint8_t stage, std::uint32_t now_ms) {
         update([&](Data& data) { data.stage.set(stage, now_ms); });
     }
 
+    /// Marks the selected status field invalid; an unsupported field is ignored.
     void clear_navball_status(NavballStatusField field) {
         std::size_t index = 0;
         switch (field) {
@@ -169,6 +186,10 @@ public:
         update([&](Data& data) { data.status[index].valid = false; });
     }
 
+    /// Copies state under the lock and evaluates freshness at now_ms.
+    /// Values expire at the timeout boundary; aggregate navball status is fresh
+    /// only when all three fields are fresh. Unavailable readouts retain their
+    /// stored measurement, so consumers must check their availability flag.
     FlightSnapshot load(
         std::uint32_t now_ms,
         std::uint32_t freshness_timeout_ms = kFreshnessTimeoutMs) const {
@@ -229,6 +250,7 @@ public:
 private:
     static constexpr std::size_t kStatusFieldCount = 3;
 
+    /// Tests elapsed time against the exclusive freshness limit using wraparound arithmetic.
     static bool is_fresh(std::uint32_t now_ms,
                          std::uint32_t updated_ms,
                          std::uint32_t freshness_timeout_ms) {
@@ -237,17 +259,20 @@ private:
 
     template <typename T>
     struct TimedValue {
+        /// Replaces the value and timestamp and marks it available.
         void set(T new_value, std::uint32_t now_ms) {
             value = new_value;
             updated_ms = now_ms;
             available = true;
         }
 
+        /// Resets the value and marks it unavailable.
         void clear() {
             value = 0;
             available = false;
         }
 
+        /// Reports whether the value is available and younger than the timeout.
         bool is_fresh(std::uint32_t now_ms,
                       std::uint32_t freshness_timeout_ms) const {
             return available &&
@@ -281,6 +306,7 @@ private:
         Marker markers[kNavballMarkerCount];
         TimedValue<double> readout[kReadoutValueCount];
     };
+    /// Returns the marker index, or kNavballMarkerCount for an unknown ID.
     static std::size_t marker_index(std::uint16_t signal_id) {
         for (std::size_t index = 0;
              index < kNavballMarkerCount; ++index) {
@@ -291,12 +317,14 @@ private:
         return kNavballMarkerCount;
     }
 
+    /// Runs a state mutation while holding the shared lock.
     template <typename Mutator>
     void update(Mutator&& mutate) {
         SharedLock::Guard guard(lock_);
         mutate(data_);
     }
 
+    /// Copies the complete internal state while holding the shared lock.
     Data read() const {
         SharedLock::Guard guard(lock_);
         return data_;

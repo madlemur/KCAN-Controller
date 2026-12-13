@@ -16,6 +16,8 @@ namespace kcan {
 
 class CanEventHub {
 public:
+    /// Records a known scene and gates input on Flight.
+    /// Every non-flight scene clears queued controls and joystick mailboxes.
     void set_scene(kcan::Scene scene) {
         SharedLock::Guard guard(lock_);
         known_scene = scene;
@@ -26,11 +28,13 @@ public:
         }
     }
 
+    /// Reports whether a scene has been recorded since the last reset.
     bool scene_known() const {
         SharedLock::Guard guard(lock_);
         return flight_scene_known;
     }
 
+    /// Copies the known scene into scene, or returns false without modifying it.
     bool scene(kcan::Scene& scene) const {
         SharedLock::Guard guard(lock_);
         if (!flight_scene_known) {
@@ -40,6 +44,7 @@ public:
         return true;
     }
 
+    /// Forgets the scene and clears controls; pending resource snapshots remain.
     void clear_scene_state() {
         SharedLock::Guard guard(lock_);
         flight_scene_active = false;
@@ -47,11 +52,13 @@ public:
         clear_controls();
     }
 
+    /// Reports whether the current scene allows flight controls.
     bool scene_active() const {
         SharedLock::Guard guard(lock_);
         return flight_scene_active;
     }
 
+    /// Queues a control event in Flight, returning false if inactive or full.
     bool publish_control(const ControlEvent& event) {
         SharedLock::Guard guard(lock_);
         if (!flight_scene_active) {
@@ -60,11 +67,14 @@ public:
         return control_event_queue.try_push(event);
     }
 
+    /// Removes the oldest queued control event, if one is available.
     bool receive_control(ControlEvent& event) {
         SharedLock::Guard guard(lock_);
         return control_event_queue.try_pop(event);
     }
 
+    /// Stores the latest event for a joystick in Flight, overwriting any pending one.
+    /// Returns false outside Flight or for an unsupported joystick.
     bool publish_joystick(const JoystickEvent& event) {
         SharedLock::Guard guard(lock_);
         if (!flight_scene_active) {
@@ -80,6 +90,8 @@ public:
         return true;
     }
 
+    /// Removes the first pending joystick event in slot order.
+    /// A continuously pending earlier slot can delay a later slot.
     bool receive_joystick(JoystickEvent& event) {
         SharedLock::Guard guard(lock_);
         for (JoystickSlot& slot : joystick_mailbox) {
@@ -92,10 +104,12 @@ public:
         return false;
     }
 
+    /// Sets the atomic resource-snapshot request flag; repeated requests coalesce.
     void request_resource_snapshot() {
         resource_snapshot_requested.store(true, std::memory_order_release);
     }
 
+    /// Atomically consumes and returns the resource-snapshot request flag.
     bool receive_resource_snapshot_request() {
         return resource_snapshot_requested.exchange(
             false, std::memory_order_acq_rel);
@@ -114,6 +128,7 @@ private:
         std::size_t tail = 0;
         std::size_t count = 0;
 
+        /// Appends an event if capacity remains; caller must hold the hub lock.
         bool try_push(const ControlEvent& event) {
             if (count == Capacity) {
                 return false;
@@ -124,6 +139,7 @@ private:
             return true;
         }
 
+        /// Removes the oldest event if present; caller must hold the hub lock.
         bool try_pop(ControlEvent& event) {
             if (count == 0) {
                 return false;
@@ -134,6 +150,7 @@ private:
             return true;
         }
 
+        /// Empties the queue without destroying its stored slots; caller holds the lock.
         void clear() {
             head = 0;
             tail = 0;
@@ -141,6 +158,7 @@ private:
         }
     };
 
+    /// Empties queued controls and marks joystick slots not pending; caller holds the lock.
     void clear_controls() {
         control_event_queue.clear();
         for (JoystickSlot& slot : joystick_mailbox) {

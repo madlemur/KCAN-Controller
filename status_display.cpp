@@ -83,6 +83,7 @@ mutex_t display_mutex;
 bool display_ready = false;
 bool display_error_reported = false;
 
+/// Writes up to 31 command bytes to the OLED over I2C.
 bool write_commands(const std::uint8_t* commands, std::size_t length) {
     std::array<std::uint8_t, 32> packet{};
     if (length + 1 > packet.size()) {
@@ -95,6 +96,7 @@ bool write_commands(const std::uint8_t* commands, std::size_t length) {
            static_cast<int>(length + 1);
 }
 
+/// Logs the first display I2C error and disables further rendering.
 void report_display_error() {
     if (!display_error_reported) {
         std::printf("OLED I2C communication failed\n");
@@ -103,11 +105,13 @@ void report_display_error() {
     display_ready = false;
 }
 
+/// Sets a framebuffer pixel; caller must supply in-bounds coordinates.
 void set_pixel(std::size_t x, std::size_t y) {
     const std::size_t index = (y / 8) * kDisplayWidth + x;
     framebuffer[index] |= static_cast<std::uint8_t>(1u << (y % 8));
 }
 
+/// Finds an uppercase glyph, mapping ASCII lowercase to uppercase; returns nullptr if absent.
 const Glyph* find_glyph(char character) {
     if (character >= 'a' && character <= 'z') {
         character = static_cast<char>(character - 'a' + 'A');
@@ -120,6 +124,7 @@ const Glyph* find_glyph(char character) {
     return nullptr;
 }
 
+/// Formats a rate as decimal or MAX above 999, respecting output capacity.
 void format_rate(std::uint32_t rate, char* output, std::size_t capacity) {
     if (rate > 999) {
         std::snprintf(output, capacity, "MAX");
@@ -129,6 +134,8 @@ void format_rate(std::uint32_t rate, char* output, std::size_t capacity) {
     }
 }
 
+/// Draws up to 21 characters in the framebuffer; unknown glyphs are blank.
+/// Caller must ensure the resulting pixel coordinates fit the display.
 void draw_text(std::size_t x, std::size_t y, const char* text) {
     const std::size_t length = std::min(std::strlen(text), kMaxLineLength);
     for (std::size_t character_index = 0;
@@ -153,6 +160,8 @@ void draw_text(std::size_t x, std::size_t y, const char* text) {
     }
 }
 
+/// Redraws all display pages over I2C when ready.
+/// Disables rendering after the first failed page write.
 void render() {
     if (!display_ready) {
         return;
@@ -203,6 +212,7 @@ void render() {
     }
 }
 
+/// Copies a null-terminated status string, truncating to fit the destination.
 void copy_status(char* destination, std::size_t capacity,
                  const char* value) {
     std::snprintf(destination, capacity, "%s", value);

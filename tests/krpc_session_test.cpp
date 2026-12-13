@@ -19,12 +19,14 @@ using kcan::KrpcSessionStepResult;
 
 class FakeByteStream final : public krpc::ByteStream {
 public:
+    /// Records a message unless sending is disabled or the fake is closed.
     bool send(const std::vector<std::uint8_t>& message) override {
         if (closed || fail_send) return false;
         sent_messages.push_back(message);
         return true;
     }
 
+    /// Removes the next incoming message when the fake is open and nonempty.
     bool receive(std::vector<std::uint8_t>& message) override {
         if (closed || incoming.empty()) return false;
         message = std::move(incoming.front());
@@ -32,6 +34,7 @@ public:
         return true;
     }
 
+    /// Returns the fake's closed flag.
     bool is_closed() const override {
         return closed;
     }
@@ -44,10 +47,12 @@ public:
 
 class FakeClock final : public krpc::Clock {
 public:
+    /// Returns the simulated millisecond counter.
     std::uint32_t now_ms() const override {
         return now;
     }
 
+    /// Advances the simulated counter and accumulated sleep duration.
     void sleep_ms(std::uint32_t duration_ms) override {
         now += duration_ms;
         slept_ms += duration_ms;
@@ -57,6 +62,7 @@ public:
     std::uint32_t slept_ms = 0;
 };
 
+/// Encodes a connection response with the supplied status, protocol, and message.
 std::vector<std::uint8_t> make_connection_response(
     std::uint32_t protocol_version, std::uint32_t status = 0,
     const char* message = "") {
@@ -70,6 +76,7 @@ std::vector<std::uint8_t> make_connection_response(
     return response;
 }
 
+/// Encodes a server disconnect with the supplied reason and message.
 std::vector<std::uint8_t> make_disconnect(
     std::uint32_t reason, const char* message) {
     std::vector<std::uint8_t> disconnect;
@@ -81,11 +88,13 @@ std::vector<std::uint8_t> make_disconnect(
     return response;
 }
 
+/// Asserts that an event advances the session state machine.
 void assert_advanced(kcan::KrpcSession& session, KrpcSessionEvent event,
                      std::uint32_t now_ms) {
     assert(session.step(event, now_ms) == KrpcSessionStepResult::Advanced);
 }
 
+/// Checks a failure enters backoff and permits the expected state after five seconds.
 void assert_backoff(kcan::KrpcSession& session, KrpcSessionEvent failure,
                     KrpcSessionState expected_state, std::uint32_t now_ms) {
     assert_advanced(session, failure, now_ms);
@@ -98,6 +107,7 @@ void assert_backoff(kcan::KrpcSession& session, KrpcSessionEvent failure,
     assert(session.state() == expected_state);
 }
 
+/// Checks a successful handshake, failed subscription, and successful retry.
 void test_handshake_subscribe_failure_and_retry() {
     FakeByteStream stream;
     FakeClock clock;
@@ -139,6 +149,7 @@ void test_handshake_subscribe_failure_and_retry() {
     assert(stream.sent_messages.size() == 2);
 }
 
+/// Checks handshake timeout arithmetic across a wrapping millisecond counter.
 void test_handshake_timeout_wraparound() {
     FakeByteStream stream;
     FakeClock clock;
@@ -152,6 +163,7 @@ void test_handshake_timeout_wraparound() {
     assert(clock.now == 19);
 }
 
+/// Checks rejected, server-disconnected, and send-failed handshake results.
 void test_handshake_failure_results() {
     FakeByteStream stream;
     FakeClock clock;
@@ -181,6 +193,7 @@ void test_handshake_failure_results() {
 
 }  // namespace
 
+/// Runs handshake checks and session transition, backoff, and wraparound checks.
 int main() {
     test_handshake_subscribe_failure_and_retry();
     test_handshake_timeout_wraparound();

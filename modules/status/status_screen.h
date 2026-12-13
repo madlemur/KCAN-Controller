@@ -10,7 +10,8 @@
 
 namespace kcan::modules {
 
-// Clears the canvas and draws the snapshot. Expects a 128x64 canvas.
+/// Clear the canvas and draw scene, heartbeat, rate, and CAN counters.
+/// The layout expects 128x64 pixels; overflowing text is clipped.
 void render_status(const StatusSnapshot& snapshot, MonoCanvas& canvas);
 
 }  // namespace kcan::modules

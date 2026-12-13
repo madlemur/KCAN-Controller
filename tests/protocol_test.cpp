@@ -23,6 +23,7 @@ namespace {
 
 class FakeStreamOperations final : public kcan::StreamOperations {
 public:
+    /// Assigns the next fake stream ID when stream creation is enabled.
     bool add_stream(
         const char*, const char*,
         const std::vector<std::vector<std::uint8_t>>&,
@@ -32,11 +33,13 @@ public:
         return true;
     }
 
+    /// Records the removal and fails for the configured stream ID.
     bool remove_stream(std::uint64_t stream_id) override {
         removed_streams.push_back(stream_id);
         return stream_id != failed_stream_id;
     }
 
+    /// Reports whether fake stream operations are enabled; ignores the rate.
     bool set_stream_rate(std::uint64_t, float) override {
         return add_succeed;
     }
@@ -49,6 +52,7 @@ public:
 
 }  // namespace
 
+/// Runs host checks for CAN protocol, session helpers, and kRPC wire parsing.
 int main() {
     {
         kcan::CanEventHub hub;

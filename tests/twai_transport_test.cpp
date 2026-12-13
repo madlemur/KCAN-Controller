@@ -33,6 +33,7 @@ bool fail_delete = false;
 bool fail_disable = false;
 }
 
+/// Allocate a fake bounded queue or inject a configured allocation failure.
 QueueHandle_t xQueueCreate(std::size_t count, std::size_t size) {
     ++queue_creates;
     if ((failure == Failure::FirstQueue && queue_creates == 1) ||
@@ -40,12 +41,14 @@ QueueHandle_t xQueueCreate(std::size_t count, std::size_t size) {
     queues.push_back(std::make_unique<FakeQueue>(FakeQueue{count, size, {}}));
     return queues.back().get();
 }
+/// Remove an owned fake queue, asserting that it exists.
 void vQueueDelete(QueueHandle_t queue) {
     const auto it = std::find_if(queues.begin(), queues.end(),
                                  [queue](const auto& owned) { return owned.get() == queue; });
     assert(it != queues.end());
     queues.erase(it);
 }
+/// Copy an item into the fake queue, ignoring the wait and honoring failures.
 BaseType_t xQueueSend(QueueHandle_t queue, const void* item, TickType_t) {
     ++queue_sends;
     if (failure == Failure::QueueSend && queue_sends == 3) return pdFALSE;
@@ -54,9 +57,11 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void* item, TickType_t) {
     queue->items.emplace_back(bytes, bytes + queue->item_size);
     return pdTRUE;
 }
+/// Enqueue immediately without simulating task wakeups.
 BaseType_t xQueueSendFromISR(QueueHandle_t queue, const void* item, BaseType_t*) {
     return xQueueSend(queue, item, 0);
 }
+/// Copy and remove the front item, or fail immediately when empty.
 BaseType_t xQueueReceive(QueueHandle_t queue, void* item, TickType_t) {
     if (queue->items.empty()) return pdFALSE;
     std::memcpy(item, queue->items.front().data(), queue->item_size);
@@ -76,6 +81,7 @@ esp_err_t rx_result = ESP_OK;
 esp_err_t recover_result = ESP_OK;
 int recovery_calls = 0;
 }
+/// Save the fake node configuration unless node creation is set to fail.
 esp_err_t twai_new_node_onchip(const twai_onchip_node_config_t* c, twai_node_handle_t* node) {
     if (failure == Failure::NodeCreate) return ESP_FAIL;
     config = *c;
@@ -83,23 +89,27 @@ esp_err_t twai_new_node_onchip(const twai_onchip_node_config_t* c, twai_node_han
     node_created = true;
     return ESP_OK;
 }
+/// Save callbacks and context unless registration is set to fail.
 esp_err_t twai_node_register_event_callbacks(twai_node_handle_t, const twai_event_callbacks_t* c, void* ctx) {
     if (failure == Failure::Callbacks) return ESP_FAIL;
     callbacks = *c;
     callback_context = ctx;
     return ESP_OK;
 }
+/// Simulate enable failure before or after marking the fake node enabled.
 esp_err_t twai_node_enable(twai_node_handle_t) {
     if (failure == Failure::EnableStopped) return ESP_FAIL;
     node_enabled = true;
     return failure == Failure::EnableStarted ? ESP_FAIL : ESP_OK;
 }
+/// Disable the fake node or return an injected or invalid-state error.
 esp_err_t twai_node_disable(twai_node_handle_t) {
     if (fail_disable) return ESP_ERR_NO_MEM;
     if (!node_enabled) return ESP_ERR_INVALID_STATE;
     node_enabled = false;
     return ESP_OK;
 }
+/// Delete a stopped fake node, counting attempts and supporting failure.
 esp_err_t twai_node_delete(twai_node_handle_t) {
     ++node_deletes;
     if (fail_delete) return ESP_ERR_NO_MEM;
@@ -107,26 +117,31 @@ esp_err_t twai_node_delete(twai_node_handle_t) {
     node_created = false;
     return ESP_OK;
 }
+/// Copy the configured incoming header and eight bytes, or inject an error.
 esp_err_t twai_node_receive_from_isr(twai_node_handle_t, twai_frame_t* frame) {
     if (rx_result != ESP_OK) return rx_result;
     frame->header = incoming.header;
     std::memcpy(frame->buffer, incoming_data, sizeof(incoming_data));
     return ESP_OK;
 }
+/// Retain the submitted frame pointer unless transmission is set to fail.
 esp_err_t twai_node_transmit(twai_node_handle_t, const twai_frame_t* frame, int) {
     if (tx_result != ESP_OK) return tx_result;
     pending.push_back(frame);
     return ESP_OK;
 }
+/// Report a fixed active state rather than simulating driver status.
 esp_err_t twai_node_get_info(twai_node_handle_t, twai_node_status_t* status, void*) {
     status->state = TWAI_ERROR_ACTIVE;
     return ESP_OK;
 }
+/// Count recovery requests and return the configured result.
 esp_err_t twai_node_recover(twai_node_handle_t) {
     ++recovery_calls;
     return recover_result;
 }
 
+/// Exercise startup failures, cleanup failures, and retry eligibility.
 void test_start_failures() {
     for (const auto stage : {Failure::FirstQueue, Failure::SecondQueue,
                              Failure::QueueSend, Failure::NodeCreate,
@@ -170,6 +185,7 @@ void test_start_failures() {
     failure = Failure::None;
 }
 
+/// Exercise startup, transmit slots, receive validation, drops, and recovery.
 int main() {
     test_start_failures();
     kcan::esp32::TwaiTransport transport;

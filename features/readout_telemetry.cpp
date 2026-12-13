@@ -13,6 +13,7 @@
 namespace kcan::features {
 namespace {
 
+/// Adds a SpaceCenter readout stream, logging a failed registration.
 bool add(StreamRegistry& registry, FeatureKind feature, const char* procedure,
          const std::vector<std::vector<std::uint8_t>>& arguments,
          StreamOperations& operations) {
@@ -24,12 +25,14 @@ bool add(StreamRegistry& registry, FeatureKind feature, const char* procedure,
     return false;
 }
 
+/// Reports whether feature identifies a target object source.
 bool is_target_source(FeatureKind feature) {
     return feature == FeatureKind::ReadoutTargetVessel ||
            feature == FeatureKind::ReadoutTargetBody ||
            feature == FeatureKind::ReadoutTargetDockingPort;
 }
 
+/// Maps a measurement feature to its readout slot, or Count if unsupported.
 ReadoutValue readout_value(FeatureKind feature) {
     switch (feature) {
     case FeatureKind::ReadoutGroundAltitude: return ReadoutValue::GroundAltitude;

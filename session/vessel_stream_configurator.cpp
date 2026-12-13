@@ -19,6 +19,8 @@ namespace kcan {
 
 namespace {
 
+/// Retrieves the vessel's nonzero resources object ID and its resource names.
+/// resources_id or names may have been modified when a later step fails.
 bool load_resource_names(
     std::uint64_t vessel_id,
     std::uint64_t& resources_id,
@@ -54,6 +56,8 @@ struct SetupStep {
     bool (*run)(SetupContext& context);
 };
 
+/// Creates flight references and required flight streams.
+/// Attempts to remove the hybrid frame if later setup fails.
 bool setup_flight(SetupContext& context) {
     std::vector<std::uint8_t> flight_result;
     std::uint64_t flight_object_id = 0;
@@ -97,6 +101,7 @@ bool setup_flight(SetupContext& context) {
         return false;
     }
     context.session.surface_hybrid_frame_id = hybrid_frame_id;
+    /// Attempts remote frame removal and clears its local ID even on failure.
     const auto remove_hybrid_on_failure = [&]() {
         std::vector<std::uint8_t> ignored;
         if (!context.configuration_operations.invoke(
@@ -131,6 +136,8 @@ bool setup_flight(SetupContext& context) {
     return true;
 }
 
+/// Configures readout streams, tolerating unavailable orbit or target-speed references.
+/// Created target-speed references are recorded in the session.
 bool setup_readout(SetupContext& context) {
     VesselSession& session = context.session;
     const auto vessel = krpc::encode_varint(context.vessel_id);
@@ -177,6 +184,8 @@ bool setup_readout(SetupContext& context) {
     return feature.configure(orbit_id, session, context.stream_operations);
 }
 
+/// Obtains vessel controls and probes extended action groups, logging failures.
+/// Lack of extended groups falls back to groups 0-9.
 bool setup_control(SetupContext& context) {
     ControlBridge& control = context.session.control_bridge;
     std::vector<std::uint8_t> control_result;
@@ -204,6 +213,7 @@ bool setup_control(SetupContext& context) {
     return true;
 }
 
+/// Configures maneuver streams when a control object is available.
 bool setup_maneuver(SetupContext& context) {
     const std::uint64_t control_object_id =
         context.session.control_bridge.control_object_id;
@@ -219,6 +229,8 @@ bool setup_maneuver(SetupContext& context) {
     return true;
 }
 
+/// Attempts navball status and direction setup, logging unavailable components.
+/// Both configurations are attempted even if the first fails.
 bool setup_navball(SetupContext& context) {
     VesselSession& session = context.session;
     std::vector<std::uint8_t> reference_frame_result;
@@ -267,6 +279,8 @@ bool setup_navball(SetupContext& context) {
     return ok;
 }
 
+/// Loads and publishes the catalog, then configures resource streams.
+/// Publishes an empty catalog after failures and logs rollback failures.
 bool setup_resources(SetupContext& context) {
     ResourceCatalog& catalog = context.session.resource_catalog;
     std::vector<std::string> names;

@@ -20,10 +20,12 @@
 
 namespace {
 
+/// Checks concurrent control publishing and ordered consumption.
 void test_control_queue() {
     kcan::CanEventHub hub;
     hub.set_scene(kcan::Scene::Flight);
     constexpr int count = 30000;
+    /// Publish ordered button events, yielding while the queue is full.
     std::thread producer([&] {
         for (int i = 0; i < count; ++i) {
             kcan::ControlEvent event{};
@@ -46,10 +48,12 @@ void test_control_queue() {
     producer.join();
 }
 
+/// Checks concurrent joystick snapshots remain coherent despite overwritten events.
 void test_joystick_mailbox() {
     kcan::CanEventHub hub;
     hub.set_scene(kcan::Scene::Flight);
     std::atomic<bool> done{false};
+    /// Repeatedly overwrite the rotation mailbox, then signal completion.
     std::thread producer([&] {
         for (int i = 0; i < 30000; ++i) {
             const float value = static_cast<float>(i);
@@ -81,9 +85,11 @@ void test_joystick_mailbox() {
     CHECK(last_sequence == 29999);
 }
 
+/// Exercises concurrent scene transitions and control publication/consumption.
 void test_scene_changes() {
     kcan::CanEventHub hub;
     std::atomic<bool> done{false};
+    /// Alternate scene state while the other thread publishes and consumes.
     std::thread producer([&] {
         for (int i = 0; i < 30000; ++i) {
             hub.set_scene(kcan::Scene::Flight);
@@ -115,10 +121,12 @@ void test_scene_changes() {
     producer.join();
 }
 
+/// Checks concurrent flight-state writes produce coherent individual values.
 void test_flight_snapshot() {
     kcan::FlightState state;
     const auto id = kcan::kNavballMarkerSignalIds[0];
     std::atomic<int> writers_done{0};
+    /// Publish alternating marker and readout values, then signal completion.
     std::thread producer([&] {
         for (int i = 0; i < 30000; ++i) {
             const float value = (i % 2 == 0) ? 1.0f : -1.0f;
@@ -129,6 +137,7 @@ void test_flight_snapshot() {
         }
         writers_done.fetch_add(1, std::memory_order_release);
     });
+    /// Concurrently overwrite the same readout and signal completion.
     std::thread second_producer([&] {
         for (int i = 0; i < 30000; ++i) {
             CHECK(state.set_readout(kcan::ReadoutValue::Periapsis,
@@ -157,6 +166,7 @@ void test_flight_snapshot() {
 
 }  // namespace
 
+/// Runs cross-thread CAN state and mailbox checks.
 int main() {
     test_control_queue();
     test_joystick_mailbox();

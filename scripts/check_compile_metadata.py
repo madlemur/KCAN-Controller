@@ -11,6 +11,12 @@ FORBIDDEN = (
 
 
 def main():
+    """Check compile commands for forbidden macro names and report the result.
+
+    Returns zero if no names are found or the metadata file is absent, and one
+    on a read/JSON error or match. Matching is substring-based; structurally
+    invalid JSON entries are not handled.
+    """
     root = Path(__file__).resolve().parents[1]
     compile_commands = root / "build" / "compile_commands.json"
     if not compile_commands.exists():

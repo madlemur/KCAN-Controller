@@ -18,6 +18,7 @@ namespace {
 
 class FakeStreamOperations final : public kcan::StreamOperations {
 public:
+    /// Records a stream request and assigns an ID unless its procedure must fail.
     bool add_stream(
         const char* service, const char* procedure,
         const std::vector<std::vector<std::uint8_t>>& arguments,
@@ -32,11 +33,13 @@ public:
         return true;
     }
 
+    /// Records a removal and fails for the configured stream ID.
     bool remove_stream(std::uint64_t stream_id) override {
         removed_streams.push_back(stream_id);
         return stream_id != failed_remove_id;
     }
 
+    /// Records a rate request and fails for the configured stream ID.
     bool set_stream_rate(std::uint64_t stream_id, float) override {
         rated_streams.push_back(stream_id);
         return stream_id != failed_rate_id;
@@ -56,6 +59,7 @@ public:
 class FakeVesselConfigurationOperations final
     : public kcan::VesselConfigurationOperations {
 public:
+    /// Records an invocation and supplies canned object IDs for supported procedures.
     bool invoke(
         const char*, const char* procedure,
         const std::vector<std::vector<std::uint8_t>>& arguments,
@@ -105,6 +109,7 @@ public:
         return std::string(procedure) == "Control_GetActionGroup";
     }
 
+    /// Records the latest catalog publication and increments its count.
     bool publish_resource_catalog(
         const std::vector<std::string>& names,
         std::uint16_t generation) override {
@@ -121,6 +126,7 @@ public:
     std::size_t publish_count = 0;
 };
 
+/// Checks required altitude and optional vertical-speed stream failures.
 void test_required_and_optional_flight_streams() {
     kcan::VesselSession session;
     kcan::features::FlightTelemetryFeature feature;
@@ -147,6 +153,7 @@ void test_required_and_optional_flight_streams() {
             std::vector<std::uint8_t>{98}));
 }
 
+/// Checks resource rollback after rate setup and stream removal failures.
 void test_resource_stream_rollback() {
     kcan::VesselSession session;
     kcan::features::ResourceStreamFeature feature;
@@ -168,6 +175,7 @@ void test_resource_stream_rollback() {
     assert(session.resource_streams.size() == 0);
 }
 
+/// Checks resource amount and capacity streams, arguments, and rates.
 void test_resource_stream_setup() {
     kcan::VesselSession session;
     kcan::features::ResourceStreamFeature feature;
@@ -199,6 +207,7 @@ void test_resource_stream_setup() {
             std::vector<std::uint8_t>{3, 'O', 'r', 'e'}));
 }
 
+/// Checks that stream ID zero can be configured and removed.
 void test_zero_stream_id_lifecycle() {
     kcan::VesselSession session;
     kcan::features::FlightTelemetryFeature feature;
@@ -215,6 +224,7 @@ void test_zero_stream_id_lifecycle() {
             std::vector<std::uint64_t>{0, 1}));
 }
 
+/// Checks configuration order, object references, streams, and optional resource failure.
 void test_vessel_stream_configuration() {
     kcan::VesselSession session;
     FakeStreamOperations stream_operations;
@@ -283,6 +293,7 @@ void test_vessel_stream_configuration() {
     assert(configuration_operations.published_generation == 1);
 }
 
+/// Checks required flight setup failure attempts to remove the hybrid frame.
 void test_hybrid_frame_cleanup_on_setup_failure() {
     kcan::VesselSession session;
     FakeStreamOperations streams;
@@ -297,18 +308,28 @@ void test_hybrid_frame_cleanup_on_setup_failure() {
 
 }  // namespace
 
+/// Ignores flight-value publications in this fake.
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
+/// Ignores flight-value clear requests.
 void can_clear_flight_value(CanFlightValue) {}
+/// Accepts readout values without recording them.
 bool can_set_readout_value(kcan::ReadoutValue, double) { return true; }
+/// Accepts readout clear requests without recording them.
 bool can_clear_readout_value(kcan::ReadoutValue) { return true; }
+/// Accepts resource values without recording them.
 bool can_publish_resource_value(const kcan::ResourceValue&) { return true; }
+/// Ignores navball status publications.
 void can_set_navball_status(
     const kcan::NavballStatus&, kcan::NavballStatusField) {}
+/// Ignores navball status clear requests.
 void can_clear_navball_status(kcan::NavballStatusField) {}
+/// Accepts navball directions without recording them.
 bool can_set_navball_direction(
     std::uint16_t, const kcan::NormalizedVector3&) { return true; }
+/// Accepts navball direction clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
+/// Runs vessel configuration, stream setup, and rollback checks.
 int main() {
     test_hybrid_frame_cleanup_on_setup_failure();
     test_required_and_optional_flight_streams();

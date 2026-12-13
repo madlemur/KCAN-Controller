@@ -38,6 +38,7 @@ std::atomic<std::uint32_t> can_tx_frames{0};
 std::atomic<bool> controller_wifi_connected{false};
 std::atomic<bool> controller_krpc_connected{false};
 
+/// Logs a fatal CAN error, updates the display, and sleeps forever.
 [[noreturn]] void stop_on_can_error(const char* message) {
     std::printf("%s\n", message);
     status_display_set_can_status("ERROR");
@@ -46,15 +47,19 @@ std::atomic<bool> controller_krpc_connected{false};
     }
 }
 
+/// Attempts to enqueue a message without blocking; fails if not ready or full.
 bool enqueue_message(const kcan::QueuedTx& message) {
     return can_message_queue_ready.load(std::memory_order_acquire) &&
            queue_try_add(&can_message_queue, &message);
 }
 
+/// Returns the wrapping millisecond counter since boot.
 std::uint32_t current_time_ms() {
     return to_ms_since_boot(get_absolute_time());
 }
 
+/// Sends an extended CAN frame and counts successful sends.
+/// Failed sends are dropped and logged at most once per second across calls.
 void transmit_protocol_frame(MCP2515& can,
                              const kcan::Frame& frame,
                              const char* error_message) {
@@ -89,6 +94,7 @@ void transmit_protocol_frame(MCP2515& can,
 constexpr std::uint32_t kStatusPeriodMs = 1000;
 constexpr std::uint32_t kUnsupportedLogPeriodMs = 1000;
 
+/// Returns the known scene only when both network links are connected.
 kcan::Scene current_scene() {
     kcan::Scene scene = kcan::Scene::Unknown;
     if (!controller_wifi_connected.load(std::memory_order_acquire) ||
@@ -104,8 +110,10 @@ kcan::Scene current_scene() {
 // handles frames received from the bus.
 class CoreLoop {
 public:
+    /// Borrows an initialized MCP2515 for the lifetime of the loop.
     explicit CoreLoop(MCP2515& can) : can_(can) {}
 
+    /// Continuously drains output, sends telemetry, handles requests and input.
     [[noreturn]] void run() {
         while (true) {
             drain_tx_queue();
@@ -120,10 +128,12 @@ public:
     }
 
 private:
+    /// Attempts CAN transmission; failures are logged and the frame is dropped.
     void send(const kcan::Frame& frame, const char* error_message) {
         transmit_protocol_frame(can_, frame, error_message);
     }
 
+    /// Halts on encoding failure; otherwise attempts transmission.
     void send_or_stop(bool encoded, const kcan::Frame& frame,
                       const char* encode_error, const char* send_error) {
         if (!encoded) {
@@ -132,6 +142,8 @@ private:
         send(frame, send_error);
     }
 
+    /// Drains queued messages, applying connected scene changes and sending frames.
+    /// Disconnected scene changes and invalid payloads are discarded.
     void drain_tx_queue() {
         kcan::QueuedTx message{};
         while (queue_try_remove(&can_message_queue, &message)) {
@@ -153,6 +165,8 @@ private:
         }
     }
 
+    /// Sends the current scene on change or at the one-second heartbeat interval.
+    /// Advances heartbeat state even when transmission fails.
     void send_scene_status(std::uint32_t now_ms) {
         const kcan::Scene scene = current_scene();
         if (status_sent_ && scene == last_status_scene_ &&
@@ -169,6 +183,8 @@ private:
             "Failed to send scene status");
     }
 
+    /// Sends due flight signals only in Flight with both network links connected.
+    /// Encoding errors halt the core; transmission errors are logged.
     void send_periodic_signals(std::uint32_t now_ms) {
         if (!event_hub.scene_active() ||
             !controller_wifi_connected.load(std::memory_order_acquire) ||
@@ -186,6 +202,8 @@ private:
         }
     }
 
+    /// Consumes due groups, sends flight snapshots, and flags resource snapshots.
+    /// Encoding errors halt the core; failed transmissions are not retried here.
     void send_snapshot_replies(std::uint32_t now_ms) {
         const std::uint32_t groups = snapshot_schedule_.take_due(now_ms);
         if (groups == 0) {
@@ -216,6 +234,7 @@ private:
         }
     }
 
+    /// Drains available MCP2515 frames, counting each before validation.
     void receive_frames(std::uint32_t now_ms) {
         struct can_frame rx_frame{};
         while (can_.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
@@ -224,6 +243,8 @@ private:
         }
     }
 
+    /// Validates and dispatches an extended CAN frame to requests or input queues.
+    /// Invalid, unsupported, or rejected inputs are ignored or logged.
     void handle_received_frame(const struct can_frame& rx_frame,
                                std::uint32_t now_ms) {
         if (rx_frame.can_dlc > kcan::kMaxPayloadBytes) {
@@ -279,6 +300,7 @@ private:
         }
     }
 
+    /// Records a scene and clears flight values when it is not Flight.
     void apply_scene(kcan::Scene scene) {
         event_hub.set_scene(scene);
         if (!kcan::is_flight_scene(scene)) {
@@ -286,6 +308,7 @@ private:
         }
     }
 
+    /// Queues a control event or logs an inactive scene or full queue.
     void publish_control(const kcan::ControlEvent& event, const char* what) {
         if (!event_hub.scene_active()) {
             std::printf("Ignoring %s outside Flight\n", what);
@@ -294,6 +317,7 @@ private:
         }
     }
 
+    /// Rate-limits unsupported-frame logging to one message per second.
     void log_unsupported(std::uint32_t now_ms) {
         if (now_ms - last_unsupported_log_ms_ >= kUnsupportedLogPeriodMs) {
             last_unsupported_log_ms_ = now_ms;

@@ -19,6 +19,8 @@
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
+/// Initializes serial, OLED, CAN, and Wi-Fi, then runs the kRPC task.
+/// OLED failure is nonfatal; CYW43 initialization failure returns 1.
 int main() {
     stdio_init_all();
     sleep_ms(1500); // Allow USB serial to enumerate

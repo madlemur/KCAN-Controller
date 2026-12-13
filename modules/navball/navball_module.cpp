@@ -39,6 +39,7 @@ static_assert(kcan::kNavballMarkerSignalIds[static_cast<std::size_t>(
 static_assert(static_cast<std::size_t>(NavballMarker::Maneuver) + 1 ==
               kcan::kNavballMarkerCount);
 
+/// Maps a known marker signal to its display marker, leaving output unchanged on failure.
 bool find_marker(std::uint16_t signal_id, NavballMarker& marker) {
     for (std::size_t i = 0; i < kcan::kNavballMarkerCount; ++i) {
         if (kcan::kNavballMarkerSignalIds[i] == signal_id) {

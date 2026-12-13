@@ -16,6 +16,8 @@ namespace kcan {
 
 namespace {
 
+/// Routes one value to its feature, handling scene and vessel transitions.
+/// Logs invalid values and invokes hooks; vessel configuration failure is fatal.
 bool dispatch_stream_value(
     std::uint64_t stream_id,
     const std::vector<std::uint8_t>& stream_value,
@@ -96,6 +98,8 @@ bool dispatch_stream_value(
     return true;
 }
 
+/// Parses and dispatches one stream result, including feature-specific errors.
+/// Logs malformed input or RPC errors; some known feature errors are recoverable.
 bool dispatch_stream_update_result(
     const std::uint8_t* result,
     std::size_t result_length,

@@ -15,7 +15,9 @@ namespace {
 
 class FakeClock final : public krpc::Clock {
 public:
+    /// Returns the simulated millisecond counter.
     std::uint32_t now_ms() const override { return now; }
+    /// Advances the simulated clock by the requested duration.
     void sleep_ms(std::uint32_t duration_ms) override {
         now += duration_ms;
     }
@@ -32,6 +34,7 @@ std::uint32_t begin_attempts = 0;
 std::uint32_t name_attempts = 0;
 std::uint32_t value_attempts = 0;
 
+/// Clears captured frames, attempt counts, and configured failure counts.
 void reset_capture() {
     catalog_begins.clear();
     name_fragments.clear();
@@ -46,6 +49,7 @@ void reset_capture() {
 
 }  // namespace
 
+/// Records a catalog header after the configured number of failed attempts.
 bool can_publish_resource_catalog(
     const kcan::ResourceCatalogBegin& catalog) {
     ++begin_attempts;
@@ -54,6 +58,7 @@ bool can_publish_resource_catalog(
     return true;
 }
 
+/// Records a name fragment after the configured number of failed attempts.
 bool can_publish_resource_name(
     const kcan::ResourceNameFragment& fragment) {
     ++name_attempts;
@@ -62,6 +67,7 @@ bool can_publish_resource_name(
     return true;
 }
 
+/// Records a resource value after the configured number of failed attempts.
 bool can_publish_resource_value(const kcan::ResourceValue& value) {
     ++value_attempts;
     if (value_attempts <= value_failures) return false;
@@ -69,6 +75,7 @@ bool can_publish_resource_value(const kcan::ResourceValue& value) {
     return true;
 }
 
+/// Checks catalog framing, input validation, snapshot filtering, and queue retries.
 int main() {
     reset_capture();
     FakeClock clock;

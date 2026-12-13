@@ -40,11 +40,12 @@ namespace periodic_signals_detail {
 
 constexpr std::uint32_t kFlightPeriodMs = 250;
 
+/// Converts a protocol encoder's boolean result to a row encoding result.
 inline EncodeResult result(bool encoded) {
     return encoded ? EncodeResult::Encoded : EncodeResult::Error;
 }
 
-// Combined frames are sent only when every field they carry is fresh.
+/// Encodes combined flight values only when altitude and vertical speed are fresh.
 inline EncodeResult encode_flight_readout_row(const FlightSnapshot& snapshot,
                                               std::size_t, Frame& frame) {
     if (!snapshot.altitude_fresh || !snapshot.vertical_speed_fresh) {
@@ -54,6 +55,7 @@ inline EncodeResult encode_flight_readout_row(const FlightSnapshot& snapshot,
         {snapshot.altitude_cm, snapshot.vertical_speed_cm_per_s}, frame));
 }
 
+/// Encodes navball status only when all status fields are fresh.
 inline EncodeResult encode_navball_status_row(const FlightSnapshot& snapshot,
                                               std::size_t, Frame& frame) {
     if (!snapshot.navball_status_fresh) {
@@ -67,6 +69,7 @@ inline EncodeResult encode_navball_status_row(const FlightSnapshot& snapshot,
     return result(encode_navball_status(status, frame));
 }
 
+/// Encodes an available marker; skips missing or out-of-range instances.
 inline EncodeResult encode_navball_marker_row(const FlightSnapshot& snapshot,
                                               std::size_t instance,
                                               Frame& frame) {
@@ -79,6 +82,7 @@ inline EncodeResult encode_navball_marker_row(const FlightSnapshot& snapshot,
                                  frame));
 }
 
+/// Converts fresh delta-v from centimetres per second and encodes it.
 inline EncodeResult encode_maneuver_delta_v_row(const FlightSnapshot& snapshot,
                                                 std::size_t, Frame& frame) {
     if (!snapshot.maneuver_delta_v_fresh) {
@@ -90,6 +94,7 @@ inline EncodeResult encode_maneuver_delta_v_row(const FlightSnapshot& snapshot,
     return result(encode_navball_maneuver_delta_v(delta_v, frame));
 }
 
+/// Encodes the stage when its source value is fresh.
 inline EncodeResult encode_stage_row(const FlightSnapshot& snapshot,
                                      std::size_t, Frame& frame) {
     if (!snapshot.stage_fresh) {
@@ -98,6 +103,7 @@ inline EncodeResult encode_stage_row(const FlightSnapshot& snapshot,
     return result(encode_navball_stage({snapshot.stage}, frame));
 }
 
+/// Encodes a readout slot, including unavailable readings; rejects an invalid index.
 inline EncodeResult encode_readout_row(const FlightSnapshot& snapshot,
                                        std::size_t instance, Frame& frame) {
     if (instance >= kReadoutValueCount) return EncodeResult::Error;
@@ -126,8 +132,7 @@ inline constexpr PeriodicSignal kTable[] = {
 // Walks the table, tracking when each row last went out.
 class PeriodicSignalSender {
 public:
-    // True when at least one row is due; lets the caller skip loading a
-    // snapshot on most passes.
+    /// Reports whether at least one row is due without loading a snapshot.
     bool any_due(std::uint32_t now_ms) const {
         std::size_t row = 0;
         for (const PeriodicSignal& signal : periodic_signals_detail::kTable) {
@@ -138,8 +143,9 @@ public:
         return false;
     }
 
-    // Sends every due row. Returns false if a value could not be encoded.
-    // emit is called as emit(const Frame&, const char* send_error).
+    /// Emits all due rows and returns false if any value could not be encoded.
+    /// Marks each row sent before encoding, even when it is skipped or fails.
+    /// emit(frame, send_error) handles transmission; its return value is ignored.
     template <typename Emit>
     bool send_due(const FlightSnapshot& snapshot, std::uint32_t now_ms,
                   Emit&& emit) {
@@ -157,8 +163,8 @@ public:
         return ok;
     }
 
-    // Sends every row in a group now, regardless of timing, for snapshot
-    // replies. Returns false if a value could not be encoded.
+    /// Emits rows in group immediately without changing periodic timing.
+    /// Returns false for encoding errors; the emitter handles transmission errors.
     template <typename Emit>
     static bool send_group(const FlightSnapshot& snapshot,
                            SnapshotGroup group, Emit&& emit) {
@@ -172,11 +178,13 @@ public:
     }
 
 private:
+    /// Reports whether a row has never been sent or its period has elapsed.
     bool is_due(std::size_t row, const PeriodicSignal& signal,
                 std::uint32_t now_ms) const {
         return !sent_[row] || now_ms - last_sent_ms_[row] >= signal.period_ms;
     }
 
+    /// Encodes each instance, emitting successful frames and accumulating errors.
     template <typename Emit>
     static bool send_row(const PeriodicSignal& signal,
                          const FlightSnapshot& snapshot, Emit& emit) {

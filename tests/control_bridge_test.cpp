@@ -21,22 +21,26 @@ namespace {
 
 std::vector<std::vector<std::vector<std::uint8_t>>> sent_batches;
 
+/// Records an RPC batch and reports successful sending.
 bool record_calls(
     const std::vector<std::vector<std::uint8_t>>& calls) {
     sent_batches.push_back(calls);
     return true;
 }
 
+/// Encodes an unsigned test argument as a varint.
 std::vector<std::uint8_t> u64_argument(std::uint64_t value) {
     std::vector<std::uint8_t> argument;
     krpc::append_varint(argument, value);
     return argument;
 }
 
+/// Encodes a boolean test argument as a varint.
 std::vector<std::uint8_t> bool_argument(bool value) {
     return u64_argument(value ? 1 : 0);
 }
 
+/// Encodes a float's bits as a little-endian test argument.
 std::vector<std::uint8_t> float_argument(float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -45,6 +49,7 @@ std::vector<std::uint8_t> float_argument(float value) {
     return argument;
 }
 
+/// Checks button and action-group procedure calls and an unsupported button ID.
 void test_button_and_action_group_calls() {
     kcan::ControlBridge bridge;
     bridge.control_object_id = 0x1234;
@@ -72,6 +77,7 @@ void test_button_and_action_group_calls() {
                         u64_argument(10)}));
 }
 
+/// Checks rotation and translation axis calls and rejection of an invalid joystick.
 void test_joystick_axis_calls() {
     kcan::ControlBridge bridge;
     bridge.control_object_id = 42;
@@ -109,6 +115,7 @@ void test_joystick_axis_calls() {
     assert(calls.empty());
 }
 
+/// Checks event deduplication, control restrictions, and stale-axis clearing.
 void test_control_event_handling_and_stale_axes() {
     kcan::VesselSession session;
     session.update_scene(static_cast<std::uint32_t>(kcan::Scene::Flight));
@@ -165,6 +172,7 @@ void test_control_event_handling_and_stale_axes() {
 
 }  // namespace
 
+/// Runs control call generation and event handling checks.
 int main() {
     test_button_and_action_group_calls();
     test_joystick_axis_calls();

@@ -13,10 +13,12 @@ namespace kcan {
 
 namespace {
 
+/// Encodes a boolean as a protobuf varint argument.
 std::vector<std::uint8_t> encode_bool_argument(bool value) {
     return krpc::encode_varint(value ? 1 : 0);
 }
 
+/// Encodes float bits as a little-endian kRPC argument.
 std::vector<std::uint8_t> encode_float_argument(float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));

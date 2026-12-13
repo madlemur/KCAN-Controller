@@ -8,6 +8,9 @@
 
 namespace kcan::modules {
 
+/// Rotate row selections every five seconds and write synthetic measurements.
+/// Return false on the first failure, possibly after changing earlier rows.
+/// This direct update bypasses the module's scene-frame gate.
 inline bool update_readout_demo(ReadoutModule& module, std::uint32_t elapsed_ms,
                                 std::uint32_t now_ms) {
     constexpr std::uint32_t kLegendPeriodMs = 5000;

@@ -25,7 +25,7 @@ struct Surface {
     MonoCanvas canvas{kWidth, kHeight, buffer};
 };
 
-// True when rows [y, y + height) of the two canvases are identical.
+/// Compare pixels across the specified rows of two test-width canvases.
 bool same_rows(const MonoCanvas& a, const MonoCanvas& b, int y, int height) {
     for (int row = y; row < y + height; ++row) {
         for (int x = 0; x < kWidth; ++x) {
@@ -37,6 +37,7 @@ bool same_rows(const MonoCanvas& a, const MonoCanvas& b, int y, int height) {
     return true;
 }
 
+/// Check that pixel writes use the SSD1306 page and bit layout.
 void pixels_use_ssd1306_page_layout() {
     Surface surface;
     surface.canvas.set_pixel(5, 10, true);
@@ -47,6 +48,7 @@ void pixels_use_ssd1306_page_layout() {
     assert(surface.buffer[1 * kWidth + 5] == 0);
 }
 
+/// Check that out-of-range pixels and text are clipped.
 void out_of_range_pixels_are_clipped() {
     Surface surface;
     surface.canvas.set_pixel(-1, 0, true);
@@ -57,6 +59,7 @@ void out_of_range_pixels_are_clipped() {
     assert(!surface.canvas.pixel(kWidth, 0));
 }
 
+/// Check scaled glyph pixels, advance, and measured text width.
 void text_scales_glyph_pixels() {
     Surface surface;
     // '-' is a middle bar: row 2, all three columns.
@@ -71,6 +74,7 @@ void text_scales_glyph_pixels() {
     assert(MonoCanvas::text_width(3, 2) == 22);
 }
 
+/// Check scene text scale selection for short and long names.
 void scene_is_drawn_large_when_it_fits_and_small_otherwise() {
     StatusSnapshot snapshot;
     snapshot.scene_known = true;
@@ -90,6 +94,7 @@ void scene_is_drawn_large_when_it_fits_and_small_otherwise() {
     assert(same_rows(long_name.canvas, long_expected.canvas, 0, 16));
 }
 
+/// Check the placeholder rendered before a scene is known.
 void unknown_scene_shows_a_placeholder() {
     StatusSnapshot snapshot;
     Surface actual;
@@ -99,6 +104,7 @@ void unknown_scene_shows_a_placeholder() {
     assert(same_rows(actual.canvas, expected.canvas, 0, 16));
 }
 
+/// Check heartbeat labels and age formatting across representative states.
 void heartbeat_line_reflects_state() {
     struct Case {
         bool seen;
@@ -126,6 +132,7 @@ void heartbeat_line_reflects_state() {
     }
 }
 
+/// Check bus text, frame rate, and displayed missed-frame clamping.
 void bus_lines_show_counters_and_clamp_missed_frames() {
     StatusSnapshot snapshot;
     snapshot.bus.state = BusState::ErrorPassive;
@@ -145,6 +152,7 @@ void bus_lines_show_counters_and_clamp_missed_frames() {
 
 }  // namespace
 
+/// Run the canvas and status-screen host checks.
 int main() {
     pixels_use_ssd1306_page_layout();
     out_of_range_pixels_are_clipped();

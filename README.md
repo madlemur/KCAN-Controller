@@ -12,6 +12,8 @@ The MCU-neutral contract for adding independent CAN display and input modules
 is in [docs/module-contract.md](docs/module-contract.md).
 Adding a kRPC feature to the controller is described in
 [docs/adding-a-feature.md](docs/adding-a-feature.md).
+AI maintainer notes on selected implementation details are in
+[docs/ai-maintainer-notes.md](docs/ai-maintainer-notes.md).
 The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
 The hardware-independent joystick input module is in

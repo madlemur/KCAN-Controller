@@ -31,10 +31,13 @@ constexpr TickType_t kReceiveWait = pdMS_TO_TICKS(20);
 kcan::esp32::TwaiTransport can;
 #endif
 
+/// Return the monotonic timer in milliseconds, wrapping at 32 bits.
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 }
 
+/// Abort unless required pins are valid, distinct, and output-capable where
+/// needed. Live mode additionally validates CAN TX and RX.
 void validate_pins() {
     const int pins[] = {
         CONFIG_KCAN_READOUT_SPI_MOSI_GPIO, CONFIG_KCAN_READOUT_SPI_CLOCK_GPIO,
@@ -69,6 +72,8 @@ void validate_pins() {
 
 class Max7219Display {
 public:
+    /// Configure the SPI bus and display chain, blank digits, and enable it.
+    /// Return the first error; allocated SPI resources are not cleaned up.
     esp_err_t init() {
         spi_bus_config_t bus{};
         bus.mosi_io_num = CONFIG_KCAN_READOUT_SPI_MOSI_GPIO;
@@ -110,6 +115,9 @@ public:
         return broadcast(0x0c, 0x01);
     }
 
+    /// Send all eight digit registers for the configured number of rows.
+    /// Return the first encoding or SPI error; a partial update is possible.
+    /// The write-only display cannot report whether it is physically connected.
     esp_err_t present(
         const kcan::modules::ReadoutRow (&rows)[kcan::modules::ReadoutModule::kRows]) {
         for (std::size_t digit = 0; digit < 8; ++digit) {
@@ -125,6 +133,7 @@ public:
     }
 
 private:
+    /// Send the configured number of chain commands using polling SPI.
     esp_err_t transmit(const std::uint8_t (&command)[kcan::modules::kMax7219ChainBytes]) {
         spi_transaction_t transaction{};
         transaction.length = kDisplayCount * 2 * 8;
@@ -132,6 +141,7 @@ private:
         return spi_device_polling_transmit(device_, &transaction);
     }
 
+    /// Encode and send the same register setting to every configured display.
     esp_err_t broadcast(std::uint8_t address, std::uint8_t value) {
         std::uint8_t command[kcan::modules::kMax7219ChainBytes];
         if (!kcan::modules::max7219_broadcast_command(address, value, command,
@@ -146,6 +156,8 @@ private:
 
 class LegendDisplay {
 public:
+    /// Create an I2C bus and legend device; return the first driver error.
+    /// Allocated resources are not cleaned up on failure or shutdown.
     esp_err_t setup() {
         i2c_master_bus_config_t bus_config{};
         bus_config.i2c_port = I2C_NUM_0;
@@ -166,6 +178,8 @@ public:
         return result;
     }
 
+    /// Initialize, clear, and enable the legend; return the first I2C error.
+    /// Requires successful setup and can leave the display partially initialized.
     esp_err_t init() {
         const std::uint8_t commands[] = {
             0x21, 0x80,
@@ -182,6 +196,7 @@ public:
         return i2c_master_transmit(device_, &enable, 1, 100);
     }
 
+    /// Encode and send a row label, returning an encoding or I2C error.
     esp_err_t present(const kcan::modules::ReadoutRow& row) {
         std::uint8_t data[kcan::modules::kLegendBytes];
         if (!kcan::modules::encode_legend(row.label, data)) {
@@ -194,8 +209,11 @@ private:
     i2c_master_dev_handle_t device_ = nullptr;
 };
 
+/// Attempt legend initialization up to three times with delays and logging.
+/// Return false after exhaustion; requires successful I2C setup.
 bool connect_legend(LegendDisplay& legend) {
     const int result = kcan::modules::retry_legend_init(
+        /// Initialize and log a failed numbered attempt.
         [&legend](int attempt) {
             const esp_err_t error = legend.init();
             if (error != ESP_OK) {
@@ -204,6 +222,7 @@ bool connect_legend(LegendDisplay& legend) {
             }
             return error;
         },
+        /// Delay between failed initialization attempts.
         [](std::uint32_t delay_ms) { vTaskDelay(pdMS_TO_TICKS(delay_ms)); });
     if (result != ESP_OK) {
         ESP_LOGE(kTag, "Legend unavailable; readout stopped. Reset to retry.");
@@ -213,12 +232,15 @@ bool connect_legend(LegendDisplay& legend) {
 }
 
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
+/// Start TWAI on the configured pins, aborting on driver failure.
 void start_can() {
     ESP_ERROR_CHECK(can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_TX_GPIO),
         static_cast<gpio_num_t>(CONFIG_KCAN_READOUT_CAN_RX_GPIO)));
 }
 
+/// Poll CAN status, request bus-off recovery, and report transport errors.
+/// Abort on status or recovery failure.
 void service_can() {
     twai_node_status_t status{};
     ESP_ERROR_CHECK(can.status(status));
@@ -229,6 +251,10 @@ void service_can() {
 
 }  // namespace
 
+/// Initialize displays and run either demo updates or live CAN reception.
+/// Numeric update errors are logged and retried on later refreshes. Exhausted
+/// legend retries stop the loop; after an update failure it attempts to blank
+/// numeric rows first. Initialization and live CAN error paths may abort.
 extern "C" void app_main() {
     validate_pins();
     Max7219Display display;

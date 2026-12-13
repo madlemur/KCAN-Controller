@@ -15,6 +15,7 @@ namespace kcan {
 namespace features {
 namespace {
 
+/// Encodes the zero vector used as the body-frame origin.
 std::vector<std::uint8_t> encode_origin_argument() {
     std::vector<std::uint8_t> argument;
     for (int index = 0; index < 3; ++index) {
@@ -23,6 +24,8 @@ std::vector<std::uint8_t> encode_origin_argument() {
     return argument;
 }
 
+/// Decodes and normalizes a vector, rejecting zero or non-finite magnitude.
+/// Squared-component overflow can reject otherwise finite large vectors.
 bool decode_direction(const std::vector<std::uint8_t>& value,
                       NormalizedVector3& direction) {
     double x = 0.0;
@@ -43,6 +46,7 @@ bool decode_direction(const std::vector<std::uint8_t>& value,
     return true;
 }
 
+/// Adds a zero-rate SpaceCenter stream and returns its registration result.
 bool add_optional_stream(StreamRegistry& registry,
                          FeatureKind feature,
                          const char* procedure,

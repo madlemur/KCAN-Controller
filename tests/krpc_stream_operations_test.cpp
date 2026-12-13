@@ -26,6 +26,7 @@ struct RpcCall {
 std::vector<RpcCall> calls;
 bool invalid_stream_id = false;
 
+/// Records an RPC call and supplies a valid or intentionally invalid stream ID.
 bool fake_invoke(
     const char* service,
     const char* procedure,
@@ -42,12 +43,14 @@ bool fake_invoke(
     return true;
 }
 
+/// Returns a varint encoding used to check RPC arguments.
 std::vector<std::uint8_t> encode_u64(std::uint64_t value) {
     std::vector<std::uint8_t> bytes;
     krpc::append_varint(bytes, value);
     return bytes;
 }
 
+/// Checks add, remove, and rate requests and their encoded arguments.
 void test_add_remove_and_rate() {
     calls.clear();
     invalid_stream_id = false;
@@ -83,6 +86,7 @@ void test_add_remove_and_rate() {
                encode_u64(123), rate}));
 }
 
+/// Checks that an invalid stream ID response fails stream creation.
 void test_invalid_stream_id() {
     calls.clear();
     invalid_stream_id = true;
@@ -94,6 +98,7 @@ void test_invalid_stream_id() {
 
 }  // namespace
 
+/// Runs the stream operations adapter checks.
 int main() {
     test_add_remove_and_rate();
     test_invalid_stream_id();

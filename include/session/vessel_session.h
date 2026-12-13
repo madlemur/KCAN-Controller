@@ -22,6 +22,8 @@ struct SceneTransition {
 
 class VesselSession {
 public:
+    /// Updates the scene and reports whether it changed and vessel streams need clearing.
+    /// Does not remove streams itself.
     SceneTransition update_scene(std::uint32_t scene) {
         const bool changed = scene != last_scene;
         if (changed) {
@@ -33,24 +35,29 @@ public:
         return {changed, should_clear_vessel_streams};
     }
 
+    /// Reports whether the last recorded scene is Flight.
     bool is_flight_scene() const {
         return last_scene == static_cast<std::uint32_t>(Scene::Flight);
     }
 
+    /// Reports flight setup or resource-stream presence; it does not inspect every registry.
     bool has_vessel_streams() const {
         return flight_streams_added || !resource_catalog.streams.empty();
     }
 
+    /// Reports whether the scene is Flight and flight streams are marked configured.
     bool should_process_flight_streams() const {
         return is_flight_scene() && flight_streams_added;
     }
 
+    /// Replaces the cached SAS, RCS, and aggregate target status flags.
     void set_navball_status(bool sas, bool rcs, bool target) {
         sas_active = sas;
         rcs_active = rcs;
         has_target = target;
     }
 
+    /// Sets a new nonzero vessel ID in Flight and reports whether it changed.
     bool update_active_vessel(std::uint64_t vessel_id) {
         if (!is_flight_scene() || vessel_id == 0 ||
             vessel_id == active_vessel_id) {
@@ -60,6 +67,7 @@ public:
         return true;
     }
 
+    /// Sets the maneuver-node ID, including zero, and reports whether it changed.
     bool set_maneuver_node(std::uint64_t node_id) {
         if (node_id == maneuver_node_id) {
             return false;
@@ -68,6 +76,8 @@ public:
         return true;
     }
 
+    /// Stores a resource amount or capacity and reports whether both are available.
+    /// Returns false for an invalid index or an incomplete reading.
     bool set_resource_value(std::size_t resource_index,
                             bool is_capacity,
                             float value) {
@@ -86,6 +96,8 @@ public:
         return reading.has_amount && reading.has_capacity;
     }
 
+    /// Clears vessel-specific cached state and local stream bindings.
+    /// Does not remove server streams or reset the scene and session streams.
     void reset_vessel() {
         maneuver_node_id = 0;
         active_vessel_id = 0;
@@ -120,6 +132,8 @@ public:
         readout_streams.reset();
     }
 
+    /// Attempts removal of all vessel streams, then resets local vessel state.
+    /// Continues after failures and returns false if any removal failed.
     bool remove_vessel_streams(StreamOperations& operations) {
         bool success = true;
         success = resource_streams.remove_all(operations) && success;

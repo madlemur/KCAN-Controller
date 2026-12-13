@@ -11,6 +11,7 @@
 
 namespace {
 
+/// Encodes a payload with the same length prefix expected by the framer.
 std::vector<std::uint8_t> frame(
     const std::vector<std::uint8_t>& message) {
     std::vector<std::uint8_t> framed;
@@ -19,12 +20,14 @@ std::vector<std::uint8_t> frame(
     return framed;
 }
 
+/// Appends the half-open range [begin, end) from bytes to the framer.
 void append_range(krpc::MessageFramer& framer,
                   const std::vector<std::uint8_t>& bytes,
                   std::size_t begin, std::size_t end) {
     framer.append(bytes.data() + begin, end - begin);
 }
 
+/// Checks that incomplete prefixes and payloads wait for the remaining bytes.
 void test_partial_prefix_and_payload() {
     krpc::MessageFramer framer;
     const std::vector<std::uint8_t> message(300, 0xA5);
@@ -41,6 +44,7 @@ void test_partial_prefix_and_payload() {
     assert(!framer.receive(decoded));
 }
 
+/// Checks ordered delivery of several frames, including an empty payload.
 void test_multiple_and_empty_messages() {
     krpc::MessageFramer framer;
     const std::vector<std::uint8_t> empty_message;
@@ -61,6 +65,7 @@ void test_multiple_and_empty_messages() {
     assert(!framer.receive(decoded));
 }
 
+/// Checks that compaction retains a prefix split across input chunks.
 void test_compaction_preserves_partial_prefix() {
     krpc::MessageFramer framer;
     const std::vector<std::uint8_t> large_message(1200, 0x5A);
@@ -82,6 +87,7 @@ void test_compaction_preserves_partial_prefix() {
     assert(!framer.receive(decoded));
 }
 
+/// Checks that reset drops a partially buffered frame.
 void test_reset_discards_partial_message() {
     krpc::MessageFramer framer;
     const std::vector<std::uint8_t> message = {7, 8};
@@ -97,6 +103,7 @@ void test_reset_discards_partial_message() {
 
 }  // namespace
 
+/// Runs the host-side message framing checks.
 int main() {
     test_partial_prefix_and_payload();
     test_multiple_and_empty_messages();

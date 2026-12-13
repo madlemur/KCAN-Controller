@@ -26,10 +26,14 @@ kcan::modules::StatusModule status_module;
 std::mutex status_mutex;
 kcan::esp32::TwaiTransport can;
 
+/// Return the monotonic timer in milliseconds, wrapping at 32 bits.
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
 }
 
+/// Receive CAN frames forever and update the status module under its mutex.
+/// Invalid frame formats count toward the rate; receive errors are logged and
+/// retried after a short delay.
 void receive_task(void*) {
     for (;;) {
         kcan::esp32::ReceivedFrame received{};
@@ -50,6 +54,9 @@ void receive_task(void*) {
     }
 }
 
+/// Read local CAN counters and request bus-off recovery when needed.
+/// On status failure, log and return default counters without recovery or
+/// error reporting; recovery failures are logged but counters are still returned.
 kcan::modules::BusCounters read_bus_counters() {
     kcan::modules::BusCounters counters;
     twai_node_status_t info{};
@@ -85,6 +92,7 @@ kcan::modules::BusCounters read_bus_counters() {
     return counters;
 }
 
+/// Start TWAI on the configured pins, aborting on missing pins or startup error.
 void start_can() {
     if (CONFIG_KCAN_STATUS_CAN_TX_GPIO < 0 ||
         CONFIG_KCAN_STATUS_CAN_RX_GPIO < 0) {
@@ -99,6 +107,9 @@ void start_can() {
 
 }  // namespace
 
+/// Initialize the display and CAN, start reception, then redraw every 250 ms.
+/// Display errors are logged and retried on later iterations; receive-task
+/// creation failure is not checked. Initialization errors abort.
 extern "C" void app_main() {
     static Ssd1306 oled;
     ESP_ERROR_CHECK(oled.init(CONFIG_KCAN_STATUS_I2C_SDA_GPIO,

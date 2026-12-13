@@ -40,52 +40,67 @@ enum class NavballPillStyle : std::uint8_t {
 
 class NavballDisplay {
 public:
+    /// Destroys the display interface.
     virtual ~NavballDisplay() = default;
 
+    /// Returns display width in pixels.
     virtual std::uint16_t width() const = 0;
+    /// Returns display height in pixels.
     virtual std::uint16_t height() const = 0;
+    /// Clears the drawing surface to color.
     virtual void clear(DisplayColor color) = 0;
+    /// Fills the upper or lower half of a circle.
     virtual void fill_hemisphere(std::int16_t x, std::int16_t y,
                                  std::int16_t radius, bool upper,
                                  DisplayColor color) = 0;
+    /// Draws a circle outline.
     virtual void draw_circle(std::int16_t x, std::int16_t y,
                              std::int16_t radius, DisplayColor color) = 0;
+    /// Draws an ellipse outline.
     virtual void draw_ellipse(std::int16_t x, std::int16_t y,
                               std::int16_t radius_x,
                               std::int16_t radius_y,
                               DisplayColor color) = 0;
+    /// Draws a line between two pixel coordinates.
     virtual void draw_line(std::int16_t x0, std::int16_t y0,
                            std::int16_t x1, std::int16_t y1,
                            DisplayColor color) = 0;
+    /// Draws a marker, using front_hemisphere to distinguish its depth.
     virtual void draw_marker(NavballMarker marker, std::int16_t x,
                              std::int16_t y, bool front_hemisphere) = 0;
+    /// Draws a null-terminated text string.
     virtual void draw_text(std::int16_t x, std::int16_t y, const char* text,
                            DisplayColor color) = 0;
+    /// Draws a styled, rotated text pill centered at the given coordinates.
     virtual void draw_pill(std::int16_t center_x, std::int16_t center_y,
                            const char* text, NavballPillStyle style,
                            std::int16_t angle_degrees) = 0;
+    /// Presents the completed drawing surface.
     virtual void present() = 0;
 };
 
 class NavballModule {
 public:
+    /// Borrows a display, which must outlive the module.
     explicit NavballModule(NavballDisplay& display);
 
-    // Returns true only when a valid frame used by this module was consumed.
+    /// Consumes scene, status, or marker frames and updates cached state.
+    /// Flight data requires a known Flight scene; scene changes clear cached data.
+    /// Returns false for invalid or unused frames.
     bool on_frame(const kcan::Frame& frame);
 
-    // True for the identifiers this module consumes: scene status, the
-    // navball status signal, and the five navball marker vectors. Receivers can
-    // use this to avoid queueing frames the module would ignore.
+    /// Reports whether an identifier belongs to a supported scene, status, or marker frame.
+    /// This filter does not validate the frame payload or current scene.
     static bool uses_identifier(const kcan::Identifier& identifier);
 
-    // Call outside the CAN receive path so display I/O cannot block reception.
+    /// Draws and presents a scene placeholder or the navball.
+    /// Call outside the CAN receive path because display I/O may block.
     void render();
+    /// Sets the externally measured CAN-link stale flag.
     void set_can_link_stale(bool stale);
 
-    // Enables data aging. Call with the current millisecond time before
-    // on_frame() and render(). Until the first call the module never expires
-    // data, which keeps simple hosts and tests working without a clock.
+    /// Enables data aging and sets the time used by frame updates and rendering.
+    /// Before the first tick, received data never expires.
     void tick(std::uint32_t now_ms);
 
     // The navball's own link problems: no CAN traffic, or no usable navball
@@ -96,9 +111,11 @@ public:
         NoBus,
         NoData,
     };
+    /// Reports NoBus before NoData; without timing, only the CAN flag affects link.
     Link link() const;
 
-    // True while in Flight with no usable navball data.
+    /// Reports whether timed Flight data is missing or expired.
+    /// Does not check CAN-link state or send a request itself.
     bool needs_snapshot() const;
 
 private:
@@ -126,17 +143,28 @@ private:
         std::int16_t radius;
     };
 
+    /// Decodes and records a recognized marker and its current timestamp.
     bool on_vector_frame(const kcan::Frame& frame);
+    /// Reports whether a known Flight scene is active.
     bool in_flight() const;
+    /// Draws the active scene name outside Flight.
     void draw_scene_placeholder();
+    /// Reports whether data is below the alarm age, or timing is disabled.
     bool is_usable(const kcan::SignalFreshness& age) const;
+    /// Reports whether any seen status or marker remains usable.
     bool has_usable_data() const;
 
+    /// Draws the static sky, ground, outline, and grid.
     void draw_sphere(const Sphere& sphere);
+    /// Draws heading ticks around the sphere.
     void draw_heading_ticks(const Sphere& sphere);
+    /// Draws pitch ticks along the sphere's vertical centerline.
     void draw_pitch_ticks(const Sphere& sphere);
+    /// Draws seen, usable marker vectors projected onto the sphere.
     void draw_markers(const Sphere& sphere);
+    /// Draws usable status pills and a module-local link warning.
     void draw_status_pills(const Sphere& sphere);
+    /// Positions and draws a rotated pill on an arc outside the sphere.
     void draw_arc_pill(const Sphere& sphere, float angle_degrees,
                        const char* text, NavballPillStyle style,
                        std::int16_t rotation_degrees);

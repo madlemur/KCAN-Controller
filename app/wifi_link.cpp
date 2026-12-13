@@ -16,6 +16,8 @@
 
 namespace {
 
+/// Attempts a Wi-Fi connection and updates the OLED status and IP address.
+/// On failure logs, displays FAILED, sleeps five seconds, and returns false.
 bool reconnect_wifi() {
     status_display_set_wifi_status("CONNECTING");
     if (!cyw43_arch_wifi_connect_timeout_ms(

@@ -12,11 +12,14 @@ namespace kcan {
 
 class SnapshotSchedule {
 public:
+    /// Reports whether a valid snapshot group is present in the group bitmask.
     static bool includes(std::uint32_t groups, SnapshotGroup group) {
         return is_valid_snapshot_group(static_cast<std::uint16_t>(group)) &&
                (groups & group_bit(group)) != 0;
     }
 
+    /// Adds a valid group to the pending mask and restarts the settle timer.
+    /// Returns false without modifying the schedule for an invalid group.
     bool request(SnapshotGroup group, std::uint32_t now_ms) {
         if (!is_valid_snapshot_group(static_cast<std::uint16_t>(group))) {
             return false;
@@ -26,6 +29,8 @@ public:
         return true;
     }
 
+    /// Queues a resource snapshot at most once per 30 seconds.
+    /// Does not restart the request settle timer.
     void queue_rebroadcast(std::uint32_t now_ms) {
         if (now_ms - last_rebroadcast_ms_ < kRebroadcastPeriodMs) {
             return;
@@ -34,6 +39,9 @@ public:
         pending_groups_ |= group_bit(SnapshotGroup::Resources);
     }
 
+    /// Consumes pending groups after 50 ms of settling and a 250 ms reply gap.
+    /// Returns zero while waiting or when nothing is pending; timing uses
+    /// wraparound subtraction and initial timestamps are zero.
     std::uint32_t take_due(std::uint32_t now_ms) {
         if (pending_groups_ == 0 ||
             now_ms - last_request_ms_ < kSettleMs ||
@@ -47,6 +55,7 @@ public:
     }
 
 private:
+    /// Computes the bit for a valid group; callers must validate group first.
     static constexpr std::uint32_t group_bit(SnapshotGroup group) {
         return 1U << (static_cast<std::uint32_t>(group) - 1U);
     }

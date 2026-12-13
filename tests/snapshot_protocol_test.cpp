@@ -14,6 +14,7 @@
 
 namespace {
 
+/// Checks encoding and decoding of all supported snapshot groups.
 void test_snapshot_request_round_trip() {
     const kcan::SnapshotGroup groups[] = {
         kcan::SnapshotGroup::Navball,
@@ -37,6 +38,7 @@ void test_snapshot_request_round_trip() {
     }
 }
 
+/// Checks invalid groups, payloads, and unrelated frames are rejected.
 void test_snapshot_request_rejects_invalid() {
     kcan::Frame frame{};
     assert(!kcan::encode_snapshot_request(
@@ -66,6 +68,7 @@ void test_snapshot_request_rejects_invalid() {
     assert(!kcan::decode_snapshot_request(scene, decoded));
 }
 
+/// Checks the identifier decoder's message-type boundaries.
 void test_type_range() {
     kcan::Identifier identifier{};
     assert(kcan::decode_identifier((16UL << 24) | (11UL << 16) | 1, identifier));
@@ -74,6 +77,7 @@ void test_type_range() {
     assert(!kcan::decode_identifier((16UL << 24) | (0UL << 16) | 1, identifier));
 }
 
+/// Checks scene-status round trips and rejects invalid or unrelated frames.
 void test_scene_status() {
     for (unsigned scene = 0; scene <= 10; ++scene) {
         const kcan::SceneStatus status = {
@@ -111,6 +115,7 @@ void test_scene_status() {
     assert(!kcan::decode_navball_status(frame, navball_status));
 }
 
+/// Checks the navball accepts scene status but not snapshot-request identifiers.
 void test_navball_scene_status_filter() {
     kcan::Frame frame{};
     kcan::Identifier identifier{};
@@ -124,6 +129,7 @@ void test_navball_scene_status_filter() {
     assert(kcan::modules::NavballModule::uses_identifier(identifier));
 }
 
+/// Checks repeated resource snapshot flags coalesce into one consumed request.
 void test_resource_snapshot_requests_are_coalesced() {
     kcan::CanEventHub event_hub;
     assert(!event_hub.receive_resource_snapshot_request());
@@ -133,6 +139,7 @@ void test_resource_snapshot_requests_are_coalesced() {
     assert(!event_hub.receive_resource_snapshot_request());
 }
 
+/// Checks scene snapshots are unavailable until a scene is set and after reset.
 void test_scene_snapshot_requires_a_known_scene() {
     kcan::CanEventHub event_hub;
     kcan::Scene scene = kcan::Scene::Flight;
@@ -150,6 +157,7 @@ void test_scene_snapshot_requires_a_known_scene() {
     assert(!event_hub.scene(scene));
 }
 
+/// Checks request validation, coalescing, settling, and the reply gap.
 void test_snapshot_schedule() {
     using kcan::SnapshotGroup;
     using kcan::SnapshotSchedule;
@@ -183,6 +191,7 @@ void test_snapshot_schedule() {
     assert(!SnapshotSchedule::includes(second, SnapshotGroup::Flight));
 }
 
+/// Checks periodic resource rebroadcast and scheduling across clock wraparound.
 void test_snapshot_rebroadcast_and_wraparound() {
     using kcan::SnapshotGroup;
     using kcan::SnapshotSchedule;
@@ -217,6 +226,7 @@ void test_snapshot_rebroadcast_and_wraparound() {
 
 }  // namespace
 
+/// Runs snapshot, scene-status, and scheduler checks.
 int main() {
     test_snapshot_request_round_trip();
     test_snapshot_request_rejects_invalid();

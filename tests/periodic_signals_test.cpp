@@ -15,10 +15,12 @@
 
 using namespace kcan;
 
+/// Checks periodic timing, freshness filtering, and equivalent snapshot groups.
 int main() {
     FlightState state;
     PeriodicSignalSender sender;
     std::vector<Frame> frames;
+    /// Captures encoded frames without sending them to CAN hardware.
     auto emit = [&](const Frame& frame, const char*) { frames.push_back(frame); };
 
     // Missing readout values are sent as unavailable.

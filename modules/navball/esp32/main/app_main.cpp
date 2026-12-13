@@ -37,6 +37,8 @@ constexpr TickType_t kUiPeriod = pdMS_TO_TICKS(100);
 QueueHandle_t frame_queue = nullptr;
 kcan::esp32::TwaiTransport can;
 
+/// Encode and submit a snapshot request, waiting up to 10 ms for a TX slot.
+/// A successful submission does not guarantee delivery.
 bool send_snapshot_request(kcan::SnapshotGroup group) {
     kcan::Frame frame{};
     if (!kcan::encode_snapshot_request({group}, frame)) {
@@ -45,12 +47,14 @@ bool send_snapshot_request(kcan::SnapshotGroup group) {
     return can.transmit(frame, pdMS_TO_TICKS(10)) == ESP_OK;
 }
 
+/// Submit a navball snapshot request and log a failed encoding or submission.
 void request_navball_snapshot() {
     if (!send_snapshot_request(kcan::SnapshotGroup::Navball)) {
         ESP_LOGW(kTag, "Failed to request navball snapshot");
     }
 }
 
+/// Filter identifiers used by the navball without validating frame payloads.
 bool is_navball_frame(const kcan::Frame& frame) {
     kcan::Identifier identifier{};
     if (!kcan::decode_identifier(frame.id, identifier)) {
@@ -59,6 +63,9 @@ bool is_navball_frame(const kcan::Frame& frame) {
     return kcan::modules::NavballModule::uses_identifier(identifier);
 }
 
+/// Receive forever, mark bus activity, and queue valid navball frames.
+/// Receive failures are retried; a full module queue logs and drops the frame.
+/// Even invalid or unrelated dequeued frames mark CAN activity.
 void can_receive_task(void*) {
     while (true) {
         kcan::esp32::ReceivedFrame received{};
@@ -82,12 +89,14 @@ void can_receive_task(void*) {
 #endif
 
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
+/// Return RTOS tick time in milliseconds, wrapping at 32 bits.
 std::uint32_t now_ms() {
     return static_cast<std::uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 #endif
 
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
+/// Feed and render synthetic navball frames until encoding fails and aborts.
 void run_demo(kcan::modules::NavballModule& navball) {
     std::uint32_t sample = 0;
     TickType_t last_wake = xTaskGetTickCount();
@@ -101,6 +110,8 @@ void run_demo(kcan::modules::NavballModule& navball) {
     }
 }
 #else
+/// Poll CAN status and request bus-off recovery, logging consecutive failures
+/// once. Update the local CAN-activity flag and navball clock.
 void update_link(kcan::modules::NavballModule& navball) {
     twai_node_status_t status{};
     esp_err_t result = can.status(status);
@@ -121,6 +132,8 @@ void update_link(kcan::modules::NavballModule& navball) {
     navball.tick(now_ms());
 }
 
+/// Reset backoff when data is usable, or request missing data when due.
+/// A failed submission still advances the backoff.
 void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
                                  kcan::RequestBackoff& backoff) {
     if (!navball.needs_snapshot()) {
@@ -131,6 +144,8 @@ void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
     }
 }
 
+/// Wait up to one UI period for a frame, then process queued frames.
+/// All frames drained in the batch share one timestamp; decode results are ignored.
 void drain_frames(kcan::modules::NavballModule& navball) {
     kcan::Frame frame{};
     if (xQueueReceive(frame_queue, &frame, kUiPeriod) != pdTRUE) {
@@ -143,6 +158,7 @@ void drain_frames(kcan::modules::NavballModule& navball) {
     }
 }
 
+/// Render and run the live link, snapshot, receive, and display loop indefinitely.
 void run_live(kcan::modules::NavballModule& navball) {
     navball.render();
 
@@ -158,6 +174,7 @@ void run_live(kcan::modules::NavballModule& navball) {
 }
 #endif
 
+/// Construct a navball borrowing the supplied display and run the selected mode.
 void navball_task(void* task_argument) {
     auto* display = static_cast<LcdDisplay*>(task_argument);
     kcan::modules::NavballModule navball(*display);
@@ -169,6 +186,7 @@ void navball_task(void* task_argument) {
 }
 
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
+/// Start TWAI on the configured pins, aborting on missing pins or startup error.
 void start_can() {
     if (CONFIG_KCAN_NAVBALL_CAN_TX_GPIO < 0 ||
         CONFIG_KCAN_NAVBALL_CAN_RX_GPIO < 0) {
@@ -184,6 +202,8 @@ void start_can() {
 
 }  // namespace
 
+/// Initialize the display and selected mode, start tasks, and delete this task.
+/// Allocation, initialization, or task-creation failure aborts.
 extern "C" void app_main() {
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
     frame_queue = xQueueCreate(kFrameQueueLength, sizeof(kcan::Frame));

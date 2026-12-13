@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 
+/// Checks deadband remapping, independent sequences, and rejected samples.
 int main() {
     kcan::modules::JoystickInputModule joystick;
     kcan::Frame frame{};

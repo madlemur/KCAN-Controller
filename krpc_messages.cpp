@@ -41,6 +41,7 @@ bool find_nested_field(const std::uint8_t* message,
 
 namespace {
 
+/// Parses error text fields into error only after the entire message is valid.
 bool parse_rpc_error_fields(const std::uint8_t* data,
                             std::size_t length,
                             RpcErrorInfo& error) {
@@ -84,6 +85,7 @@ bool parse_rpc_error_fields(const std::uint8_t* data,
     return true;
 }
 
+/// Finds and parses the first error field within a procedure result.
 bool parse_procedure_result_error(const std::uint8_t* data,
                                   std::size_t length,
                                   RpcErrorInfo& error) {

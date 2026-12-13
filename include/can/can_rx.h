@@ -28,6 +28,8 @@ struct RxDispatch {
     } payload = {};
 };
 
+/// Decodes a snapshot request, button, action group, or joystick frame.
+/// Returns Unsupported for unrecognized or invalid frames without logging.
 RxDispatch dispatch_rx(const Frame& frame);
 
 }  // namespace kcan

@@ -5,11 +5,18 @@ from pathlib import Path
 
 
 def fail(message):
+    """Write a validation error to stderr and return the failure exit code."""
     print(f"fixture validation failed: {message}", file=sys.stderr)
     return 1
 
 
 def validate(path):
+    """Check one fixture JSON file and return zero on success or one on error.
+
+    Reports the first detected error to stderr. Checks fixture metadata and hex
+    syntax, not the meaning of the encoded kRPC messages. A non-object
+    top-level JSON value is not handled.
+    """
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:

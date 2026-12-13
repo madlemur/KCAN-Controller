@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 
+/// Checks signal age boundaries, clock wraparound, and request backoff.
 int main() {
     using kcan::Freshness;
     kcan::SignalFreshness signal(1000, 3000);

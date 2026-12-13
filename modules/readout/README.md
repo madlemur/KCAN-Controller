@@ -84,10 +84,12 @@ pin's function without checking the board pinout. The legend RAM wiring
 follows the [EC Buying display layout](https://smittytone.net/docs/ht16k33_segment14.html);
 other HT16K33/VK16K33 boards may use different layouts.
 The firmware attempts to initialize the legend three times, 1.5 seconds apart.
-If initialization fails, or a later display update fails and reconnection
-attempts are exhausted, it logs the error and stops the readout without
-rebooting. After a later update failure, it also attempts to blank the numeric
-displays. Correct the connection and reset the ESP32 to retry.
+If legend initialization fails, or a later legend update fails and
+reinitialization attempts are exhausted, it logs the error and stops the
+readout without rebooting. After a later legend update failure, it also
+attempts to blank the numeric displays. Correct the connection and reset the
+ESP32 to retry. Numeric SPI update errors are logged and retried on the next
+refresh instead.
 
 For live mode, connect ESP32 CAN TX/RX to SN65HVD230 TXD/RXD, power the
 transceiver at 3.3 V, and connect common ground and CANH/CANL. Keep the two

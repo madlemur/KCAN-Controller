@@ -11,8 +11,9 @@
 
 namespace kcan::modules {
 
-// Feeds the frames for one demo step into the module. Step 0 also selects the
-// Flight scene. Returns false if any frame fails to encode.
+/// Feeds synthetic status and animated markers into the module.
+/// Step zero also selects Flight. Returns false on encoding failure; prior
+/// frames may already have been delivered, and on_frame results are ignored.
 bool feed_demo_frames(NavballModule& navball, std::uint32_t sample);
 
 }  // namespace kcan::modules

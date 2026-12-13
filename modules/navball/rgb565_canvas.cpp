@@ -187,6 +187,7 @@ void Rgb565Canvas::fill_hemisphere(int cx, int cy, int radius, bool upper,
 void Rgb565Canvas::draw_marker(NavballMarker marker, int x, int y,
                                bool front_hemisphere) {
     const std::uint16_t color = rgb565::marker_color(marker, front_hemisphere);
+    /// Draws the selected marker outline at the given size and color.
     const auto draw_symbol = [this, marker, x, y](std::uint16_t symbol_color,
                                                   int size) {
         switch (marker) {

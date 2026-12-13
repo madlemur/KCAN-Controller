@@ -12,6 +12,9 @@
 namespace kcan {
 namespace app {
 
+/// Retries publishing after failures, sleeping 1 ms between attempts.
+/// Logs and returns false if a failed attempt reaches the 100 ms timeout;
+/// a successful attempt is accepted even if the timeout has elapsed.
 template <typename Message, typename Publisher>
 bool enqueue_can_message(krpc::Clock& clock, Publisher publisher,
                          const Message& message) {

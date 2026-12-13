@@ -11,6 +11,7 @@ namespace kcan::esp32 {
 esp_err_t TwaiTransport::start(gpio_num_t tx, gpio_num_t rx) {
     if (node_ || received_ || free_tx_) return ESP_ERR_INVALID_STATE;
 
+    /// Release startup resources, unless node deletion fails.
     const auto fail = [this](esp_err_t error) {
         if (node_) {
             const esp_err_t result = twai_node_delete(node_);

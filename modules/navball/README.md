@@ -61,8 +61,8 @@ the module uses: scene status, the navball status signal, and the five marker
 vectors. A separate display task updates the navball at 10 Hz so SPI transfers
 do not block CAN reception. TWAI runs in normal mode
 to acknowledge valid bus traffic and send snapshot requests. Its transmit queue
-handles navball snapshot requests. The adapter recovers from bus-off and
-restarts TWAI after recovery.
+handles navball snapshot requests. The adapter requests TWAI bus-off recovery
+and logs failures.
 
 ```mermaid
 flowchart LR

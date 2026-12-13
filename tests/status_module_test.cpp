@@ -16,6 +16,7 @@ using kcan::modules::BusCounters;
 using kcan::modules::BusState;
 using kcan::modules::StatusModule;
 
+/// Encode a scene frame, asserting that the requested scene is encodable.
 kcan::Frame scene_frame(kcan::Scene scene) {
     kcan::Frame frame = {};
     bool ok = kcan::encode_scene_status({scene}, frame);
@@ -24,6 +25,7 @@ kcan::Frame scene_frame(kcan::Scene scene) {
     return frame;
 }
 
+/// Encode a Flight or Unknown scene-status heartbeat.
 kcan::Frame heartbeat_frame(bool scene_known = true) {
     kcan::Frame frame = {};
     bool ok = kcan::encode_scene_status(
@@ -33,6 +35,7 @@ kcan::Frame heartbeat_frame(bool scene_known = true) {
     return frame;
 }
 
+/// Check initial scene uncertainty and subsequent scene updates.
 void scene_is_unknown_until_a_scene_change() {
     StatusModule module;
     module.tick(0);
@@ -47,6 +50,7 @@ void scene_is_unknown_until_a_scene_change() {
     assert(module.snapshot().scene == kcan::Scene::EditorVAB);
 }
 
+/// Check unseen, fresh, stale, and alarm heartbeat states at their boundaries.
 void heartbeat_ages_from_fresh_to_alarm() {
     StatusModule module;
     module.tick(0);
@@ -65,6 +69,7 @@ void heartbeat_ages_from_fresh_to_alarm() {
     assert(module.snapshot().heartbeat == Freshness::Alarm);
 }
 
+/// Check that a heartbeat also supplies the current scene.
 void heartbeat_sets_the_scene() {
     StatusModule module;
     module.tick(0);
@@ -73,6 +78,7 @@ void heartbeat_sets_the_scene() {
     assert(module.snapshot().scene == kcan::Scene::Flight);
 }
 
+/// Check that an Unknown heartbeat clears scene availability.
 void unknown_scene_heartbeat_clears_the_previous_scene() {
     StatusModule module;
     module.tick(0);
@@ -86,6 +92,7 @@ void unknown_scene_heartbeat_clears_the_previous_scene() {
     assert(module.snapshot().scene == kcan::Scene::Flight);
 }
 
+/// Check that unrelated frames count and completed windows replace the rate.
 void frame_rate_counts_every_frame_per_window() {
     StatusModule module;
     module.tick(1000);
@@ -104,6 +111,7 @@ void frame_rate_counts_every_frame_per_window() {
     assert(module.snapshot().frames_per_second == 0);
 }
 
+/// Check that explicitly ignored frames contribute to the rate.
 void ignored_frames_count_toward_the_rate() {
     StatusModule module;
     module.tick(0);
@@ -114,6 +122,7 @@ void ignored_frames_count_toward_the_rate() {
     assert(module.snapshot().frames_per_second == 5);
 }
 
+/// Check that long rate windows scale counts by elapsed time.
 void frame_rate_scales_when_ticks_are_slow() {
     StatusModule module;
     module.tick(0);
@@ -125,6 +134,7 @@ void frame_rate_scales_when_ticks_are_slow() {
     assert(module.snapshot().frames_per_second == 15);
 }
 
+/// Check heartbeat age and freshness across a 32-bit clock wrap.
 void rate_and_heartbeat_survive_clock_wrap() {
     StatusModule module;
     module.tick(0xFFFFFF00U);
@@ -135,6 +145,7 @@ void rate_and_heartbeat_survive_clock_wrap() {
     assert(snapshot.heartbeat_age_ms == 0x200U);
 }
 
+/// Check that supplied bus status and counters appear in snapshots.
 void bus_counters_pass_through() {
     StatusModule module;
     assert(module.snapshot().bus.state == BusState::Unknown);
@@ -153,6 +164,7 @@ void bus_counters_pass_through() {
     assert(snapshot.bus.rx_missed == 3);
 }
 
+/// Check that each enumerated scene through Administration has a known name.
 void names_cover_every_scene() {
     for (std::uint8_t i = 0;
          i <= static_cast<std::uint8_t>(kcan::Scene::Administration); ++i) {
@@ -164,6 +176,7 @@ void names_cover_every_scene() {
 
 }  // namespace
 
+/// Run the status module host checks.
 int main() {
     scene_is_unknown_until_a_scene_change();
     heartbeat_ages_from_fresh_to_alarm();

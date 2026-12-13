@@ -39,22 +39,29 @@ struct StatusSnapshot {
     BusCounters bus;
 };
 
+/// Return a static display name, using "Unknown" for unrecognized values.
 const char* bus_state_name(BusState state);
 
 class StatusModule {
 public:
-    // Counts every frame toward the bus rate; returns true only when the frame
-    // updated the scene or the heartbeat.
+    /// Count a frame and update the scene and heartbeat if it decodes as a
+    /// scene-status frame. Returns false for malformed or unrelated frames.
+    /// The heartbeat timestamp is taken from the most recent tick.
     bool on_frame(const kcan::Frame& frame);
 
-    // Counts a frame this module cannot use (standard-ID or remote frames).
+    /// Count a frame that the caller cannot pass to on_frame.
     void on_ignored_frame();
 
-    // Call with the current millisecond time before on_frame() and snapshot().
+    /// Update the clock and, after at least one second, publish the average
+    /// frame rate since the previous window. Call before on_frame and snapshot.
+    /// The first call starts the window; rate division truncates.
     void tick(std::uint32_t now_ms);
 
+    /// Replace the externally supplied local CAN state and counters.
     void set_bus_counters(const BusCounters& counters);
 
+    /// Copy the current scene, heartbeat age, last completed rate, and counters.
+    /// An expired heartbeat does not clear the last known scene.
     StatusSnapshot snapshot() const;
 
     // The controller sends its status once per second.

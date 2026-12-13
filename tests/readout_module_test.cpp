@@ -13,6 +13,8 @@
 
 using namespace kcan::modules;
 
+/// Check selection, freshness, scene gating, formatting, display encoding,
+/// demo updates, and legend initialization retries.
 int main() {
     ReadoutModule module;
     ReadoutRow row;
@@ -243,22 +245,26 @@ int main() {
 
     int attempts = 0;
     int waits = 0;
+    /// Verify the retry delay and count waits without sleeping.
     const auto wait = [&waits](std::uint32_t ms) {
         assert(ms == 1500);
         ++waits;
     };
+    /// Succeed immediately while checking the attempt number.
     assert(retry_legend_init([&attempts](int number) {
         assert(number == ++attempts);
         return 0;
     }, wait) == 0);
     assert(attempts == 1 && waits == 0);
     attempts = waits = 0;
+    /// Succeed on the second numbered attempt.
     assert(retry_legend_init([&attempts](int number) {
         assert(number == ++attempts);
         return attempts == 2 ? 0 : 7;
     }, wait) == 0);
     assert(attempts == 2 && waits == 1);
     attempts = waits = 0;
+    /// Fail every numbered attempt to exercise exhaustion.
     assert(retry_legend_init([&attempts](int number) {
         assert(number == ++attempts);
         return 7;

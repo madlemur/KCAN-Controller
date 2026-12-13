@@ -51,10 +51,12 @@ namespace {
 
 class PicoClock final : public krpc::Clock {
 public:
+    /// Returns the wrapping millisecond counter since boot.
     std::uint32_t now_ms() const override {
         return to_ms_since_boot(get_absolute_time());
     }
 
+    /// Blocks for the requested number of milliseconds.
     void sleep_ms(std::uint32_t duration_ms) override {
         ::sleep_ms(duration_ms);
     }
@@ -62,14 +64,17 @@ public:
 
 class PicoLock final : public krpc::Lock {
 public:
+    /// Initializes a Pico critical section for transport receive state.
     PicoLock() {
         critical_section_init(&section_);
     }
 
+    /// Enters the critical section, blocking until it is available.
     void lock() override {
         critical_section_enter_blocking(&section_);
     }
 
+    /// Leaves the critical section.
     void unlock() override {
         critical_section_exit(&section_);
     }
@@ -91,6 +96,7 @@ krpc::LwipTcpBackend tcp_backend;
 krpc::Transport transport(tcp_backend, receive_lock);
 krpc::RpcClient rpc_client(transport, clock);
 
+/// Converts a count over a nonzero elapsed interval to a saturated per-second rate.
 std::uint32_t rate_per_second(std::uint64_t count,
                               std::uint32_t elapsed_ms) {
     const std::uint64_t rate = count * 1000 / elapsed_ms;
@@ -98,6 +104,8 @@ std::uint32_t rate_per_second(std::uint64_t count,
         std::min<std::uint64_t>(rate, UINT32_MAX));
 }
 
+/// Takes transport/CAN counters and updates display rates at two-second intervals.
+/// Counter reads reset the accumulated counts.
 void update_traffic_display(std::uint32_t now_ms,
                             std::uint32_t& last_update_ms) {
     const std::uint32_t elapsed_ms = now_ms - last_update_ms;
@@ -121,10 +129,12 @@ void update_traffic_display(std::uint32_t now_ms,
         rate_per_second(can_frames, elapsed_ms));
 }
 
+/// Closes the current TCP transport.
 void abort_tcp() {
     transport.close();
 }
 
+/// Removes a complete transport message if one is available.
 bool pop_framed_message(std::vector<std::uint8_t>& message) {
     if (!transport.receive(message)) {
         return false;
@@ -132,6 +142,7 @@ bool pop_framed_message(std::vector<std::uint8_t>& message) {
     return true;
 }
 
+/// Logs and identifies a server disconnect message without closing the transport.
 bool log_server_disconnect(
     const std::vector<std::uint8_t>& message) {
     krpc::DisconnectInfo disconnect;
@@ -144,6 +155,8 @@ bool log_server_disconnect(
     return true;
 }
 
+/// Takes a queued update or transport message, filtering unsolicited responses.
+/// A server disconnect closes TCP; when no message is available, sleeps 10 ms.
 bool receive_message_available(std::vector<std::uint8_t>& message) {
     std::vector<std::uint8_t> rpc_update;
     if (rpc_client.receive_update(rpc_update)) {
@@ -164,6 +177,7 @@ bool receive_message_available(std::vector<std::uint8_t>& message) {
     return false;
 }
 
+/// Extracts result bytes and null status, logging a parsed RPC error on failure.
 bool parse_rpc_result(const std::vector<std::uint8_t>& response,
                       std::vector<std::uint8_t>& value,
                       bool& is_null) {
@@ -182,6 +196,8 @@ bool parse_rpc_result(const std::vector<std::uint8_t>& response,
     return true;
 }
 
+/// Invokes a batch with a five-second timeout and returns its raw response.
+/// Logs server disconnects and closes TCP when one is reported.
 bool invoke_rpc_calls(
     const std::vector<std::vector<std::uint8_t>>& calls,
     std::vector<std::uint8_t>& response) {
@@ -200,10 +216,12 @@ bool invoke_rpc_calls(
     return true;
 }
 
+/// Sends a batch without waiting for its response.
 bool send_rpc_calls(const std::vector<std::vector<std::uint8_t>>& calls) {
     return rpc_client.send_calls(calls);
 }
 
+/// Invokes one procedure and returns its non-null result bytes on success.
 bool invoke_rpc(const char* service,
                 const char* procedure,
                 const std::vector<std::vector<std::uint8_t>>& arguments,
@@ -222,10 +240,12 @@ bool invoke_rpc(const char* service,
 kcan::app::PicoVesselConfigurationOperations vessel_configuration_operations(
     invoke_rpc, resource_catalog_publisher);
 
+/// Connects the framed transport to the specified host and port.
 bool connect_tcp(const char* host, unsigned short port) {
     return transport.connect(host, port);
 }
 
+/// Publishes requested resource snapshots, logging publication failures.
 void service_resource_snapshot_requests(kcan::VesselSession& session) {
     while (can_receive_resource_snapshot_request()) {
         if (!resource_catalog_publisher.publish_snapshot(
@@ -235,6 +255,8 @@ void service_resource_snapshot_requests(kcan::VesselSession& session) {
     }
 }
 
+/// Drains joystick and control inputs and clears timed-out joystick axes.
+/// Control RPCs are sent without waiting for responses.
 void service_control_inputs(kcan::VesselSession& session) {
     kcan::JoystickEvent joystick_event{};
     while (can_receive_joystick_event(joystick_event)) {
@@ -253,11 +275,13 @@ void service_control_inputs(kcan::VesselSession& session) {
         kJoystickTimeoutMs, send_rpc_calls);
 }
 
+/// Services controls during a synchronous RPC; context must point to a VesselSession.
 void service_control_inputs_during_rpc(void* context) {
     service_control_inputs(
         *static_cast<kcan::VesselSession*>(context));
 }
 
+/// Applies a session event and logs invalid transitions into backoff.
 kcan::KrpcSessionStepResult advance_session(
     kcan::KrpcSession& session, kcan::KrpcSessionEvent event,
     std::uint32_t now_ms) {
@@ -270,6 +294,8 @@ kcan::KrpcSessionStepResult advance_session(
     return result;
 }
 
+/// Connects TCP and performs the kRPC handshake, advancing session state.
+/// Updates the OLED and logs failures; closes TCP on handshake failure.
 bool perform_handshake(
     const char* host, unsigned short port,
     kcan::KrpcSession& session_state) {
@@ -316,6 +342,8 @@ bool perform_handshake(
     return false;
 }
 
+/// Adds scene and active-vessel streams, logging and displaying setup failures.
+/// A successful first stream is not explicitly removed if the second add fails.
 bool add_session_streams(
     kcan::VesselSession& session,
     kcan::app::KrpcStreamOperations& stream_operations) {
@@ -337,6 +365,9 @@ bool add_session_streams(
     return true;
 }
 
+/// Polls current telemetry bindings and applies queued updates before the response.
+/// Returns false for RPC, update, or refresh errors, or if the response becomes
+/// stale before application; individual handling may already have changed state.
 bool refresh_telemetry(
     kcan::VesselSession& session,
     kcan::app::KrpcStreamOperations& stream_operations,
@@ -381,6 +412,9 @@ bool refresh_telemetry(
         response, bindings, session, stream_operations, feature_host, hooks);
 }
 
+/// Services controls, snapshots, telemetry refreshes, and incoming stream updates.
+/// Installs a control-poll callback during synchronous RPCs and clears it on exit.
+/// Link or processing failure closes or abandons the connection and advances backoff.
 void run_connected_session(
     kcan::KrpcSession& session_state,
     kcan::VesselSession& session,
@@ -457,6 +491,8 @@ void run_connected_session(
 
 }  // namespace
 
+/// Reconnects indefinitely, respecting session backoff and reinitializing vessel state.
+/// Connection and subscription failures are logged and retried.
 void run_krpc_session_loop(const char* host, unsigned short port) {
     std::uint32_t last_traffic_update_ms =
         to_ms_since_boot(get_absolute_time());

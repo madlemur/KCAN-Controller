@@ -19,7 +19,8 @@ constexpr int kSmallScale = 1;
 constexpr int kHeaderHeight = 16;
 constexpr int kLineSmall = 10;
 
-// Center each fitted line in its 16-pixel band.
+/// Draw left-aligned text, vertically centered in a band at the largest fitting scale.
+/// Text that does not fit at the small scale is clipped by the canvas.
 void draw_fitting(MonoCanvas& canvas, int y, const char* text) {
     const int scale =
         MonoCanvas::text_width(std::strlen(text), kBigScale) <= canvas.width()
@@ -29,6 +30,8 @@ void draw_fitting(MonoCanvas& canvas, int y, const char* text) {
                      text, scale);
 }
 
+/// Format heartbeat state and, up to 99.9 seconds, age into the given buffer.
+/// snprintf truncates when the buffer is too small.
 void heartbeat_text(const StatusSnapshot& snapshot, char* out,
                     std::size_t size) {
     if (!snapshot.heartbeat_seen) {

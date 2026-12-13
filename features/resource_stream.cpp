@@ -16,6 +16,7 @@ namespace features {
 
 namespace {
 
+/// Encodes a resource name as a varint length followed by its bytes.
 std::vector<std::uint8_t> encode_resource_name(
     const std::string& name) {
     std::vector<std::uint8_t> argument;

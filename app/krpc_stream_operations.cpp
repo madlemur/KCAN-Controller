@@ -17,6 +17,7 @@ namespace app {
 
 namespace {
 
+/// Encodes the float's bits as four little-endian bytes for an RPC argument.
 std::vector<std::uint8_t> encode_float_argument(float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));

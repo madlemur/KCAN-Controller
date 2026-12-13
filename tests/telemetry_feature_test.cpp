@@ -17,6 +17,7 @@ namespace {
 
 class FakeStreamOperations final : public kcan::StreamOperations {
 public:
+    /// Assigns an ID and records the requested procedure and arguments.
     bool add_stream(
         const char*,
         const char* procedure,
@@ -28,7 +29,9 @@ public:
         arguments_by_stream.push_back(arguments);
         return true;
     }
+    /// Accepts stream removal without recording it.
     bool remove_stream(std::uint64_t) override { return true; }
+    /// Accepts rate changes without recording them.
     bool set_stream_rate(std::uint64_t, float) override { return true; }
 
     std::uint64_t last_stream_id = 300;
@@ -37,6 +40,7 @@ public:
     std::vector<std::vector<std::vector<std::uint8_t>>> arguments_by_stream;
 };
 
+/// Copies the host representation of a double into test payload bytes.
 std::vector<std::uint8_t> encode_double(double value) {
     std::vector<std::uint8_t> bytes(sizeof(value));
     std::memcpy(bytes.data(), &value, sizeof(value));
@@ -45,12 +49,18 @@ std::vector<std::uint8_t> encode_double(double value) {
 
 }  // namespace
 
+/// Ignores flight-value publications.
 void can_set_flight_value(CanFlightValue, std::int64_t) {}
+/// Ignores flight-value clear requests.
 void can_clear_flight_value(CanFlightValue) {}
+/// Accepts readout values without recording them.
 bool can_set_readout_value(kcan::ReadoutValue, double) { return true; }
+/// Accepts readout clear requests without recording them.
 bool can_clear_readout_value(kcan::ReadoutValue) { return true; }
+/// Accepts direction clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 
+/// Checks flight and maneuver configuration, decoding, and node stream lifecycle.
 int main() {
     kcan::VesselSession vessel;
     vessel.navball_reference_frame_id = 77;

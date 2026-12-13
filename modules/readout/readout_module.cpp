@@ -32,11 +32,14 @@ constexpr ValueInfo kValues[] = {
     {"DIST", Dimension::Distance, false},
 };
 
+/// Check whether a value indexes the measurement and metadata arrays.
 bool valid_value(ReadoutValue value) {
     return static_cast<std::size_t>(value) <
            static_cast<std::size_t>(ReadoutValue::Count);
 }
 
+/// Scale and right-align a finite measurement with up to two decimal places.
+/// Set the unit before formatting; failure may leave partial output changes.
 bool format_value(double value, Dimension dimension, ReadoutRow& out) {
     double scaled = value;
     const double magnitude = std::fabs(value);

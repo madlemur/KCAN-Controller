@@ -14,10 +14,12 @@ namespace {
 
 class FakeLock final : public krpc::Lock {
 public:
+    /// Records that the fake lock was acquired; it does not provide synchronization.
     void lock() override {
         locked = true;
     }
 
+    /// Records that the fake lock was released.
     void unlock() override {
         locked = false;
     }
@@ -27,6 +29,7 @@ public:
 
 class FakeTcpBackend final : public krpc::TcpBackend {
 public:
+    /// Saves connection arguments and callback, opens the fake, and increments its count.
     bool connect(const char* host, unsigned short port,
                  DataCallback on_data,
                  void* context) override {
@@ -39,10 +42,12 @@ public:
         return true;
     }
 
+    /// Marks the fake connection closed.
     void close() override {
         close_peer();
     }
 
+    /// Copies outgoing bytes into sent_bytes unless the fake is closed.
     bool send(const std::uint8_t* bytes, std::size_t length) override {
         if (closed_) {
             return false;
@@ -51,16 +56,19 @@ public:
         return true;
     }
 
+    /// Reports whether the fake connection is closed.
     bool is_closed() const override {
         return closed_;
     }
 
+    /// Invokes the receive callback with the requested half-open byte range.
     void deliver(const std::vector<std::uint8_t>& bytes,
                  std::size_t begin, std::size_t end) {
         assert(!closed_);
         on_data_(context_, bytes.data() + begin, end - begin);
     }
 
+    /// Marks the fake peer closed without invoking a callback.
     void close_peer() {
         if (closed_) {
             return;
@@ -79,6 +87,7 @@ private:
     bool closed_ = true;
 };
 
+/// Encodes a payload with the transport's length prefix.
 std::vector<std::uint8_t> frame(
     const std::vector<std::uint8_t>& message) {
     std::vector<std::uint8_t> framed;
@@ -87,6 +96,7 @@ std::vector<std::uint8_t> frame(
     return framed;
 }
 
+/// Checks framing, partial delivery, and byte counters on an open connection.
 void test_send_and_receive(krpc::Transport& transport,
                            FakeTcpBackend& backend) {
     const std::vector<std::uint8_t> outgoing = {0x10, 0x20, 0x30};
@@ -107,6 +117,7 @@ void test_send_and_receive(krpc::Transport& transport,
     assert(transport.take_tx_bytes() == frame(outgoing).size());
 }
 
+/// Checks that reconnect discards partial input and close blocks further sends.
 void test_reconnect_resets_partial_frame(krpc::Transport& transport,
                                          FakeTcpBackend& backend) {
     const std::vector<std::uint8_t> stale_message = {1, 2, 3};
@@ -134,6 +145,7 @@ void test_reconnect_resets_partial_frame(krpc::Transport& transport,
 
 }  // namespace
 
+/// Connects the fake backend and runs transport integration checks.
 int main() {
     FakeTcpBackend backend;
     FakeLock lock;

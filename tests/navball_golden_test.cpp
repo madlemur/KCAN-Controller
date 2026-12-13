@@ -18,51 +18,64 @@ using namespace kcan::modules;
 class RecordingDisplay final : public NavballDisplay {
 public:
     std::ostringstream log;
+    /// Returns the fixed recording-display width.
     std::uint16_t width() const override { return 412; }
+    /// Returns the fixed recording-display height.
     std::uint16_t height() const override { return 412; }
+    /// Records a clear operation and color.
     void clear(DisplayColor c) override { log << "clear " << int(c) << "\n"; }
+    /// Records hemisphere geometry, side, and color.
     void fill_hemisphere(std::int16_t x, std::int16_t y, std::int16_t r,
                          bool upper, DisplayColor c) override {
         log << "hemi " << x << " " << y << " " << r << " " << upper << " "
             << int(c) << "\n";
     }
+    /// Records circle geometry and color.
     void draw_circle(std::int16_t x, std::int16_t y, std::int16_t r,
                      DisplayColor c) override {
         log << "circle " << x << " " << y << " " << r << " " << int(c) << "\n";
     }
+    /// Records ellipse geometry and color.
     void draw_ellipse(std::int16_t x, std::int16_t y, std::int16_t rx,
                       std::int16_t ry, DisplayColor c) override {
         log << "ellipse " << x << " " << y << " " << rx << " " << ry << " "
             << int(c) << "\n";
     }
+    /// Records line endpoints and color.
     void draw_line(std::int16_t a, std::int16_t b, std::int16_t c,
                    std::int16_t d, DisplayColor col) override {
         log << "line " << a << " " << b << " " << c << " " << d << " "
             << int(col) << "\n";
     }
+    /// Records marker identity, position, and hemisphere.
     void draw_marker(NavballMarker m, std::int16_t x, std::int16_t y,
                      bool front) override {
         log << "marker " << int(m) << " " << x << " " << y << " " << front
             << "\n";
     }
+    /// Records text, position, and color.
     void draw_text(std::int16_t x, std::int16_t y, const char* t,
                    DisplayColor c) override {
         log << "text " << x << " " << y << " " << t << " " << int(c) << "\n";
     }
+    /// Records pill text, position, style, and rotation.
     void draw_pill(std::int16_t x, std::int16_t y, const char* t,
                    NavballPillStyle s, std::int16_t a) override {
         log << "pill " << x << " " << y << " " << t << " " << int(s) << " "
             << a << "\n";
     }
+    /// Records presentation of the drawing surface.
     void present() override { log << "present\n"; }
 };
 
+/// Encodes and feeds a scene-status frame to the module.
 void feed_scene(NavballModule& m, kcan::Scene s) {
     kcan::Frame f{};
     kcan::encode_scene_status({s}, f);
     m.on_frame(f);
 }
 
+/// Encodes and feeds a marker vector to the module.
 void feed_vector(NavballModule& m, std::uint16_t id, float x, float y,
                  float z) {
     kcan::Frame f{};
@@ -70,15 +83,18 @@ void feed_vector(NavballModule& m, std::uint16_t id, float x, float y,
     m.on_frame(f);
 }
 
+/// Encodes and feeds a navball-status frame to the module.
 void feed_status(NavballModule& m, bool sas, bool rcs, bool target) {
     kcan::Frame f{};
     kcan::encode_navball_status({sas, rcs, target}, f);
     m.on_frame(f);
 }
 
+/// Records display calls across predefined scene, marker, and link scenarios.
 std::string record() {
     RecordingDisplay d;
     NavballModule m(d);
+    /// Appends a scenario heading to the recording.
     auto section = [&](const char* name) { d.log << "== " << name << "\n"; };
 
     section("before flight");
@@ -118,6 +134,7 @@ std::string record() {
 }
 }  // namespace
 
+/// Prints a recording or compares it with a golden file; returns nonzero on mismatch.
 int main(int argc, char** argv) {
     const std::string actual = record();
     if (argc == 2 && std::string(argv[1]) == "--print") {

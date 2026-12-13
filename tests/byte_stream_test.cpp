@@ -15,6 +15,7 @@ namespace {
 
 class FakeByteStream final : public krpc::ByteStream {
 public:
+    /// Records a message unless the fake stream is closed.
     bool send(const std::vector<std::uint8_t>& message) override {
         if (closed_) {
             return false;
@@ -23,6 +24,7 @@ public:
         return true;
     }
 
+    /// Removes the next incoming message when the stream is open and nonempty.
     bool receive(std::vector<std::uint8_t>& message) override {
         if (closed_ || incoming.empty()) {
             return false;
@@ -32,14 +34,17 @@ public:
         return true;
     }
 
+    /// Reports whether the fake stream is closed.
     bool is_closed() const override {
         return closed_;
     }
 
+    /// Marks the fake stream open without clearing either message collection.
     void reconnect() {
         closed_ = false;
     }
 
+    /// Marks the fake stream closed without clearing either message collection.
     void close() {
         closed_ = true;
     }
@@ -53,10 +58,12 @@ private:
 
 class FakeClock final : public krpc::Clock {
 public:
+    /// Returns the simulated time in milliseconds.
     std::uint32_t now_ms() const override {
         return now;
     }
 
+    /// Advances simulated time and tracks total and longest requested sleep.
     void sleep_ms(std::uint32_t duration_ms) override {
         now += duration_ms;
         slept_ms += duration_ms;
@@ -70,10 +77,12 @@ public:
     std::uint32_t longest_sleep_ms = 0;
 };
 
+/// Increments the poll count addressed by context.
 void count_poll(void* context) {
     ++*static_cast<std::uint32_t*>(context);
 }
 
+/// Builds an encoded response envelope with the supplied request ID.
 std::vector<std::uint8_t> make_response(std::uint64_t request_id) {
     std::vector<std::uint8_t> response_envelope;
     krpc::append_u64_field(response_envelope, 3, request_id);
@@ -83,6 +92,7 @@ std::vector<std::uint8_t> make_response(std::uint64_t request_id) {
     return response;
 }
 
+/// Builds an encoded server-disconnect envelope with a reason and message.
 std::vector<std::uint8_t> make_disconnect(
     std::uint32_t reason, const char* message) {
     std::vector<std::uint8_t> disconnect;
@@ -93,6 +103,7 @@ std::vector<std::uint8_t> make_disconnect(
     return envelope;
 }
 
+/// Checks timeout polling, simulated sleeps, and the outgoing request.
 void test_timeout(FakeByteStream& stream, FakeClock& clock,
                   krpc::RpcClient& client) {
     std::vector<std::uint8_t> response;
@@ -107,6 +118,7 @@ void test_timeout(FakeByteStream& stream, FakeClock& clock,
     assert(stream.sent_messages.size() == 1);
 }
 
+/// Checks that invoking on a closed stream fails without sending or waiting.
 void test_closed_link(FakeByteStream& stream, FakeClock& clock,
                       krpc::RpcClient& client) {
     stream.close();
@@ -119,6 +131,7 @@ void test_closed_link(FakeByteStream& stream, FakeClock& clock,
     assert(clock.now == start_ms);
 }
 
+/// Checks response matching after reopening the fake stream.
 void test_reconnect(FakeByteStream& stream, krpc::RpcClient& client) {
     stream.reconnect();
     stream.incoming.push_back(make_response(99));
@@ -130,6 +143,7 @@ void test_reconnect(FakeByteStream& stream, krpc::RpcClient& client) {
     assert(stream.sent_messages.size() == 2);
 }
 
+/// Checks that a server disconnect fails the invocation and is reported once.
 void test_server_disconnect(FakeByteStream& stream,
                             FakeClock& clock,
                             krpc::RpcClient& client) {
@@ -146,6 +160,7 @@ void test_server_disconnect(FakeByteStream& stream,
     assert(!client.take_disconnect(disconnect));
 }
 
+/// Checks nonblocking polling ignores a mismatched response and accepts the matching one.
 void test_pending_invoke(FakeByteStream& stream, FakeClock& clock,
                          krpc::RpcClient& client) {
     stream.reconnect();
@@ -170,6 +185,7 @@ void test_pending_invoke(FakeByteStream& stream, FakeClock& clock,
     assert(clock.now == start_ms);
 }
 
+/// Checks unsolicited response reporting and timeout of a pending invocation.
 void test_unsolicited_response_and_timeout() {
     FakeByteStream stream;
     FakeClock clock;
@@ -197,6 +213,7 @@ void test_unsolicited_response_and_timeout() {
 
 }  // namespace
 
+/// Runs the client checks, sharing fake state where the tests expect it.
 int main() {
     FakeByteStream stream;
     FakeClock clock;

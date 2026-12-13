@@ -13,9 +13,13 @@ namespace {
 
 class TestDisplay final : public kcan::modules::NavballDisplay {
 public:
+    /// Returns the configured fake display width.
     std::uint16_t width() const override { return display_width; }
+    /// Returns the configured fake display height.
     std::uint16_t height() const override { return display_height; }
+    /// Counts clear operations without drawing.
     void clear(kcan::modules::DisplayColor) override { ++clear_count; }
+    /// Records hemisphere geometry, side, and color.
     void fill_hemisphere(std::int16_t x, std::int16_t y,
                          std::int16_t radius, bool upper,
                          kcan::modules::DisplayColor color) override {
@@ -26,18 +30,22 @@ public:
         hemisphere_colors[hemisphere_count] = color;
         ++hemisphere_count;
     }
+    /// Counts circle calls without drawing.
     void draw_circle(std::int16_t, std::int16_t, std::int16_t,
                      kcan::modules::DisplayColor) override {
         ++circle_count;
     }
+    /// Counts ellipse calls without drawing.
     void draw_ellipse(std::int16_t, std::int16_t, std::int16_t, std::int16_t,
                       kcan::modules::DisplayColor) override {
         ++ellipse_count;
     }
+    /// Counts line calls without drawing.
     void draw_line(std::int16_t, std::int16_t, std::int16_t, std::int16_t,
                    kcan::modules::DisplayColor) override {
         ++line_count;
     }
+    /// Records the latest marker and increments the marker count.
     void draw_marker(kcan::modules::NavballMarker marker, std::int16_t x,
                      std::int16_t y, bool front_hemisphere) override {
         last_marker = marker;
@@ -46,10 +54,12 @@ public:
         last_marker_front = front_hemisphere;
         ++marker_count;
     }
+    /// Records text and its position with zero rotation.
     void draw_text(std::int16_t x, std::int16_t y, const char* text,
                    kcan::modules::DisplayColor) override {
         record_text(x, y, text, 0);
     }
+    /// Records pill geometry and style and saves the latest text.
     void draw_pill(std::int16_t center_x, std::int16_t center_y,
                    const char* text,
                    kcan::modules::NavballPillStyle style,
@@ -61,8 +71,10 @@ public:
         pill_styles[pill_count] = style;
         ++pill_count;
     }
+    /// Counts present operations without display I/O.
     void present() override { ++present_count; }
 
+    /// Appends a text record to the fixed-size capture arrays.
     void record_text(std::int16_t x, std::int16_t y, const char* text,
                      std::int16_t angle_degrees) {
         last_text = text;
@@ -108,6 +120,7 @@ public:
 
 }  // namespace
 
+/// Checks scene filtering, drawing calls, link status, and data expiration.
 int main() {
     TestDisplay display;
     kcan::modules::NavballModule module(display);
@@ -192,6 +205,7 @@ int main() {
     assert(!module.on_frame(frame));
 
     // Which identifiers the module consumes.
+    /// Checks the module's identifier filter for an encoded frame.
     const auto uses = [](const kcan::Frame& f) {
         kcan::Identifier id{};
         return kcan::decode_identifier(f.id, id) &&
