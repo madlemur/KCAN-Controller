@@ -1,0 +1,38 @@
+# Doxygen configuration for KCAN Controller.
+# SPDX-License-Identifier: GPL-3.0-only
+
+PROJECT_NAME           = "KCAN Controller"
+PROJECT_BRIEF          = "Firmware and module APIs for the KCAN Controller."
+
+OUTPUT_DIRECTORY       = build/docs
+CREATE_SUBDIRS         = NO
+
+INPUT                  = .
+FILE_PATTERNS          = *.h *.hpp *.c *.cc *.cpp *.cxx *.md
+RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */.git/* \
+                         */.vscode/* \
+                         */build/* \
+                         */build-*/* \
+                         */external/* \
+                         */managed_components/*
+
+USE_MDFILE_AS_MAINPAGE = README.md
+MARKDOWN_SUPPORT       = YES
+FILTER_PATTERNS        = *.md="python3 scripts/doxygen_filter.py"
+
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_LOCAL_CLASSES  = YES
+SOURCE_BROWSER         = YES
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+WARN_AS_ERROR          = NO
+QUIET                  = NO

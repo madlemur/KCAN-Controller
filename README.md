@@ -156,6 +156,19 @@ kRPC capture fixture JSON files are documented in
 python3 scripts/validate_krpc_fixtures.py
 ```
 
+## API documentation
+
+The [Doxyfile](Doxyfile) generates HTML documentation from the Doxygen-style
+source comments, this README, and the guides in `docs/` and module directories.
+Install Doxygen, then run from the repository root:
+
+```sh
+doxygen Doxyfile
+```
+
+Open `build/docs/html/index.html` to browse the generated documentation.
+Build output, downloaded dependencies, and generated ESP-IDF files are excluded.
+
 ## External component
 
 The MCP2515 driver is included as a Git submodule under
