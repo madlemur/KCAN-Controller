@@ -109,7 +109,7 @@ void start_can() {
 
 /// Initialize the display and CAN, start reception, then redraw every 250 ms.
 /// Display errors are logged and retried on later iterations; receive-task
-/// creation failure is not checked. Initialization errors abort.
+/// creation failure aborts. Initialization errors abort.
 extern "C" void app_main() {
     static Ssd1306 oled;
     ESP_ERROR_CHECK(oled.init(CONFIG_KCAN_STATUS_I2C_SDA_GPIO,
@@ -122,7 +122,11 @@ extern "C" void app_main() {
 #endif
 
     start_can();
-    xTaskCreate(receive_task, "kcan_rx", 4096, nullptr, 5, nullptr);
+    if (xTaskCreate(receive_task, "kcan_rx", 4096, nullptr, 5, nullptr) !=
+        pdPASS) {
+        ESP_LOGE(kTag, "Unable to start CAN receive task");
+        abort();
+    }
 
     static std::uint8_t pixels[Ssd1306::kBufferSize];
     kcan::modules::MonoCanvas canvas(Ssd1306::kWidth, Ssd1306::kHeight, pixels);
