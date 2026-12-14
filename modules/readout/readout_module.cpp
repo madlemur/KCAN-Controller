@@ -44,15 +44,38 @@ bool format_value(double value, Dimension dimension, ReadoutRow& out) {
     double scaled = value;
     const double magnitude = std::fabs(value);
     if (dimension == Dimension::Time) {
-        if (magnitude >= 1000000.0) {
-            scaled /= 1000000.0;
-            out.unit = ReadoutUnit::Megaseconds;
-        } else if (magnitude >= 1000.0) {
-            scaled /= 1000.0;
-            out.unit = ReadoutUnit::Kiloseconds;
-        } else {
-            out.unit = ReadoutUnit::Seconds;
+        if (value < 0.0) return false;
+        if (!std::isfinite(magnitude) ||
+            magnitude > 99999.0 * 24.0 * 60.0 * 60.0) {
+            return false;
         }
+        const unsigned long long total_seconds =
+            static_cast<unsigned long long>(magnitude);
+        char formatted[32];
+        int length;
+        if (total_seconds >= 24ULL * 60ULL * 60ULL) {
+            const unsigned long long days = total_seconds / (24ULL * 60ULL * 60ULL);
+            if (days > 99999ULL) return false;
+            const unsigned long long hours =
+                (total_seconds / (60ULL * 60ULL)) % 24ULL;
+            out.unit = ReadoutUnit::DaysHours;
+            length = std::snprintf(formatted, sizeof(formatted),
+                                   "%05llu-%02llu", days, hours);
+        } else {
+            const unsigned long long hours = total_seconds / (60ULL * 60ULL);
+            const unsigned long long minutes =
+                (total_seconds / 60ULL) % 60ULL;
+            const unsigned long long seconds = total_seconds % 60ULL;
+            out.unit = ReadoutUnit::HoursMinutesSeconds;
+            length = std::snprintf(formatted, sizeof(formatted),
+                                   "%02llu-%02llu-%02llu",
+                                   hours, minutes, seconds);
+        }
+        if (length != 8) return false;
+        std::memset(out.digits, ' ', 8);
+        out.digits[8] = '\0';
+        std::memcpy(out.digits, formatted, 8);
+        return true;
     } else {
         const bool kilo = magnitude >= 1000.0;
         if (kilo) scaled /= 1000.0;

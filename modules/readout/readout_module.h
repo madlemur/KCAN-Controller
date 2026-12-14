@@ -19,9 +19,8 @@ enum class ReadoutUnit : std::uint8_t {
     Kilometres,
     MetresPerSecond,
     KilometresPerSecond,
-    Seconds,
-    Kiloseconds,
-    Megaseconds,
+    DaysHours,
+    HoursMinutesSeconds,
     None,
 };
 

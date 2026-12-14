@@ -57,8 +57,19 @@ int main() {
     assert(module.select(1, ReadoutValue::ManeuverTime));
     assert(module.update(ReadoutValue::ManeuverTime, -1500, 50));
     assert(module.row(1, 50, row));
-    assert(row.unit == ReadoutUnit::Kiloseconds);
-    assert(std::strcmp(row.digits, "    -150") == 0);
+    assert(row.state == ReadoutState::Overflow);
+
+    assert(module.update(ReadoutValue::ManeuverTime, 3661, 50));
+    assert(module.row(1, 50, row));
+    assert(row.state == ReadoutState::Available);
+    assert(row.unit == ReadoutUnit::HoursMinutesSeconds);
+    assert(std::strcmp(row.digits, "01-01-01") == 0);
+
+    assert(module.update(ReadoutValue::ManeuverTime, 90061, 50));
+    assert(module.row(1, 50, row));
+    assert(row.state == ReadoutState::Available);
+    assert(row.unit == ReadoutUnit::DaysHours);
+    assert(std::strcmp(row.digits, "00001-01") == 0);
 
     assert(module.select(3, ReadoutValue::OrbitalSpeed));
     assert(module.update(ReadoutValue::OrbitalSpeed, 2500, 50));

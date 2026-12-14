@@ -22,8 +22,8 @@ responsible for reporting unavailable or overflow values and mapping units to
 its indicator LEDs. The unit is `None` when the row is unavailable. A renderer
 can send the label to an alphanumeric display, the digits and decimal point to
 the 7-segment display, and the unit to discrete indicators; hardware-specific
-glyph mapping and transport remain with the adapter. Time values are expressed
-in seconds, kiloseconds, or megaseconds, not a calendar or clock format.
+glyph mapping and transport remain with the adapter. Time values use
+`ddddd-hh` for 24-hour-or-longer durations and `hh-mm-ss` for shorter durations.
 
 `next_selection()` and `previous_selection()` support local controls without
 binding the core to a particular input device. They wrap through the ten
