@@ -54,6 +54,14 @@ public:
 
 /// Runs host checks for CAN protocol, session helpers, and kRPC wire parsing.
 int main() {
+    assert(kcan::feature_metadata(kcan::FeatureKind::FlightAltitude).family ==
+           kcan::FeatureFamily::FlightTelemetry);
+    assert(kcan::feature_metadata(kcan::FeatureKind::FlightAltitude).registry ==
+           kcan::FeatureRegistryKind::Flight);
+    assert(kcan::feature_metadata(kcan::FeatureKind::NavballTargetDirection).telemetry_refresh);
+    assert(!kcan::feature_metadata(kcan::FeatureKind::NavballTargetVessel).telemetry_refresh);
+    assert(kcan::feature_metadata(kcan::FeatureKind::ReadoutGroundAltitude).family ==
+           kcan::FeatureFamily::ReadoutTelemetry);
     {
         kcan::CanEventHub hub;
         kcan::JoystickEvent joystick = {

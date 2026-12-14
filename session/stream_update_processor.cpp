@@ -203,37 +203,8 @@ std::vector<StreamBinding> telemetry_refresh_bindings(
     };
     for (const StreamRegistry* registry : registries) {
         for (const StreamBinding& binding : registry->bindings()) {
-            switch (binding.spec.feature) {
-            case FeatureKind::FlightAltitude:
-            case FeatureKind::FlightVerticalSpeed:
-            case FeatureKind::ControlStage:
-            case FeatureKind::ManeuverDeltaV:
-            case FeatureKind::NavballSAS:
-            case FeatureKind::NavballRCS:
-            case FeatureKind::NavballStatusTargetVessel:
-            case FeatureKind::NavballStatusTargetBody:
-            case FeatureKind::NavballStatusTargetDockingPort:
-            case FeatureKind::NavballProgradeDirection:
-            case FeatureKind::NavballRetrogradeDirection:
-            case FeatureKind::NavballTargetDirection:
-            case FeatureKind::NavballManeuverDirection:
-            case FeatureKind::ControlNodes:
-            case FeatureKind::ReadoutGroundAltitude:
-            case FeatureKind::ReadoutOrbitalSpeed:
-            case FeatureKind::ReadoutSurfaceSpeed:
-            case FeatureKind::ReadoutMissionTime:
-            case FeatureKind::ReadoutApoapsis:
-            case FeatureKind::ReadoutPeriapsis:
-            case FeatureKind::ReadoutTargetSpeed:
-            case FeatureKind::ReadoutManeuverTime:
-            case FeatureKind::ReadoutTargetDistance:
-            case FeatureKind::ReadoutTargetVessel:
-            case FeatureKind::ReadoutTargetBody:
-            case FeatureKind::ReadoutTargetDockingPort:
+            if (feature_metadata(binding.spec.feature).telemetry_refresh) {
                 result.push_back(binding);
-                break;
-            default:
-                break;
             }
         }
     }

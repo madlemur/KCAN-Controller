@@ -43,54 +43,29 @@ bool FeatureHost::handle(
     bool stream_is_null,
     VesselSession& session,
     StreamOperations& operations) const {
-    switch (feature) {
-    case FeatureKind::NavballSAS:
-    case FeatureKind::NavballRCS:
-    case FeatureKind::NavballStatusTargetVessel:
-    case FeatureKind::NavballStatusTargetBody:
-    case FeatureKind::NavballStatusTargetDockingPort:
+    switch (feature_metadata(feature).family) {
+    case FeatureFamily::NavballStatus:
         return features::NavballStatusFeature{}.handle(
             feature, value, stream_is_null, session);
-    case FeatureKind::NavballProgradeDirection:
-    case FeatureKind::NavballRetrogradeDirection:
-    case FeatureKind::NavballTargetVessel:
-    case FeatureKind::NavballTargetBody:
-    case FeatureKind::NavballTargetDockingPort:
-    case FeatureKind::NavballTargetBodyReferenceFrame:
-    case FeatureKind::NavballTargetDirection:
-    case FeatureKind::NavballManeuverDirection:
+    case FeatureFamily::NavballDirection:
         return features::NavballDirectionFeature{}.handle(
             feature, value, stream_is_null, session, operations);
-    case FeatureKind::ResourceAmount:
-    case FeatureKind::ResourceCapacity:
+    case FeatureFamily::Resource:
         return features::ResourceStreamFeature{}.handle(
             feature, stream_id, value, session);
-    case FeatureKind::FlightAltitude:
-    case FeatureKind::FlightVerticalSpeed:
+    case FeatureFamily::FlightTelemetry:
         return features::FlightTelemetryFeature{}.handle(
             feature, value, stream_is_null, session);
-    case FeatureKind::ControlStage:
-    case FeatureKind::ControlNodes:
-    case FeatureKind::ManeuverDeltaV:
+    case FeatureFamily::Maneuver:
         return features::ManeuverFeature{}.handle(
             feature, value, stream_is_null, session, operations);
-    case FeatureKind::ReadoutGroundAltitude:
-    case FeatureKind::ReadoutOrbitalSpeed:
-    case FeatureKind::ReadoutSurfaceSpeed:
-    case FeatureKind::ReadoutMissionTime:
-    case FeatureKind::ReadoutApoapsis:
-    case FeatureKind::ReadoutPeriapsis:
-    case FeatureKind::ReadoutTargetSpeed:
-    case FeatureKind::ReadoutManeuverTime:
-    case FeatureKind::ReadoutTargetDistance:
-    case FeatureKind::ReadoutTargetVessel:
-    case FeatureKind::ReadoutTargetBody:
-    case FeatureKind::ReadoutTargetDockingPort:
+    case FeatureFamily::ReadoutTelemetry:
         return features::ReadoutTelemetryFeature{}.handle(
             feature, value, stream_is_null, session, operations);
-    default:
+    case FeatureFamily::None:
         return false;
     }
+    return false;
 }
 
 }  // namespace kcan
