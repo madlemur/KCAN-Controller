@@ -14,6 +14,7 @@
 #include "driver/i2c_master.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -26,19 +27,16 @@ namespace {
 constexpr char kTag[] = "kcan_readout";
 constexpr std::uint32_t kDisplayPeriodMs = 100;
 constexpr std::size_t kDisplayCount = CONFIG_KCAN_READOUT_DISPLAY_COUNT;
-constexpr int kUnitPins[kcan::modules::ReadoutModule::kRows][3] = {
-    {CONFIG_KCAN_READOUT_UNIT_ROW0_M_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW0_KM_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW0_PER_SEC_GPIO},
-    {CONFIG_KCAN_READOUT_UNIT_ROW1_M_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW1_KM_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW1_PER_SEC_GPIO},
-    {CONFIG_KCAN_READOUT_UNIT_ROW2_M_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW2_KM_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW2_PER_SEC_GPIO},
-    {CONFIG_KCAN_READOUT_UNIT_ROW3_M_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW3_KM_GPIO,
-     CONFIG_KCAN_READOUT_UNIT_ROW3_PER_SEC_GPIO},
+constexpr int kUnitRowPins[kcan::modules::ReadoutModule::kRows] = {
+    CONFIG_KCAN_READOUT_UNIT_ROW0_GPIO,
+    CONFIG_KCAN_READOUT_UNIT_ROW1_GPIO,
+    CONFIG_KCAN_READOUT_UNIT_ROW2_GPIO,
+    CONFIG_KCAN_READOUT_UNIT_ROW3_GPIO,
+};
+constexpr int kUnitColumnPins[3] = {
+    CONFIG_KCAN_READOUT_UNIT_M_GPIO,
+    CONFIG_KCAN_READOUT_UNIT_KM_GPIO,
+    CONFIG_KCAN_READOUT_UNIT_PER_SEC_GPIO,
 };
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
 constexpr TickType_t kReceiveWait = pdMS_TO_TICKS(20);
@@ -60,10 +58,8 @@ void validate_pins() {
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
         CONFIG_KCAN_READOUT_CAN_TX_GPIO,
 #endif
-        kUnitPins[0][0], kUnitPins[0][1], kUnitPins[0][2],
-        kUnitPins[1][0], kUnitPins[1][1], kUnitPins[1][2],
-        kUnitPins[2][0], kUnitPins[2][1], kUnitPins[2][2],
-        kUnitPins[3][0], kUnitPins[3][1], kUnitPins[3][2],
+        kUnitRowPins[0], kUnitRowPins[1], kUnitRowPins[2], kUnitRowPins[3],
+        kUnitColumnPins[0], kUnitColumnPins[1], kUnitColumnPins[2],
     };
     for (std::size_t i = 0; i < sizeof(output_pins) / sizeof(output_pins[0]); ++i) {
         const bool valid = output_pins[i] >= 0 &&
@@ -183,28 +179,40 @@ private:
 class UnitIndicators {
 public:
     esp_err_t init() {
-        for (std::size_t row = 0; row < kcan::modules::ReadoutModule::kRows;
-             ++row) {
-            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
-                gpio_config_t config{};
-                config.pin_bit_mask = 1ULL << kUnitPins[row][indicator];
-                config.mode = GPIO_MODE_OUTPUT;
-                config.pull_up_en = GPIO_PULLUP_DISABLE;
-                config.pull_down_en = GPIO_PULLDOWN_DISABLE;
-                config.intr_type = GPIO_INTR_DISABLE;
-                const esp_err_t result = gpio_config(&config);
-                if (result != ESP_OK) return result;
-            }
+        for (const int pin : kUnitRowPins) {
+            gpio_config_t config{};
+            config.pin_bit_mask = 1ULL << pin;
+            config.mode = GPIO_MODE_OUTPUT;
+            config.pull_up_en = GPIO_PULLUP_DISABLE;
+            config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+            config.intr_type = GPIO_INTR_DISABLE;
+            const esp_err_t result = gpio_config(&config);
+            if (result != ESP_OK) return result;
         }
-        for (std::size_t row = 0; row < kcan::modules::ReadoutModule::kRows;
-             ++row) {
-            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
-                const esp_err_t result =
-                    gpio_set_level(static_cast<gpio_num_t>(kUnitPins[row][indicator]),
-                                   0);
-                if (result != ESP_OK) return result;
-            }
+        for (const int pin : kUnitColumnPins) {
+            gpio_config_t config{};
+            config.pin_bit_mask = 1ULL << pin;
+            config.mode = GPIO_MODE_OUTPUT;
+            config.pull_up_en = GPIO_PULLUP_DISABLE;
+            config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+            config.intr_type = GPIO_INTR_DISABLE;
+            const esp_err_t result = gpio_config(&config);
+            if (result != ESP_OK) return result;
         }
+        for (const int pin : kUnitRowPins) {
+            const esp_err_t result =
+                gpio_set_level(static_cast<gpio_num_t>(pin), 0);
+            if (result != ESP_OK) return result;
+        }
+        for (const int pin : kUnitColumnPins) {
+            const esp_err_t result =
+                gpio_set_level(static_cast<gpio_num_t>(pin), 1);
+            if (result != ESP_OK) return result;
+        }
+        active_[0][0] = active_[0][1] = active_[0][2] = false;
+        active_[1][0] = active_[1][1] = active_[1][2] = false;
+        active_[2][0] = active_[2][1] = active_[2][2] = false;
+        active_[3][0] = active_[3][1] = active_[3][2] = false;
         return ESP_OK;
     }
 
@@ -234,16 +242,50 @@ public:
                         break;
                 }
             }
-            const bool indicators[] = {metres, kilometres, per_second};
-            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
-                const esp_err_t result = gpio_set_level(
-                    static_cast<gpio_num_t>(kUnitPins[row][indicator]),
-                    indicators[indicator] ? 1 : 0);
+            active_[row][0] = metres;
+            active_[row][1] = kilometres;
+            active_[row][2] = per_second;
+        }
+        for (std::size_t row = kDisplayCount;
+             row < kcan::modules::ReadoutModule::kRows; ++row) {
+            active_[row][0] = false;
+            active_[row][1] = false;
+            active_[row][2] = false;
+        }
+
+        for (std::size_t row = 0; row < kcan::modules::ReadoutModule::kRows;
+             ++row) {
+            for (const int pin : kUnitRowPins) {
+                const esp_err_t result =
+                    gpio_set_level(static_cast<gpio_num_t>(pin), 0);
                 if (result != ESP_OK) return result;
             }
+            for (std::size_t column = 0; column < 3; ++column) {
+                const esp_err_t result = gpio_set_level(
+                    static_cast<gpio_num_t>(kUnitColumnPins[column]),
+                    active_[row][column] ? 0 : 1);
+                if (result != ESP_OK) return result;
+            }
+            esp_err_t result =
+                gpio_set_level(static_cast<gpio_num_t>(kUnitRowPins[row]), 1);
+            if (result != ESP_OK) return result;
+            esp_rom_delay_us(800);
+        }
+        for (const int pin : kUnitRowPins) {
+            const esp_err_t result =
+                gpio_set_level(static_cast<gpio_num_t>(pin), 0);
+            if (result != ESP_OK) return result;
+        }
+        for (const int pin : kUnitColumnPins) {
+            const esp_err_t result =
+                gpio_set_level(static_cast<gpio_num_t>(pin), 1);
+            if (result != ESP_OK) return result;
         }
         return ESP_OK;
     }
+
+private:
+    bool active_[kcan::modules::ReadoutModule::kRows][3]{};
 };
 
 class LegendDisplay {

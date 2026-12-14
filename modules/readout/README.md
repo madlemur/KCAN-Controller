@@ -40,12 +40,57 @@ every 100 ms without CAN. Other connected numeric rows cycle through subsequent
 selections. Live mode uses an SN65HVD230 CAN transceiver and shows the
 controller's AGL telemetry.
 
-The ESP32 proof of concept provides three GPIO unit LEDs per display line:
-metres (`m`), kilometres (`km`), and metres/kilometres per second (`/sec`).
-Speed values illuminate both their scale LED and `/sec`; distance values
-illuminate only their scale LED; time values illuminate no unit LEDs because
-the duration format identifies the value. Configure the 12 unit LED GPIOs in
-menuconfig. The implementation also keeps any unused row LEDs blank.
+The ESP32 proof of concept provides a 4-row by 3-column multiplexed unit LED
+matrix: metres (`m`), kilometres (`km`), and per second (`/sec`) are columns,
+and display lines are rows. Configure the four row and three column GPIOs in
+menuconfig. Speed values illuminate both their scale column and `/sec`;
+distance values illuminate only their scale column; time values illuminate no
+unit LEDs because the duration format identifies the value. Unused rows remain
+blank.
+
+### Unit LED matrix wiring
+
+The unit matrix uses the 3 columns and 4 rows described above, for 12 possible
+LED positions. The firmware activates a row for approximately 800 microseconds
+while setting the desired column levels. Connect each row and column through
+one of the following polarity arrangements:
+
+- **Common-anode / high-side row:** wire each LED anode to its row GPIO through
+  no LED-level resistor, each LED cathode to its column GPIO through a series
+  resistor, and make columns low to light an LED. The firmware currently uses
+  this arrangement: each row is normally low and is driven high while scanned,
+  while each active column is low and inactive columns are high.
+- **Common-cathode / low-side row:** a low-side implementation can instead tie
+  each row's LED cathodes together, but the firmware polarity must be changed
+  so row pins sink and column pins source. This arrangement is not the firmware
+  default.
+
+Use a series resistor on every active current path, typically in the range of
+220-1 kOhm depending on LED forward voltage and brightness. The matrix shares
+common ground with the ESP32, and no row or column LED should be driven directly
+from an ESP32 pin beyond its rated current. Use a transistor or other GPIO
+buffer for higher-brightness LEDs or supply voltages above 3.3 V.
+
+Wire the matrix as follows:
+
+| Matrix position | LED meaning | Firmware GPIO setting |
+|---|---|---|
+| Row 0, column m | Row 0 metres | `KCAN_READOUT_UNIT_ROW0_GPIO`, `KCAN_READOUT_UNIT_M_GPIO` |
+| Row 0, column km | Row 0 kilometres | `KCAN_READOUT_UNIT_ROW0_GPIO`, `KCAN_READOUT_UNIT_KM_GPIO` |
+| Row 0, column /sec | Row 0 speed | `KCAN_READOUT_UNIT_ROW0_GPIO`, `KCAN_READOUT_UNIT_PER_SEC_GPIO` |
+| Row 1, column m | Row 1 metres | `KCAN_READOUT_UNIT_ROW1_GPIO`, `KCAN_READOUT_UNIT_M_GPIO` |
+| Row 1, column km | Row 1 kilometres | `KCAN_READOUT_UNIT_ROW1_GPIO`, `KCAN_READOUT_UNIT_KM_GPIO` |
+| Row 1, column /sec | Row 1 speed | `KCAN_READOUT_UNIT_ROW1_GPIO`, `KCAN_READOUT_UNIT_PER_SEC_GPIO` |
+| Row 2, column m | Row 2 metres | `KCAN_READOUT_UNIT_ROW2_GPIO`, `KCAN_READOUT_UNIT_M_GPIO` |
+| Row 2, column km | Row 2 kilometres | `KCAN_READOUT_UNIT_ROW2_GPIO`, `KCAN_READOUT_UNIT_KM_GPIO` |
+| Row 2, column /sec | Row 2 speed | `KCAN_READOUT_UNIT_ROW2_GPIO`, `KCAN_READOUT_UNIT_PER_SEC_GPIO` |
+| Row 3, column m | Row 3 metres | `KCAN_READOUT_UNIT_ROW3_GPIO`, `KCAN_READOUT_UNIT_M_GPIO` |
+| Row 3, column km | Row 3 kilometres | `KCAN_READOUT_UNIT_ROW3_GPIO`, `KCAN_READOUT_UNIT_KM_GPIO` |
+| Row 3, column /sec | Row 3 speed | `KCAN_READOUT_UNIT_ROW3_GPIO`, `KCAN_READOUT_UNIT_PER_SEC_GPIO` |
+
+Configure every matrix GPIO to a valid, distinct ESP32 output in **KCAN Readout
+hardware**. Leave any unused matrix row and its configured GPIO present in the
+firmware; the firmware will keep it inactive.
 Each display line will eventually need a rotary encoder, but encoder inputs
 are not yet implemented.
 The firmware has not yet been verified on physical devices.
