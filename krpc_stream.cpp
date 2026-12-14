@@ -30,11 +30,11 @@
 #include "app/resource_catalog_publisher.h"
 #include "app/pico_vessel_configuration_operations.h"
 #include "app/pico_stream_update_hooks.h"
+#include "app/pico_krpc_support.h"
 
 #include "pico/critical_section.h"
 #include "pico/stdlib.h"
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -49,85 +49,17 @@
 
 namespace {
 
-class PicoClock final : public krpc::Clock {
-public:
-    /// Returns the wrapping millisecond counter since boot.
-    std::uint32_t now_ms() const override {
-        return to_ms_since_boot(get_absolute_time());
-    }
-
-    /// Blocks for the requested number of milliseconds.
-    void sleep_ms(std::uint32_t duration_ms) override {
-        ::sleep_ms(duration_ms);
-    }
-};
-
-class PicoLock final : public krpc::Lock {
-public:
-    /// Initializes a Pico critical section for transport receive state.
-    PicoLock() {
-        critical_section_init(&section_);
-    }
-
-    /// Enters the critical section, blocking until it is available.
-    void lock() override {
-        critical_section_enter_blocking(&section_);
-    }
-
-    /// Leaves the critical section.
-    void unlock() override {
-        critical_section_exit(&section_);
-    }
-
-private:
-    critical_section_t section_;
-};
-
 constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
-constexpr std::uint32_t kTrafficUpdateIntervalMs = 2000;
 constexpr std::uint32_t kTelemetryRefreshIntervalMs = 1000;
 static_assert(kJoystickTimeoutMs > 0);
-PicoClock clock;
+kcan::app::PicoClock clock;
 kcan::app::ResourceCatalogPublisher resource_catalog_publisher(clock);
-PicoLock receive_lock;
+kcan::app::PicoLock receive_lock;
 krpc::LwipTcpBackend tcp_backend;
 krpc::Transport transport(tcp_backend, receive_lock);
 krpc::RpcClient rpc_client(transport, clock);
-
-/// Converts a count over a nonzero elapsed interval to a saturated per-second rate.
-std::uint32_t rate_per_second(std::uint64_t count,
-                              std::uint32_t elapsed_ms) {
-    const std::uint64_t rate = count * 1000 / elapsed_ms;
-    return static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(rate, UINT32_MAX));
-}
-
-/// Takes transport/CAN counters and updates display rates at two-second intervals.
-/// Counter reads reset the accumulated counts.
-void update_traffic_display(std::uint32_t now_ms,
-                            std::uint32_t& last_update_ms) {
-    const std::uint32_t elapsed_ms = now_ms - last_update_ms;
-    if (elapsed_ms < kTrafficUpdateIntervalMs) {
-        return;
-    }
-    last_update_ms = now_ms;
-
-    const std::uint64_t network_bytes =
-        static_cast<std::uint64_t>(
-            transport.take_rx_bytes()) +
-        transport.take_tx_bytes();
-    std::uint32_t can_rx_frames = 0;
-    std::uint32_t can_tx_frames = 0;
-    can_take_traffic_counts(can_rx_frames, can_tx_frames);
-
-    const std::uint64_t can_frames =
-        static_cast<std::uint64_t>(can_rx_frames) + can_tx_frames;
-    status_display_set_traffic(
-        rate_per_second(network_bytes, elapsed_ms),
-        rate_per_second(can_frames, elapsed_ms));
-}
 
 /// Closes the current TCP transport.
 void abort_tcp() {
@@ -427,8 +359,9 @@ void run_connected_session(
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
-        update_traffic_display(to_ms_since_boot(get_absolute_time()),
-                               last_traffic_update_ms);
+        kcan::app::update_traffic_display(
+            to_ms_since_boot(get_absolute_time()),
+            last_traffic_update_ms, transport);
         if (!wifi_link_is_up()) {
             can_set_controller_status(false, false);
             ensure_wifi_connected();
@@ -514,8 +447,9 @@ void run_krpc_session_loop(const char* host, unsigned short port) {
         ensure_wifi_connected();
         can_set_controller_status(true, false);
         rpc_client.reset();
-        update_traffic_display(to_ms_since_boot(get_absolute_time()),
-                               last_traffic_update_ms);
+        kcan::app::update_traffic_display(
+            to_ms_since_boot(get_absolute_time()),
+            last_traffic_update_ms, transport);
         if (!perform_handshake(host, port, session_state)) {
             continue;
         }

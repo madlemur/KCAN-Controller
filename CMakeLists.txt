@@ -113,6 +113,7 @@ target_link_libraries(kcan_can PUBLIC
 add_library(kcan_krpc STATIC
     krpc_stream.cpp
     app/wifi_link.cpp
+    app/pico_krpc_support.cpp
     app/krpc_stream_operations.cpp
     app/resource_catalog_publisher.cpp
     app/pico_vessel_configuration_operations.cpp
