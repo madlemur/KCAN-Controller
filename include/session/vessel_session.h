@@ -40,9 +40,14 @@ public:
         return last_scene == static_cast<std::uint32_t>(Scene::Flight);
     }
 
-    /// Reports flight setup or resource-stream presence; it does not inspect every registry.
+    /// Reports whether any vessel-specific stream state is present.
     bool has_vessel_streams() const {
-        return flight_streams_added || !resource_catalog.streams.empty();
+        return flight_streams_added ||
+               flight_streams.size() > 0 ||
+               navball_streams.size() > 0 ||
+               readout_streams.size() > 0 ||
+               resource_streams.size() > 0 ||
+               !resource_catalog.streams.empty();
     }
 
     /// Reports whether the scene is Flight and flight streams are marked configured.

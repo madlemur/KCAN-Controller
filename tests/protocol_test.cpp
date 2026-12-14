@@ -321,6 +321,43 @@ int main() {
     }
     {
         kcan::VesselSession session;
+        FakeStreamOperations operations;
+        operations.add_succeed = true;
+        operations.next_stream_id = 100;
+
+        assert(!session.has_vessel_streams());
+        assert(session.navball_streams.add(
+            {kcan::FeatureKind::NavballProgradeDirection,
+             "SpaceCenter", "Flight_direction", 0.0f},
+            {}, operations));
+        assert(session.has_vessel_streams());
+
+        session.reset_vessel();
+        assert(!session.has_vessel_streams());
+        assert(session.readout_streams.add(
+            {kcan::FeatureKind::ReadoutGroundAltitude,
+             "SpaceCenter", "Flight_get_SurfaceAltitude", 0.0f},
+            {}, operations));
+        assert(session.has_vessel_streams());
+
+        session.reset_vessel();
+        assert(!session.has_vessel_streams());
+        assert(session.resource_streams.add(
+            {kcan::FeatureKind::ResourceAmount,
+             "SpaceCenter", "Resources_Amount", 0.0f},
+            {}, operations));
+        assert(session.has_vessel_streams());
+
+        session.reset_vessel();
+        assert(!session.has_vessel_streams());
+        assert(session.flight_streams.add(
+            {kcan::FeatureKind::FlightAltitude,
+             "SpaceCenter", "Flight_get_MeanAltitude", 0.0f},
+            {}, operations));
+        assert(session.has_vessel_streams());
+    }
+    {
+        kcan::VesselSession session;
         session.resource_catalog.streams = {
             {12, 0, false},
             {13, 0, true},
