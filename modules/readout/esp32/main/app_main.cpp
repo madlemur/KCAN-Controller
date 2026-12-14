@@ -26,6 +26,20 @@ namespace {
 constexpr char kTag[] = "kcan_readout";
 constexpr std::uint32_t kDisplayPeriodMs = 100;
 constexpr std::size_t kDisplayCount = CONFIG_KCAN_READOUT_DISPLAY_COUNT;
+constexpr int kUnitPins[kcan::modules::ReadoutModule::kRows][3] = {
+    {CONFIG_KCAN_READOUT_UNIT_ROW0_M_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW0_KM_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW0_PER_SEC_GPIO},
+    {CONFIG_KCAN_READOUT_UNIT_ROW1_M_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW1_KM_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW1_PER_SEC_GPIO},
+    {CONFIG_KCAN_READOUT_UNIT_ROW2_M_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW2_KM_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW2_PER_SEC_GPIO},
+    {CONFIG_KCAN_READOUT_UNIT_ROW3_M_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW3_KM_GPIO,
+     CONFIG_KCAN_READOUT_UNIT_ROW3_PER_SEC_GPIO},
+};
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
 constexpr TickType_t kReceiveWait = pdMS_TO_TICKS(20);
 kcan::esp32::TwaiTransport can;
@@ -39,35 +53,47 @@ std::uint32_t now_ms() {
 /// Abort unless required pins are valid, distinct, and output-capable where
 /// needed. Live mode additionally validates CAN TX and RX.
 void validate_pins() {
-    const int pins[] = {
+    const int output_pins[] = {
         CONFIG_KCAN_READOUT_SPI_MOSI_GPIO, CONFIG_KCAN_READOUT_SPI_CLOCK_GPIO,
         CONFIG_KCAN_READOUT_SPI_CS_GPIO, CONFIG_KCAN_READOUT_I2C_SDA_GPIO,
         CONFIG_KCAN_READOUT_I2C_SCL_GPIO,
 #ifndef CONFIG_KCAN_READOUT_DEMO_MODE
         CONFIG_KCAN_READOUT_CAN_TX_GPIO,
-        CONFIG_KCAN_READOUT_CAN_RX_GPIO,
 #endif
+        kUnitPins[0][0], kUnitPins[0][1], kUnitPins[0][2],
+        kUnitPins[1][0], kUnitPins[1][1], kUnitPins[1][2],
+        kUnitPins[2][0], kUnitPins[2][1], kUnitPins[2][2],
+        kUnitPins[3][0], kUnitPins[3][1], kUnitPins[3][2],
     };
-    for (std::size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); ++i) {
-#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
-        const bool input_only = i == 6;
-#else
-        const bool input_only = false;
-#endif
-        const bool valid = pins[i] >= 0 && pins[i] < GPIO_PIN_COUNT &&
-            (input_only ? GPIO_IS_VALID_GPIO(pins[i])
-                        : GPIO_IS_VALID_OUTPUT_GPIO(pins[i]));
+    for (std::size_t i = 0; i < sizeof(output_pins) / sizeof(output_pins[0]); ++i) {
+        const bool valid = output_pins[i] >= 0 &&
+            output_pins[i] < GPIO_PIN_COUNT &&
+            GPIO_IS_VALID_OUTPUT_GPIO(output_pins[i]);
         if (!valid) {
-            ESP_LOGE(kTag, "Set valid SPI, I2C and (in live mode) CAN GPIOs");
+            ESP_LOGE(kTag, "Set valid SPI, I2C, unit LED and CAN TX GPIOs");
             abort();
         }
         for (std::size_t j = 0; j < i; ++j) {
-            if (pins[i] == pins[j]) {
-                ESP_LOGE(kTag, "SPI, I2C and CAN GPIOs must be distinct");
+            if (output_pins[i] == output_pins[j]) {
+                ESP_LOGE(kTag, "SPI, I2C, unit LED and CAN TX GPIOs must be distinct");
                 abort();
             }
         }
     }
+#ifndef CONFIG_KCAN_READOUT_DEMO_MODE
+    const int can_rx = CONFIG_KCAN_READOUT_CAN_RX_GPIO;
+    if (can_rx < 0 || can_rx >= GPIO_PIN_COUNT ||
+        !GPIO_IS_VALID_GPIO(can_rx)) {
+        ESP_LOGE(kTag, "Set a valid CAN RX GPIO");
+        abort();
+    }
+    for (const int output_pin : output_pins) {
+        if (can_rx == output_pin) {
+            ESP_LOGE(kTag, "CAN RX GPIO must be distinct");
+            abort();
+        }
+    }
+#endif
 }
 
 class Max7219Display {
@@ -152,6 +178,72 @@ private:
     }
 
     spi_device_handle_t device_ = nullptr;
+};
+
+class UnitIndicators {
+public:
+    esp_err_t init() {
+        for (std::size_t row = 0; row < kcan::modules::ReadoutModule::kRows;
+             ++row) {
+            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
+                gpio_config_t config{};
+                config.pin_bit_mask = 1ULL << kUnitPins[row][indicator];
+                config.mode = GPIO_MODE_OUTPUT;
+                config.pull_up_en = GPIO_PULLUP_DISABLE;
+                config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+                config.intr_type = GPIO_INTR_DISABLE;
+                const esp_err_t result = gpio_config(&config);
+                if (result != ESP_OK) return result;
+            }
+        }
+        for (std::size_t row = 0; row < kcan::modules::ReadoutModule::kRows;
+             ++row) {
+            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
+                const esp_err_t result =
+                    gpio_set_level(static_cast<gpio_num_t>(kUnitPins[row][indicator]),
+                                   0);
+                if (result != ESP_OK) return result;
+            }
+        }
+        return ESP_OK;
+    }
+
+    esp_err_t present(
+        const kcan::modules::ReadoutRow (&rows)[kcan::modules::ReadoutModule::kRows]) {
+        for (std::size_t row = 0; row < kDisplayCount; ++row) {
+            bool metres = false;
+            bool kilometres = false;
+            bool per_second = false;
+            if (rows[row].state == kcan::modules::ReadoutState::Available) {
+                switch (rows[row].unit) {
+                    case kcan::modules::ReadoutUnit::Metres:
+                        metres = true;
+                        break;
+                    case kcan::modules::ReadoutUnit::Kilometres:
+                        kilometres = true;
+                        break;
+                    case kcan::modules::ReadoutUnit::MetresPerSecond:
+                        metres = true;
+                        per_second = true;
+                        break;
+                    case kcan::modules::ReadoutUnit::KilometresPerSecond:
+                        kilometres = true;
+                        per_second = true;
+                        break;
+                    default:
+                        break;
+                }
+            }
+            const bool indicators[] = {metres, kilometres, per_second};
+            for (std::size_t indicator = 0; indicator < 3; ++indicator) {
+                const esp_err_t result = gpio_set_level(
+                    static_cast<gpio_num_t>(kUnitPins[row][indicator]),
+                    indicators[indicator] ? 1 : 0);
+                if (result != ESP_OK) return result;
+            }
+        }
+        return ESP_OK;
+    }
 };
 
 class LegendDisplay {
@@ -257,6 +349,8 @@ void service_can() {
 /// numeric rows first. Initialization and live CAN error paths may abort.
 extern "C" void app_main() {
     validate_pins();
+    UnitIndicators unit_indicators;
+    ESP_ERROR_CHECK(unit_indicators.init());
     Max7219Display display;
     ESP_ERROR_CHECK(display.init());
     LegendDisplay legend;
@@ -308,6 +402,11 @@ extern "C" void app_main() {
             kcan::modules::ReadoutRow rows[kcan::modules::ReadoutModule::kRows];
             for (std::size_t i = 0; i < kcan::modules::ReadoutModule::kRows; ++i) {
                 if (!module.row(i, now, rows[i])) abort();
+            }
+            const esp_err_t unit_result = unit_indicators.present(rows);
+            if (unit_result != ESP_OK) {
+                ESP_LOGE(kTag, "Unit indicator update failed: %s",
+                         esp_err_to_name(unit_result));
             }
             const esp_err_t display_result = display.present(rows);
             if (display_result != ESP_OK) {

@@ -55,4 +55,44 @@ menu "KCAN Readout hardware"
         int "CAN RX GPIO (connect to SN65HVD230 RXD)"
         default -1
 
+    config KCAN_READOUT_UNIT_ROW0_M_GPIO
+        int "Row 0 metres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW0_KM_GPIO
+        int "Row 0 kilometres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW0_PER_SEC_GPIO
+        int "Row 0 per-second LED GPIO"
+        default -1
+
+    config KCAN_READOUT_UNIT_ROW1_M_GPIO
+        int "Row 1 metres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW1_KM_GPIO
+        int "Row 1 kilometres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW1_PER_SEC_GPIO
+        int "Row 1 per-second LED GPIO"
+        default -1
+
+    config KCAN_READOUT_UNIT_ROW2_M_GPIO
+        int "Row 2 metres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW2_KM_GPIO
+        int "Row 2 kilometres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW2_PER_SEC_GPIO
+        int "Row 2 per-second LED GPIO"
+        default -1
+
+    config KCAN_READOUT_UNIT_ROW3_M_GPIO
+        int "Row 3 metres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW3_KM_GPIO
+        int "Row 3 kilometres LED GPIO"
+        default -1
+    config KCAN_READOUT_UNIT_ROW3_PER_SEC_GPIO
+        int "Row 3 per-second LED GPIO"
+        default -1
+
 endmenu

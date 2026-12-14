@@ -40,10 +40,14 @@ every 100 ms without CAN. Other connected numeric rows cycle through subsequent
 selections. Live mode uses an SN65HVD230 CAN transceiver and shows the
 controller's AGL telemetry.
 
-Rotary encoders and unit indicators remain to be implemented. **Live values
-automatically scale between metres and kilometres, but their unit is not
-displayed**. Do not rely on the live display for interpreting altitude until
-unit indicators are implemented.
+The ESP32 proof of concept provides three GPIO unit LEDs per display line:
+metres (`m`), kilometres (`km`), and metres/kilometres per second (`/sec`).
+Speed values illuminate both their scale LED and `/sec`; distance values
+illuminate only their scale LED; time values illuminate no unit LEDs because
+the duration format identifies the value. Configure the 12 unit LED GPIOs in
+menuconfig. The implementation also keeps any unused row LEDs blank.
+Each display line will eventually need a rotary encoder, but encoder inputs
+are not yet implemented.
 The firmware has not yet been verified on physical devices.
 
 From the repository root:
