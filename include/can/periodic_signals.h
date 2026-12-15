@@ -82,6 +82,16 @@ inline EncodeResult encode_navball_marker_row(const FlightSnapshot& snapshot,
                                  frame));
 }
 
+/// Encodes the vessel-attitude quaternion when it is fresh.
+inline EncodeResult encode_navball_attitude_row(
+    const FlightSnapshot& snapshot, std::size_t, Frame& frame) {
+    if (!snapshot.navball_attitude_fresh) {
+        return EncodeResult::Skip;
+    }
+    return result(encode_quaternion(kNavballVesselAttitudeSignalId,
+                                    snapshot.navball_attitude, frame));
+}
+
 /// Converts fresh delta-v from centimetres per second and encodes it.
 inline EncodeResult encode_maneuver_delta_v_row(const FlightSnapshot& snapshot,
                                                 std::size_t, Frame& frame) {
@@ -119,6 +129,8 @@ inline constexpr PeriodicSignal kTable[] = {
      kFlightPeriodMs, 1, encode_navball_status_row},
     {"Failed to send navball direction", SnapshotGroup::Navball,
      kFlightPeriodMs, kNavballMarkerCount, encode_navball_marker_row},
+    {"Failed to send navball attitude", SnapshotGroup::Navball,
+     kFlightPeriodMs, 1, encode_navball_attitude_row},
     {"Failed to send maneuver delta-v", SnapshotGroup::Maneuver,
      kFlightPeriodMs, 1, encode_maneuver_delta_v_row},
     {"Failed to send current stage", SnapshotGroup::Maneuver,

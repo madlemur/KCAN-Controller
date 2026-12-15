@@ -149,12 +149,11 @@ private:
         while (queue_try_remove(&can_message_queue, &message)) {
             kcan::Frame frame = {};
             if (message.type == kcan::QueuedTxType::SceneChange) {
-                if (!controller_wifi_connected.load(std::memory_order_acquire) ||
-                    !controller_krpc_connected.load(std::memory_order_acquire)) {
-                    continue;
-                }
                 apply_scene(message.payload.scene);
-                send_scene_status(current_time_ms());
+                if (controller_wifi_connected.load(std::memory_order_acquire) &&
+                    controller_krpc_connected.load(std::memory_order_acquire)) {
+                    send_scene_status(current_time_ms());
+                }
                 continue;
             }
             if (!kcan::encode_queued_tx(message, frame)) {
@@ -208,6 +207,16 @@ private:
         const std::uint32_t groups = snapshot_schedule_.take_due(now_ms);
         if (groups == 0) {
             return;
+        }
+
+        if (kcan::SnapshotSchedule::includes(
+                groups, kcan::SnapshotGroup::Navball)) {
+            kcan::Frame scene_frame{};
+            send_or_stop(
+                kcan::encode_scene_status(
+                    {current_scene()}, scene_frame),
+                scene_frame, "Failed to encode navball scene snapshot",
+                "Failed to send navball scene snapshot");
         }
 
         // Navball, Flight and Maneuver replies come from the signal table;
@@ -464,6 +473,14 @@ bool can_set_navball_direction(
 
 bool can_clear_navball_direction(std::uint16_t signal_id) {
     return flight_state.clear_navball_direction(signal_id);
+}
+
+bool can_set_navball_attitude(const kcan::UnitQuaternion& attitude) {
+    return flight_state.set_navball_attitude(attitude, current_time_ms());
+}
+
+void can_clear_navball_attitude() {
+    flight_state.clear_navball_attitude();
 }
 
 void can_take_traffic_counts(std::uint32_t& rx_frames,

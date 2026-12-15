@@ -89,6 +89,15 @@ bool NavballDirectionFeature::configure(
     success = add_optional_stream(
         registry, FeatureKind::NavballTargetDockingPort,
         "get_TargetDockingPort", {}, operations) && success;
+    if (session.active_vessel_id != 0 &&
+        session.navball_reference_frame_id != 0) {
+        success = registry.add(
+            {FeatureKind::NavballAttitude, "SpaceCenter",
+             "Vessel_Rotation", 0.0f},
+            {krpc::encode_varint(session.active_vessel_id),
+             krpc::encode_varint(session.navball_reference_frame_id)},
+            operations) && success;
+    }
     return success;
 }
 
@@ -98,6 +107,22 @@ bool NavballDirectionFeature::handle(
     bool stream_is_null,
     VesselSession& session,
     StreamOperations& operations) const {
+    if (feature == FeatureKind::NavballAttitude) {
+        if (!session.should_process_flight_streams()) {
+            return true;
+        }
+        if (stream_is_null) {
+            can_clear_navball_attitude();
+            return true;
+        }
+        double w = 0.0, x = 0.0, y = 0.0, z = 0.0;
+        if (!krpc::decode_quaternion(value, w, x, y, z)) {
+            return false;
+        }
+        return can_set_navball_attitude(
+            {static_cast<float>(w), static_cast<float>(x),
+             static_cast<float>(y), static_cast<float>(z)});
+    }
     if (!session.should_process_flight_streams()) {
         return true;
     }

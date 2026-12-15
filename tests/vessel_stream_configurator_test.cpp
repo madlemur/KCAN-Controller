@@ -237,7 +237,7 @@ void test_vessel_stream_configuration() {
     assert(session.flight_streams_added);
     assert(session.control_bridge.control_object_id == 77);
     assert(session.navball_reference_frame_id == 88);
-    assert(session.navball_streams.size() == 10);
+    assert(session.navball_streams.size() == 11);
     // Steps run in list order; each one invokes only its own procedures.
     std::vector<std::string> expected_procedures;
     expected_procedures.push_back("Vessel_Flight");
@@ -328,6 +328,9 @@ bool can_set_navball_direction(
     std::uint16_t, const kcan::NormalizedVector3&) { return true; }
 /// Accepts navball direction clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
+/// Accepts navball attitude publications and clears.
+bool can_set_navball_attitude(const kcan::UnitQuaternion&) { return true; }
+void can_clear_navball_attitude() {}
 
 /// Runs vessel configuration, stream setup, and rollback checks.
 int main() {

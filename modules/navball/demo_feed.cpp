@@ -20,6 +20,19 @@ bool feed_demo_frames(NavballModule& navball, std::uint32_t sample) {
         navball.on_frame(frame);
     }
 
+    const float pitch = 0.35f * std::sin(static_cast<float>(sample) * 0.025f);
+    const float roll = 0.55f * std::cos(static_cast<float>(sample) * 0.018f);
+    const float cy = std::cos(pitch * 0.5f);
+    const float sy = std::sin(pitch * 0.5f);
+    const float cr = std::cos(roll * 0.5f);
+    const float sr = std::sin(roll * 0.5f);
+    const UnitQuaternion attitude = {cy * cr, cy * sr, sy * cr, -sy * sr};
+    if (!encode_quaternion(kNavballVesselAttitudeSignalId,
+                           attitude, frame)) {
+        return false;
+    }
+    navball.on_frame(frame);
+
     const NavballStatus status = {
         true, (sample / 20) % 2 == 0, true,
     };

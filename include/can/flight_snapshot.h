@@ -27,6 +27,8 @@ struct FlightSnapshot {
     bool maneuver_delta_v_fresh = false;
     bool stage_fresh = false;
     bool navball_status_fresh = false;
+    UnitQuaternion navball_attitude{};
+    bool navball_attitude_fresh = false;
     NavballMarkerSnapshot navball_markers[kNavballMarkerCount]{};
     ReadoutTelemetry readout[kReadoutValueCount]{};
 };

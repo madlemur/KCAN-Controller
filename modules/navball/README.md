@@ -100,7 +100,7 @@ data. Status badges follow an arc across the top rim, with the CAN warning at
 the lower left.
 
 The warning pill covers only the navball's own link: `NO CAN` (no bus traffic
-for 500 ms) or `NO DATA` (in Flight, no navball status or marker for 3 s).
+for 1500 ms) or `NO DATA` (in Flight, no navball status or marker for 3 s).
 Scene status carries no Wi-Fi or kRPC details; controller problems are shown
 by the controller's own status display. Markers and status badges are hidden
 once their data is older than 3 s. While flight data is missing, the module
@@ -113,8 +113,6 @@ The controller supplies navball status and direction streams in every build.
 
 - Vector3 markers use the active vessel reference frame. The display maps X
   right, Y up, and positive Z toward the viewer.
-- Quaternion frames are not applied because their reference frame and
-  relationship to navball vectors are unspecified.
 - A scene-status heartbeat must arrive after module startup before flight data
   is displayed. The controller repeats it once per second.
 

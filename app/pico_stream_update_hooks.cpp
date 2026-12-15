@@ -100,6 +100,8 @@ void PicoStreamUpdateHooks::invalidate_feature(
         can_clear_navball_direction(kNavballAntiTargetSignalId); break;
     case FeatureKind::NavballManeuverDirection:
         can_clear_navball_direction(kNavballManeuverSignalId); break;
+    case FeatureKind::NavballAttitude:
+        can_clear_navball_attitude(); break;
     case FeatureKind::ReadoutGroundAltitude:
         can_clear_readout_value(ReadoutValue::GroundAltitude); break;
     case FeatureKind::ReadoutOrbitalSpeed:

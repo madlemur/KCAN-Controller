@@ -67,6 +67,7 @@ bool is_navball_frame(const kcan::Frame& frame) {
 /// Receive failures are retried; a full module queue logs and drops the frame.
 /// Even invalid or unrelated dequeued frames mark CAN activity.
 void can_receive_task(void*) {
+    static bool first_frame_logged = false;
     while (true) {
         kcan::esp32::ReceivedFrame received{};
         const esp_err_t result = can.receive(received, portMAX_DELAY);
@@ -77,6 +78,17 @@ void can_receive_task(void*) {
         }
         last_can_rx_ticks.store(xTaskGetTickCount(),
                                 std::memory_order_relaxed);
+        if (!first_frame_logged) {
+            first_frame_logged = true;
+            ESP_LOGI(kTag,
+                     "First CAN frame received: id=0x%08lX len=%u valid=%u data0=0x%02X",
+                     static_cast<unsigned long>(received.frame.id),
+                     static_cast<unsigned>(received.frame.length),
+                     received.valid ? 1U : 0U,
+                     received.frame.length > 0
+                         ? static_cast<unsigned>(received.frame.data[0])
+                         : 0U);
+        }
         if (!received.valid || !is_navball_frame(received.frame)) {
             continue;
         }
@@ -129,7 +141,7 @@ void update_link(kcan::modules::NavballModule& navball) {
         last_can_rx_ticks.load(std::memory_order_relaxed);
     navball.set_can_link_stale(
         static_cast<TickType_t>(xTaskGetTickCount() - last_rx) >=
-        pdMS_TO_TICKS(500));
+        pdMS_TO_TICKS(1500));
     navball.tick(now_ms());
 }
 
@@ -137,7 +149,7 @@ void update_link(kcan::modules::NavballModule& navball) {
 /// A failed submission still advances the backoff.
 void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
                                  kcan::RequestBackoff& backoff) {
-    if (!navball.needs_snapshot()) {
+    if (!navball.needs_snapshot() && !navball.needs_scene_status()) {
         backoff.reset();
     } else if (backoff.due(now_ms())) {
         request_navball_snapshot();
@@ -148,12 +160,33 @@ void request_snapshots_if_needed(kcan::modules::NavballModule& navball,
 /// Wait up to one UI period for a frame, then process queued frames.
 /// All frames drained in the batch share one timestamp; decode results are ignored.
 void drain_frames(kcan::modules::NavballModule& navball) {
+    static bool first_scene_logged = false;
+    static bool first_attitude_logged = false;
     kcan::Frame frame{};
     if (xQueueReceive(frame_queue, &frame, kUiPeriod) != pdTRUE) {
         return;
     }
     navball.tick(now_ms());
     navball.on_frame(frame);
+    kcan::Identifier identifier{};
+    if (kcan::decode_identifier(frame.id, identifier)) {
+        if (identifier.signal_id == kcan::kSceneStatusSignalId &&
+            !first_scene_logged) {
+            kcan::SceneStatus scene{};
+            if (kcan::decode_scene_status(frame, scene)) {
+                first_scene_logged = true;
+                ESP_LOGI(kTag, "First scene received: %s",
+                         kcan::scene_name(scene.scene));
+            }
+        }
+        if (identifier.type == kcan::MessageType::Quaternion &&
+            identifier.signal_id ==
+                kcan::kNavballVesselAttitudeSignalId &&
+            !first_attitude_logged) {
+            first_attitude_logged = true;
+            ESP_LOGI(kTag, "First vessel-attitude frame received");
+        }
+    }
     while (xQueueReceive(frame_queue, &frame, 0) == pdTRUE) {
         navball.on_frame(frame);
     }

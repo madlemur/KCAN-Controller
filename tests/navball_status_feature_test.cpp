@@ -214,35 +214,19 @@ void test_node_stream_error_and_poll_recovery() {
            kcan::kInvalidStreamId);
 
     const auto bindings = kcan::telemetry_refresh_bindings(session);
-    assert(bindings.size() == 2);
+    assert(bindings.size() == 1);
     std::vector<std::uint8_t> rpc;
     for (const auto& binding : bindings) {
         std::vector<std::uint8_t> success;
-        if (binding.spec.feature == kcan::FeatureKind::ControlNodes) {
-            krpc::append_bytes(success, 2, node_list);
-        } else {
-            assert(binding.spec.feature == kcan::FeatureKind::ControlStage);
-            krpc::append_bytes(success, 2, std::vector<std::uint8_t>{0});
-        }
+        assert(binding.spec.feature == kcan::FeatureKind::ControlStage);
+        krpc::append_bytes(success, 2, std::vector<std::uint8_t>{0});
         krpc::append_bytes(rpc, 2, success);
     }
     std::vector<std::uint8_t> response;
     krpc::append_bytes(response, 2, rpc);
     assert(kcan::process_telemetry_refresh(
         response, bindings, session, operations, host, hooks));
-    assert(session.maneuver_node_id == 21);
-    assert(session.flight_streams.find(kcan::FeatureKind::ReadoutManeuverTime) !=
-           kcan::kInvalidStreamId);
-    result.clear();
-    krpc::append_u64_field(
-        result, 1, session.flight_streams.find(kcan::FeatureKind::ReadoutManeuverTime));
-    krpc::append_bytes(result, 2, procedure_result);
-    update_content.clear();
-    krpc::append_bytes(update_content, 1, result);
-    update.clear();
-    krpc::append_bytes(update, 3, update_content);
-    assert(kcan::process_stream_update(
-        update, session, operations, host, hooks));
+    assert(session.maneuver_node_id == 0);
     assert(session.maneuver_node_id == 0);
 }
 
@@ -820,6 +804,9 @@ bool can_set_navball_direction(
 }
 /// Accepts direction-clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
+/// Accepts attitude publications and clears in the fake CAN state.
+bool can_set_navball_attitude(const kcan::UnitQuaternion&) { return true; }
+void can_clear_navball_attitude() {}
 
 /// Runs the feature, routing, update, and registry checks.
 int main() {

@@ -81,6 +81,31 @@ public:
         return true;
     }
 
+    /// Normalizes and quantizes a vessel-attitude quaternion.
+    bool set_navball_attitude(const UnitQuaternion& attitude,
+                              std::uint32_t now_ms) {
+        Frame frame{};
+        if (!encode_quaternion(kNavballVesselAttitudeSignalId,
+                               attitude, frame)) {
+            return false;
+        }
+        std::uint16_t signal_id = 0;
+        UnitQuaternion normalized{};
+        if (!decode_quaternion(frame, signal_id, normalized) ||
+            signal_id != kNavballVesselAttitudeSignalId) {
+            return false;
+        }
+        update([&](Data& data) {
+            data.attitude.set(normalized, now_ms);
+        });
+        return true;
+    }
+
+    /// Marks the vessel-attitude quaternion unavailable.
+    void clear_navball_attitude() {
+        update([](Data& data) { data.attitude.clear(); });
+    }
+
     /// Stores altitude in centimetres with its update timestamp.
     void set_altitude(std::uint32_t altitude_cm, std::uint32_t now_ms) {
         update([&](Data& data) { data.altitude.set(altitude_cm, now_ms); });
@@ -219,6 +244,11 @@ public:
                 out.direction = marker.direction;
             }
         }
+        state.navball_attitude_fresh =
+            data.attitude.is_fresh(now_ms, freshness_timeout_ms);
+        if (state.navball_attitude_fresh) {
+            state.navball_attitude = data.attitude.value;
+        }
         for (std::size_t index = 0; index < kReadoutValueCount; ++index) {
             state.readout[index] = {
                 static_cast<ReadoutValue>(index),
@@ -249,7 +279,7 @@ private:
 
         /// Resets the value and marks it unavailable.
         void clear() {
-            value = 0;
+            value = T{};
             available = false;
         }
 
@@ -261,7 +291,7 @@ private:
                        now_ms, updated_ms, freshness_timeout_ms);
         }
 
-        T value = 0;
+        T value{};
         std::uint32_t updated_ms = 0;
         bool available = false;
     };
@@ -285,6 +315,7 @@ private:
         TimedValue<std::uint8_t> stage;
         StatusField status[kStatusFieldCount];
         Marker markers[kNavballMarkerCount];
+        TimedValue<UnitQuaternion> attitude;
         TimedValue<double> readout[kReadoutValueCount];
     };
     /// Returns the marker index, or kNavballMarkerCount for an unknown ID.

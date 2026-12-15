@@ -62,6 +62,13 @@ bool dispatch_stream_value(
         // kRPC enum values use protobuf sint32 zigzag encoding.
         const std::uint32_t scene =
             static_cast<std::uint32_t>(encoded_scene >> 1);
+        static bool first_scene_logged = false;
+        if (!first_scene_logged) {
+            first_scene_logged = true;
+            std::printf("First kRPC scene stream value: wire=%llu decoded=%lu\n",
+                        static_cast<unsigned long long>(encoded_scene),
+                        static_cast<unsigned long>(scene));
+        }
         const SceneTransition transition = session.update_scene(scene);
         if (transition.changed) {
             hooks.publish_scene_change(scene);

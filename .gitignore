@@ -1,5 +1,6 @@
 build
 /build-tests/
+/build-pico/
 include/config/local_config.h
 !.vscode/*
 modules/navball/esp32/sdkconfig

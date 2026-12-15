@@ -53,6 +53,16 @@ public:
     virtual void fill_hemisphere(std::int16_t x, std::int16_t y,
                                  std::int16_t radius, bool upper,
                                  DisplayColor color) = 0;
+    /// Draws the sky/ground split rotated by vessel attitude.
+    /// Implementations may ignore attitude angles and retain a static horizon.
+    virtual void fill_horizon(std::int16_t x, std::int16_t y,
+                              std::int16_t radius, float pitch,
+                              float roll) {
+        static_cast<void>(pitch);
+        static_cast<void>(roll);
+        fill_hemisphere(x, y, radius, true, DisplayColor::Sky);
+        fill_hemisphere(x, y, radius, false, DisplayColor::Ground);
+    }
     /// Draws a circle outline.
     virtual void draw_circle(std::int16_t x, std::int16_t y,
                              std::int16_t radius, DisplayColor color) = 0;
@@ -117,6 +127,8 @@ public:
     /// Reports whether timed Flight data is missing or expired.
     /// Does not check CAN-link state or send a request itself.
     bool needs_snapshot() const;
+    /// Reports whether the module has not received any scene-status heartbeat.
+    bool needs_scene_status() const;
 
 private:
     // The controller sends navball data every 250 ms while it is fresh.
@@ -128,6 +140,11 @@ private:
         kcan::SignalFreshness age{kNavballFreshMs, kNavballAlarmMs};
     };
 
+    struct AttitudeState {
+        kcan::UnitQuaternion attitude{1.0f, 0.0f, 0.0f, 0.0f};
+        kcan::SignalFreshness age{kNavballFreshMs, kNavballAlarmMs};
+    };
+
     // Everything received during Flight; reset as a unit on any scene change.
     // Only the navball status (SAS, RCS, target) and the direction markers are
     // used; altitude, speed, vertical speed, delta-v and stage are not decoded.
@@ -135,6 +152,7 @@ private:
         kcan::NavballStatus status{};
         kcan::SignalFreshness status_age{kNavballFreshMs, kNavballAlarmMs};
         MarkerState markers[kcan::kNavballMarkerCount]{};
+        AttitudeState attitude{};
     };
 
     struct Sphere {
@@ -145,6 +163,8 @@ private:
 
     /// Decodes and records a recognized marker and its current timestamp.
     bool on_vector_frame(const kcan::Frame& frame);
+    /// Decodes and records the vessel-attitude quaternion.
+    bool on_attitude_frame(const kcan::Frame& frame);
     /// Reports whether a known Flight scene is active.
     bool in_flight() const;
     /// Draws the active scene name outside Flight.

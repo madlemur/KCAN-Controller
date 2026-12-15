@@ -184,6 +184,32 @@ void Rgb565Canvas::fill_hemisphere(int cx, int cy, int radius, bool upper,
     }
 }
 
+void Rgb565Canvas::fill_horizon(int cx, int cy, int radius, float pitch,
+                                float roll) {
+    const float pitch_offset = std::clamp(
+        -std::sin(pitch) * static_cast<float>(radius) * 1.35f,
+        static_cast<float>(-radius),
+        static_cast<float>(radius));
+    const float roll_slope = std::clamp(std::tan(roll), -1.0f, 1.0f);
+    for (int offset_y = -radius; offset_y <= radius; ++offset_y) {
+        const int square = radius * radius - offset_y * offset_y;
+        if (square < 0) {
+            continue;
+        }
+        const int half_width =
+            static_cast<int>(std::sqrt(static_cast<float>(square)));
+        for (int offset_x = -half_width; offset_x <= half_width; ++offset_x) {
+            const float boundary = pitch_offset +
+                                   roll_slope * static_cast<float>(offset_x);
+            const std::uint16_t color =
+                static_cast<float>(offset_y) < boundary
+                    ? rgb565::kSky
+                    : rgb565::kGround;
+            set_pixel(cx + offset_x, cy + offset_y, color);
+        }
+    }
+}
+
 void Rgb565Canvas::draw_marker(NavballMarker marker, int x, int y,
                                bool front_hemisphere) {
     const std::uint16_t color = rgb565::marker_color(marker, front_hemisphere);

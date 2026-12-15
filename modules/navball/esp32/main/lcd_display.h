@@ -36,6 +36,9 @@ public:
     void fill_hemisphere(std::int16_t x, std::int16_t y,
                          std::int16_t radius, bool upper,
                          kcan::modules::DisplayColor color) override;
+    void fill_horizon(std::int16_t x, std::int16_t y,
+                      std::int16_t radius, float pitch,
+                      float roll) override;
     /// Draw a circle outline into the framebuffer.
     void draw_circle(std::int16_t x, std::int16_t y, std::int16_t radius,
                      kcan::modules::DisplayColor color) override;

@@ -532,6 +532,56 @@ bool decode_vector3(const std::vector<std::uint8_t>& value,
     return true;
 }
 
+bool decode_quaternion(const std::vector<std::uint8_t>& value,
+                       double& w, double& x, double& y, double& z) {
+    double components[4] = {};
+    std::size_t count = 0;
+    FieldReader reader(value.data(), value.size());
+    std::uint32_t field = 0;
+    std::uint32_t wire_type = 0;
+    while (reader.next(field, wire_type)) {
+        if (field >= 1 && field <= 4 && wire_type == 2) {
+            const std::uint8_t* bytes = nullptr;
+            std::size_t length = 0;
+            if (count == 4 || !reader.read_bytes(bytes, length) ||
+                length != sizeof(double)) {
+                return false;
+            }
+            if (field != count + 1) {
+                return false;
+            }
+            std::uint64_t raw = 0;
+            for (std::size_t i = 0; i < sizeof(raw); ++i) {
+                raw |= static_cast<std::uint64_t>(bytes[i]) << (i * 8);
+            }
+            std::memcpy(&components[count++], &raw, sizeof(raw));
+        } else if (!reader.skip(wire_type)) {
+            return false;
+        }
+    }
+    if (!reader.done() || count != 4) {
+        return false;
+    }
+    for (double component : components) {
+        if (!std::isfinite(component)) {
+            return false;
+        }
+    }
+    x = components[0];
+    y = components[1];
+    z = components[2];
+    w = components[3];
+    const double length = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!std::isfinite(length) || length <= 0.0) {
+        return false;
+    }
+    w /= length;
+    x /= length;
+    y /= length;
+    z /= length;
+    return true;
+}
+
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
                              double& magnitude) {
     double x = 0.0, y = 0.0, z = 0.0;

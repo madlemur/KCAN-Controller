@@ -63,6 +63,9 @@ bool NavballModule::uses_identifier(const kcan::Identifier& identifier) {
             NavballMarker marker{};
             return find_marker(identifier.signal_id, marker);
         }
+        case kcan::MessageType::Quaternion:
+            return identifier.signal_id ==
+                   kcan::kNavballVesselAttitudeSignalId;
         default:
             return false;
     }
@@ -99,7 +102,22 @@ bool NavballModule::on_frame(const kcan::Frame& frame) {
         flight_.status_age.mark(now_ms_);
         return true;
     }
+    if (identifier.type == kcan::MessageType::Quaternion) {
+        return on_attitude_frame(frame);
+    }
     return on_vector_frame(frame);
+}
+
+bool NavballModule::on_attitude_frame(const kcan::Frame& frame) {
+    std::uint16_t signal_id = 0;
+    kcan::UnitQuaternion attitude{};
+    if (!kcan::decode_quaternion(frame, signal_id, attitude) ||
+        signal_id != kcan::kNavballVesselAttitudeSignalId) {
+        return false;
+    }
+    flight_.attitude.attitude = attitude;
+    flight_.attitude.age.mark(now_ms_);
+    return true;
 }
 
 bool NavballModule::on_vector_frame(const kcan::Frame& frame) {
@@ -164,6 +182,10 @@ bool NavballModule::needs_snapshot() const {
     return timing_enabled_ && in_flight() && !has_usable_data();
 }
 
+bool NavballModule::needs_scene_status() const {
+    return !scene_known_;
+}
+
 void NavballModule::draw_scene_placeholder() {
     display_.draw_text(2, 2, kcan::scene_name(active_scene_), DisplayColor::Text);
 }
@@ -199,10 +221,20 @@ void NavballModule::render() {
 }
 
 void NavballModule::draw_sphere(const Sphere& s) {
-    display_.fill_hemisphere(s.center_x, s.center_y, s.radius, true,
-                             DisplayColor::Sky);
-    display_.fill_hemisphere(s.center_x, s.center_y, s.radius, false,
-                             DisplayColor::Ground);
+    float pitch = 0.0f;
+    float roll = 0.0f;
+    if (flight_.attitude.age.seen() &&
+        is_usable(flight_.attitude.age)) {
+        const kcan::UnitQuaternion& q = flight_.attitude.attitude;
+        const float pitch_sin =
+            std::clamp(2.0f * (q.w * q.y - q.z * q.x), -1.0f, 1.0f);
+        pitch = std::asin(pitch_sin);
+        roll = std::atan2(
+            2.0f * (q.w * q.x + q.y * q.z),
+            1.0f - 2.0f * (q.x * q.x + q.y * q.y));
+    }
+    display_.fill_horizon(s.center_x, s.center_y, s.radius,
+                          pitch, roll);
     display_.draw_circle(s.center_x, s.center_y, s.radius,
                          DisplayColor::Sphere);
     display_.draw_ellipse(s.center_x, s.center_y, s.radius, s.radius / 2,

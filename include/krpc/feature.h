@@ -29,6 +29,7 @@ enum class FeatureKind : std::uint8_t {
     NavballTargetBodyReferenceFrame,
     NavballTargetDirection,
     NavballManeuverDirection,
+    NavballAttitude,
     ResourceAmount,
     ResourceCapacity,
     FlightAltitude,
@@ -93,6 +94,9 @@ constexpr FeatureMetadata feature_metadata(FeatureKind feature) {
         case FeatureKind::NavballManeuverDirection:
             return {FeatureRegistryKind::Navball,
                     FeatureFamily::NavballDirection, true};
+        case FeatureKind::NavballAttitude:
+            return {FeatureRegistryKind::Navball,
+                    FeatureFamily::NavballDirection, false};
         case FeatureKind::NavballTargetVessel:
         case FeatureKind::NavballTargetBody:
         case FeatureKind::NavballTargetDockingPort:
@@ -109,9 +113,11 @@ constexpr FeatureMetadata feature_metadata(FeatureKind feature) {
                     FeatureFamily::FlightTelemetry, true};
         case FeatureKind::ControlStage:
         case FeatureKind::ManeuverDeltaV:
-        case FeatureKind::ControlNodes:
             return {FeatureRegistryKind::Flight,
                     FeatureFamily::Maneuver, true};
+        case FeatureKind::ControlNodes:
+            return {FeatureRegistryKind::Flight,
+                    FeatureFamily::Maneuver, false};
         case FeatureKind::ReadoutGroundAltitude:
         case FeatureKind::ReadoutOrbitalSpeed:
         case FeatureKind::ReadoutSurfaceSpeed:

@@ -64,6 +64,10 @@ bool can_set_navball_direction(
     const kcan::NormalizedVector3& direction);
 /// Marks a valid navball marker unavailable.
 bool can_clear_navball_direction(std::uint16_t signal_id);
+/// Normalizes, quantizes, and stores a valid vessel-attitude quaternion.
+bool can_set_navball_attitude(const kcan::UnitQuaternion& attitude);
+/// Marks the vessel-attitude quaternion unavailable.
+void can_clear_navball_attitude();
 /// Atomically takes and clears each traffic counter, though not as a single pair.
 /// RX counts all read frames; TX counts successful MCP2515 send calls.
 void can_take_traffic_counts(std::uint32_t& rx_frames,

@@ -109,6 +109,9 @@ bool decode_double(const std::vector<std::uint8_t>& value,
 /// Decodes exactly three finite double components, writing outputs only on success.
 bool decode_vector3(const std::vector<std::uint8_t>& value,
                     double& x, double& y, double& z);
+/// Decodes a four-component quaternion with fields W, X, Y, Z.
+bool decode_quaternion(const std::vector<std::uint8_t>& value,
+                       double& w, double& x, double& y, double& z);
 /// Decodes a vector and writes its magnitude; rejects a non-finite magnitude.
 bool decode_vector_magnitude(const std::vector<std::uint8_t>& value,
                              double& magnitude);

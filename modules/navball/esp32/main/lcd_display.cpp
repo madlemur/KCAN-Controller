@@ -163,6 +163,12 @@ void LcdDisplay::fill_hemisphere(std::int16_t x, std::int16_t y,
     canvas_.fill_hemisphere(x, y, radius, upper, from_display_color(color));
 }
 
+void LcdDisplay::fill_horizon(std::int16_t x, std::int16_t y,
+                              std::int16_t radius, float pitch,
+                              float roll) {
+    canvas_.fill_horizon(x, y, radius, pitch, roll);
+}
+
 void LcdDisplay::draw_circle(std::int16_t x, std::int16_t y,
                              std::int16_t radius,
                              kcan::modules::DisplayColor color) {

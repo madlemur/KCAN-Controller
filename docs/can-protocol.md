@@ -151,7 +151,7 @@ markers, maneuver delta-v, and stage are aged independently.
 
 Multi-byte values are little-endian. Unknown status flag bits are reserved and
 must be zero. The navball receiver displays `NO CAN` if no CAN frame has been
-received for 500 ms; this is a receiver-local timeout, not a protocol field.
+received for 1500 ms; this is a receiver-local timeout, not a protocol field.
 
 ## Vector3
 

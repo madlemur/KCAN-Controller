@@ -76,6 +76,9 @@ public:
     /// Fills the upper or lower half of a circle, including its center row.
     void fill_hemisphere(int cx, int cy, int radius, bool upper,
                          std::uint16_t color);
+    /// Fills a tilted circular horizon from pitch and roll angles.
+    void fill_horizon(int cx, int cy, int radius, float pitch,
+                      float roll);
     /// Draws an outlined marker with color indicating its hemisphere.
     void draw_marker(NavballMarker marker, int x, int y,
                      bool front_hemisphere);
