@@ -25,6 +25,7 @@ constexpr std::size_t kFramebufferBytes =
     static_cast<std::size_t>(kWidth) * kHeight * sizeof(std::uint16_t);
 constexpr std::size_t kDmaChunkBytes =
     static_cast<std::size_t>(kWidth) * kFlushRows * sizeof(std::uint16_t);
+constexpr TickType_t kTransferTimeout = pdMS_TO_TICKS(1000);
 #if CONFIG_KCAN_NAVBALL_LCD_USE_QSPI
 constexpr bool kUseQspi = true;
 #else
@@ -34,6 +35,7 @@ constexpr bool kUseQspi = false;
 }  // namespace
 
 esp_err_t LcdDisplay::init() {
+    ESP_LOGI(kTag, "Initializing SPD2010 LCD");
     constexpr bool qspi = kUseQspi;
     if (CONFIG_KCAN_NAVBALL_LCD_CLK_GPIO < 0 ||
         CONFIG_KCAN_NAVBALL_LCD_CS_GPIO < 0 ||
@@ -97,7 +99,7 @@ esp_err_t LcdDisplay::init() {
              : static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_LCD_DC_GPIO);
     io_config.spi_mode = 3;
     io_config.pclk_hz = qspi ? 20 * 1000 * 1000 : 80 * 1000 * 1000;
-    io_config.trans_queue_depth = 1;
+    io_config.trans_queue_depth = 10;
     io_config.on_color_trans_done = color_transfer_done;
     io_config.user_ctx = this;
     io_config.lcd_cmd_bits = qspi ? 32 : 8;
@@ -198,6 +200,10 @@ void LcdDisplay::draw_pill(std::int16_t center_x, std::int16_t center_y,
 }
 
 void LcdDisplay::present() {
+    static bool first_present_logged = false;
+    if (!first_present_logged) {
+        ESP_LOGI(kTag, "Starting first framebuffer transfer");
+    }
     const std::uint16_t* framebuffer = canvas_.pixels();
     for (std::int16_t y = 0; y < kHeight; y += kFlushRows) {
         const std::int16_t rows = std::min<std::int16_t>(
@@ -209,12 +215,23 @@ void LcdDisplay::present() {
             dma_chunk_[pixel] = static_cast<std::uint16_t>(
                 (source[pixel] << 8) | (source[pixel] >> 8));
         }
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(
-            panel_, 0, y, kWidth, y + rows, dma_chunk_));
-        if (xSemaphoreTake(transfer_done_, portMAX_DELAY) != pdTRUE) {
-            ESP_LOGE(kTag, "Timed out waiting for LCD transfer");
+        const esp_err_t result = esp_lcd_panel_draw_bitmap(
+            panel_, 0, y, kWidth, y + rows, dma_chunk_);
+        if (result != ESP_OK) {
+            ESP_LOGE(kTag, "LCD bitmap submission failed at row %d: %s",
+                     y, esp_err_to_name(result));
             abort();
         }
+        if (xSemaphoreTake(transfer_done_, kTransferTimeout) != pdTRUE) {
+            ESP_LOGE(kTag,
+                     "Timed out waiting for LCD transfer at row %d",
+                     y);
+            abort();
+        }
+    }
+    if (!first_present_logged) {
+        first_present_logged = true;
+        ESP_LOGI(kTag, "First framebuffer transfer complete");
     }
 }
 

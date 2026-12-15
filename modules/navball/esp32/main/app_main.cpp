@@ -98,6 +98,7 @@ std::uint32_t now_ms() {
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
 /// Feed and render synthetic navball frames until encoding fails and aborts.
 void run_demo(kcan::modules::NavballModule& navball) {
+    ESP_LOGI(kTag, "Demo loop starting");
     std::uint32_t sample = 0;
     TickType_t last_wake = xTaskGetTickCount();
     while (true) {
@@ -160,7 +161,9 @@ void drain_frames(kcan::modules::NavballModule& navball) {
 
 /// Render and run the live link, snapshot, receive, and display loop indefinitely.
 void run_live(kcan::modules::NavballModule& navball) {
+    ESP_LOGI(kTag, "Live loop starting; first render");
     navball.render();
+    ESP_LOGI(kTag, "Live loop first render complete");
 
     TickType_t last_wake = xTaskGetTickCount();
     kcan::RequestBackoff snapshot_backoff(2000, 30000);
@@ -177,6 +180,7 @@ void run_live(kcan::modules::NavballModule& navball) {
 /// Construct a navball borrowing the supplied display and run the selected mode.
 void navball_task(void* task_argument) {
     auto* display = static_cast<LcdDisplay*>(task_argument);
+    ESP_LOGI(kTag, "Navball task starting");
     kcan::modules::NavballModule navball(*display);
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
     run_demo(navball);
@@ -194,9 +198,17 @@ void start_can() {
         abort();
     }
 
-    ESP_ERROR_CHECK(can.start(
+    ESP_LOGI(kTag, "Starting CAN TX=%d RX=%d",
+             CONFIG_KCAN_NAVBALL_CAN_TX_GPIO,
+             CONFIG_KCAN_NAVBALL_CAN_RX_GPIO);
+    const esp_err_t result = can.start(
         static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_TX_GPIO),
-        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_RX_GPIO)));
+        static_cast<gpio_num_t>(CONFIG_KCAN_NAVBALL_CAN_RX_GPIO));
+    if (result != ESP_OK) {
+        ESP_LOGE(kTag, "CAN startup failed: %s", esp_err_to_name(result));
+    }
+    ESP_ERROR_CHECK(result);
+    ESP_LOGI(kTag, "CAN initialized");
 }
 #endif
 
@@ -205,6 +217,7 @@ void start_can() {
 /// Initialize the display and selected mode, start tasks, and delete this task.
 /// Allocation, initialization, or task-creation failure aborts.
 extern "C" void app_main() {
+    ESP_LOGI(kTag, "Starting KCAN navball firmware");
 #if !CONFIG_KCAN_NAVBALL_DEMO_MODE
     frame_queue = xQueueCreate(kFrameQueueLength, sizeof(kcan::Frame));
     if (frame_queue == nullptr) {
@@ -214,7 +227,13 @@ extern "C" void app_main() {
 #endif
 
     static LcdDisplay display;
-    ESP_ERROR_CHECK(display.init());
+    const esp_err_t display_result = display.init();
+    if (display_result != ESP_OK) {
+        ESP_LOGE(kTag, "LCD initialization failed: %s",
+                 esp_err_to_name(display_result));
+        abort();
+    }
+    ESP_LOGI(kTag, "LCD initialized");
 #if CONFIG_KCAN_NAVBALL_DEMO_MODE
     ESP_LOGW(kTag, "Display demo mode enabled; CAN hardware is not started");
 #else
@@ -233,6 +252,7 @@ extern "C" void app_main() {
         ESP_LOGE(kTag, "Unable to start navball task");
         abort();
     }
+    ESP_LOGI(kTag, "Navball task created");
 
     vTaskDelete(nullptr);
 }
