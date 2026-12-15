@@ -98,7 +98,11 @@ bool dispatch_stream_value(
                     session, new_vessel_id, stream_operations)) {
                 std::printf(
                     "Failed to add streams for active vessel\n");
-                return false;
+                // Vessel setup can be temporarily unavailable during scene
+                // transitions. Keep the kRPC TCP session alive and allow a
+                // later active-vessel or scene update to retry it.
+                session.active_vessel_id = 0;
+                return true;
             }
         }
     }

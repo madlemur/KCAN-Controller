@@ -6,6 +6,7 @@
 
 #include "lwip/inet.h"
 #include "lwip/ip_addr.h"
+#include "lwip/ip.h"
 #include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
 
@@ -52,6 +53,11 @@ bool LwipTcpBackend::connect(const char* host, unsigned short port,
     tcp_arg(pcb, this);
     tcp_recv(pcb, receive_callback);
     tcp_err(pcb, error_callback);
+    tcp_poll(pcb, poll_callback, 1);
+    ip_set_option(pcb, SOF_KEEPALIVE);
+    pcb->keep_idle = 15000;
+    pcb->keep_intvl = 5000;
+    pcb->keep_cnt = 3;
     const err_t connect_result =
         tcp_connect(pcb, &address, port, connected_callback);
     cyw43_arch_lwip_end();
@@ -66,6 +72,7 @@ bool LwipTcpBackend::connect(const char* host, unsigned short port,
     while (!connected_.load(std::memory_order_acquire) &&
            !closed_.load(std::memory_order_acquire) &&
            to_ms_since_boot(get_absolute_time()) < deadline) {
+        cyw43_arch_poll();
         sleep_ms(10);
     }
     if (!connected_.load(std::memory_order_acquire) ||
@@ -87,7 +94,9 @@ void LwipTcpBackend::close() {
         tcp_arg(pcb, nullptr);
         tcp_recv(pcb, nullptr);
         tcp_err(pcb, nullptr);
-        tcp_abort(pcb);
+        if (tcp_close(pcb) != ERR_OK) {
+            tcp_abort(pcb);
+        }
     }
     cyw43_arch_lwip_end();
 }
@@ -127,6 +136,7 @@ err_t LwipTcpBackend::connected_callback(void* arg, struct tcp_pcb* pcb,
                                   std::memory_order_release);
         if (err != ERR_OK) {
             backend->closed_.store(true, std::memory_order_release);
+            backend->pcb_ = nullptr;
         }
     }
     return ERR_OK;
@@ -163,6 +173,22 @@ err_t LwipTcpBackend::receive_callback(void* arg, struct tcp_pcb* pcb,
 
     tcp_recved(pcb, static_cast<u16_t>(received));
     pbuf_free(packet);
+    return ERR_OK;
+}
+
+err_t LwipTcpBackend::poll_callback(void* arg, struct tcp_pcb* pcb) {
+    (void)pcb;
+    LwipTcpBackend* backend = static_cast<LwipTcpBackend*>(arg);
+    if (backend == nullptr) {
+        return ERR_OK;
+    }
+    if (pcb->state == CLOSE_WAIT ||
+        pcb->state == FIN_WAIT_1 ||
+        pcb->state == FIN_WAIT_2 ||
+        pcb->state == TIME_WAIT) {
+        backend->connected_.store(false, std::memory_order_release);
+        backend->closed_.store(true, std::memory_order_release);
+    }
     return ERR_OK;
 }
 

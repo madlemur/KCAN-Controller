@@ -504,10 +504,13 @@ bool decode_vector3(const std::vector<std::uint8_t>& value,
     std::uint32_t field = 0;
     std::uint32_t wire_type = 0;
     while (reader.next(field, wire_type)) {
-        if (field == 1 && wire_type == 2) {
+        if ((field == 1 || (field >= 2 && field <= 3)) &&
+            wire_type == 2) {
             const std::uint8_t* bytes = nullptr;
             std::size_t length = 0;
-            if (count == 3 || !reader.read_bytes(bytes, length) ||
+            if (count == 3 ||
+                (field >= 2 && field != count + 1) ||
+                !reader.read_bytes(bytes, length) ||
                 length != sizeof(double)) {
                 return false;
             }

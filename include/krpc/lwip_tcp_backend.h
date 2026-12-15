@@ -39,6 +39,8 @@ private:
     /// A null packet or error marks the backend closed.
     static err_t receive_callback(void* arg, struct tcp_pcb* pcb,
                                   struct pbuf* packet, err_t err);
+    /// Marks a peer-close state so the application can reconnect promptly.
+    static err_t poll_callback(void* arg, struct tcp_pcb* pcb);
     /// Clears the PCB and marks the backend closed after an lwIP error.
     static void error_callback(void* arg, err_t err);
 

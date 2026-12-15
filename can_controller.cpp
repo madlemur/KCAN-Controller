@@ -69,7 +69,24 @@ void transmit_protocol_frame(MCP2515& can,
     for (std::uint8_t i = 0; i < frame.length; ++i) {
         tx_frame.data[i] = frame.data[i];
     }
-    if (can.sendMessage(&tx_frame) != MCP2515::ERROR_OK) {
+    const MCP2515::ERROR send_result = can.sendMessage(&tx_frame);
+    if (send_result != MCP2515::ERROR_OK) {
+        if ((can.getErrorFlags() & MCP2515::EFLG_TXBO) != 0 ||
+            can.errorCountTX() >= 128) {
+            static std::uint32_t last_recovery_ms = 0;
+            const std::uint32_t now_ms = current_time_ms();
+            if (now_ms - last_recovery_ms >= 1000) {
+                last_recovery_ms = now_ms;
+                std::printf("Recovering MCP2515 after CAN TX error\n");
+                if (can.reset() == MCP2515::ERROR_OK &&
+                    can.setBitrate(CAN_1000KBPS, MCP_16MHZ) == MCP2515::ERROR_OK &&
+                    can.setNormalMode() == MCP2515::ERROR_OK) {
+                    std::printf("CAN interface recovered\n");
+                } else {
+                    std::printf("CAN interface recovery failed\n");
+                }
+            }
+        }
         // A bus with no listeners fails every frame; log at most once per
         // second and report how many messages were suppressed.
         static constexpr std::uint32_t kLogIntervalMs = 1000;
@@ -88,6 +105,10 @@ void transmit_protocol_frame(MCP2515& can,
         }
     } else {
         can_tx_frames.fetch_add(1, std::memory_order_relaxed);
+        // The MCP2515 has only three transmit buffers. Pacing queued frames
+        // lets the current CAN arbitration/transmission finish instead of
+        // filling all buffers and silently dropping burst telemetry.
+        sleep_ms(1);
     }
 }
 

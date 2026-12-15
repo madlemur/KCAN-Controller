@@ -91,6 +91,10 @@ public:
         std::uint64_t vessel_id,
         kcan::StreamOperations&) override {
         configured_vessels.push_back(vessel_id);
+        if (!configure_succeed) {
+            session.active_vessel_id = 0;
+            return false;
+        }
         session.active_vessel_id = vessel_id;
         session.flight_streams_added = true;
         return true;
@@ -113,6 +117,7 @@ public:
     std::vector<std::uint64_t> configured_vessels;
     std::size_t clear_count = 0;
     std::vector<kcan::FeatureKind> invalidated;
+    bool configure_succeed = true;
 };
 
 /// Encodes one stream value in an update envelope.
@@ -410,12 +415,26 @@ void test_session_stream_update_processing() {
     assert((hooks.configured_vessels == std::vector<std::uint64_t>{42}));
     assert(hooks.clear_count == 1);
 
+    hooks.configure_succeed = false;
+    std::vector<std::uint8_t> retry_vessel_id;
+    krpc::append_varint(retry_vessel_id, 43);
+    assert(kcan::process_stream_update(
+        make_stream_update(201, retry_vessel_id), session, operations,
+        feature_host, hooks));
+    assert(session.active_vessel_id == 0);
+
+    hooks.configure_succeed = true;
+    assert(kcan::process_stream_update(
+        make_stream_update(201, retry_vessel_id), session, operations,
+        feature_host, hooks));
+    assert(session.active_vessel_id == 43);
+
     const std::vector<std::uint8_t> space_center_scene = {0};
     kcan::process_stream_update(
         make_stream_update(200, space_center_scene), session, operations,
         feature_host, hooks);
     assert(!session.is_flight_scene());
-    assert(hooks.clear_count == 2);
+    assert(hooks.clear_count == 4);
 }
 
 /// Checks supported scene wire values and rejects invalid encodings.
@@ -531,6 +550,23 @@ void test_decoding() {
     assert(nulled.valid && !nulled.active);
     assert(!feature.decode(kcan::FeatureKind::NavballSAS, {2}, false).valid);
     assert(!feature.decode(kcan::FeatureKind::NavballSAS, {}, true).valid);
+
+    std::vector<std::uint8_t> vector;
+    const double components[] = {3.0, 4.0, 0.0};
+    for (std::size_t index = 0; index < 3; ++index) {
+        const double component = components[index];
+        std::vector<std::uint8_t> bytes(
+            reinterpret_cast<const std::uint8_t*>(&component),
+            reinterpret_cast<const std::uint8_t*>(&component) +
+                sizeof(component));
+        krpc::append_bytes(
+            vector,
+            static_cast<std::uint32_t>(index + 1),
+            bytes);
+    }
+    double magnitude = 0.0;
+    assert(krpc::decode_vector_magnitude(vector, magnitude));
+    assert(magnitude == 5.0);
     assert(!feature.decode(kcan::FeatureKind::NavballStatusTargetVessel,
                            {0x80}, false).valid);
 

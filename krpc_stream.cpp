@@ -33,6 +33,7 @@
 #include "app/pico_krpc_support.h"
 
 #include "pico/critical_section.h"
+#include "pico/cyw43_arch.h"
 #include "pico/stdlib.h"
 
 #include <array>
@@ -53,6 +54,7 @@ constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTelemetryRefreshIntervalMs = 1000;
+constexpr std::uint32_t kKrpcLinkWatchdogIntervalMs = 30000;
 static_assert(kJoystickTimeoutMs > 0);
 kcan::app::PicoClock clock;
 kcan::app::ResourceCatalogPublisher resource_catalog_publisher(clock);
@@ -105,6 +107,7 @@ bool receive_message_available(std::vector<std::uint8_t>& message) {
         }
         return true;
     }
+    cyw43_arch_poll();
     sleep_ms(10);
     return false;
 }
@@ -356,9 +359,11 @@ void run_connected_session(
     kcan::app::PicoStreamUpdateHooks update_hooks(
         clock, vessel_configuration_operations);
     std::uint32_t last_refresh_ms = clock.now_ms();
+    std::uint32_t last_watchdog_ms = clock.now_ms();
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
+        cyw43_arch_poll();
         kcan::app::update_traffic_display(
             to_ms_since_boot(get_absolute_time()),
             last_traffic_update_ms, transport);
@@ -388,6 +393,24 @@ void run_connected_session(
         service_resource_snapshot_requests(session);
 
         const std::uint32_t now_ms = clock.now_ms();
+        if (now_ms - last_watchdog_ms >= kKrpcLinkWatchdogIntervalMs) {
+            last_watchdog_ms = now_ms;
+            std::vector<std::uint8_t> game_scene;
+            if (!invoke_rpc(
+                    "KRPC", "get_GameScene", {}, game_scene)) {
+                std::printf("kRPC link watchdog failed; reconnecting\n");
+                abort_tcp();
+                can_set_controller_status(wifi_link_is_up(), false);
+                status_display_set_krpc_status("OFFLINE");
+                advance_session(
+                    session_state, kcan::KrpcSessionEvent::LinkLost,
+                    clock.now_ms());
+                break;
+            }
+            if (transport.is_closed()) {
+                break;
+            }
+        }
         if (session.should_process_flight_streams() &&
             now_ms - last_refresh_ms >= kTelemetryRefreshIntervalMs) {
             last_refresh_ms = now_ms;

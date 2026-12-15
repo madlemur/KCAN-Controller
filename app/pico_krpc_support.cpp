@@ -8,6 +8,7 @@
 #include "status_display.h"
 
 #include "pico/stdlib.h"
+#include "pico/cyw43_arch.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -20,7 +21,14 @@ std::uint32_t PicoClock::now_ms() const {
 }
 
 void PicoClock::sleep_ms(std::uint32_t duration_ms) {
-    ::sleep_ms(duration_ms);
+    while (duration_ms > 0) {
+        cyw43_arch_poll();
+        const std::uint32_t slice_ms =
+            duration_ms < 10 ? duration_ms : 10;
+        ::sleep_ms(slice_ms);
+        cyw43_arch_poll();
+        duration_ms -= slice_ms;
+    }
 }
 
 PicoLock::PicoLock() {
