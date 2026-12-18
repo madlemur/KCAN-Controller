@@ -39,6 +39,8 @@ the yellow band on a two-color OLED. The blue region below shows the controller
 heartbeat (`CTRL OK 0.4S`, `CTRL STALE 3.2S`, `CTRL LOST`, or `CTRL NONE` before
 the first one), the bus state, frames per second, and TX/RX error counters with
 missed frames.
+The ESP32 serial log reports heartbeat state changes, including `LOST`, with
+the age and local CAN counters.
 
 ## ESP32 target
 

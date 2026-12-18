@@ -25,11 +25,19 @@ these are not the build currently under test unless recorded above.
 - [ ] Confirm the OLED starts with Wi-Fi `CONNECTING`.
 - [ ] Confirm the CAN status reaches `READY`.
 - [ ] Confirm kRPC reaches `CONNECTED`.
+- [ ] In VAB, keep the controller and status module running for at least
+      30 seconds. The controller should log `CAN heartbeat queued: VAB` and
+      `kRPC link alive: VAB`; the status module should remain `CTRL OK`.
+      If it goes lost, capture both serial logs, including CAN flags and
+      transmit/receive error counters.
 
 ## Flight scene
 
 - [ ] Scene status announces `Flight` on entry and repeats at approximately
       one-second intervals. Connected modules accept flight data.
+- [ ] Keep Flight active for at least 30 seconds with the status module and
+      other displays connected. `CTRL OK` must continue while CAN traffic is
+      flowing; capture serial output if it becomes stale or lost.
 - [ ] Scene change out of `Flight` clears stale flight controls and resource
       values; connected displays stop showing cached flight data.
 - [ ] Enter Flight with the controller already connected in Space Center,

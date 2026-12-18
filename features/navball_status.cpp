@@ -66,10 +66,10 @@ NavballStatusUpdate NavballStatusFeature::decode(
     }
     if (stream_is_null) return {true, false};
     std::uint64_t decoded = 0;
-    if (!krpc::decode_u64(value, decoded) || decoded == 0) {
+    if (!krpc::decode_u64(value, decoded)) {
         return {false, false};
     }
-    return {true, true};
+    return {true, decoded != 0};
 }
 
 bool NavballStatusFeature::handle(

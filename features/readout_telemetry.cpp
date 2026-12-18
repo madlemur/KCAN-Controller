@@ -104,7 +104,7 @@ bool ReadoutTelemetryFeature::handle(
     if (!session.should_process_flight_streams()) return true;
     if (is_target_source(feature)) {
         std::uint64_t id = 0;
-        if (!is_null && (!krpc::decode_u64(value, id) || id == 0)) return false;
+        if (!is_null && !krpc::decode_u64(value, id)) return false;
         if (id == 0) {
             return session.readout_target_source != feature ||
                    clear_target(session, operations);

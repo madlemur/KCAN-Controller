@@ -173,6 +173,16 @@ of the repository.
   synchronous RPC is waiting; control calls are sent without awaiting a
   response. Incoming stream updates queued during RPCs are processed before
   applying a telemetry refresh response.
+- kRPC tuple values use repeated protobuf field 1, including vessel rotation
+  `(x, y, z, w)`. Invalid stream values log the feature name, stream ID, null
+  flag, length and first bytes; synchronous RPC failures log elapsed time and
+  link closure.
+- The CAN heartbeat retries failed submissions every 50 ms; transmit and
+  receive queue drains are bounded per pass so they cannot starve it. The
+  MCP2515 reserves TXB2 for the heartbeat; ordinary frames use TXB0 and TXB1.
+- Maneuver-node availability is optional: the node list is polled even after
+  its stream ends, and an expected `Maneuver node editing is not available`
+  error is logged once until the feature recovers.
 - A refresh response that reaches the flight-state freshness timeout, or
   becomes stale while processing queued updates, causes reconnection. Stream
   processing failures also cause reconnection. See `krpc_stream.cpp`.
@@ -180,10 +190,11 @@ of the repository.
   subsequent active-vessel subscription fails; the connection is closed
   afterward. The outer loop recreates vessel state on each connection.
 - The observed active vessel is cached independently of configured flight
-  state. Flight entry and periodic retries can configure it without another
-  stream event; a failed active-vessel stream is replaced, and a five-second
-  direct scene/active-vessel check reconciles missed updates. The scene check
-  is also the link watchdog. See `session/stream_update_processor.cpp`.
+  state, but IDs from known non-Flight scenes are discarded. Flight entry and
+  failed setup request a fresh direct active-vessel lookup before configuration;
+  a failed active-vessel stream is replaced, and a five-second direct
+  scene/active-vessel check reconciles missed updates. The scene check is also
+  the link watchdog. See `session/stream_update_processor.cpp`.
 - This Pico-specific loop is not exercised end-to-end by host tests; the
   firmware build and hardware smoke checklist provide complementary validation.
 

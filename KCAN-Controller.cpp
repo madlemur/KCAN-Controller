@@ -24,6 +24,8 @@
 int main() {
     stdio_init_all();
     sleep_ms(1500); // Allow USB serial to enumerate
+    std::printf("KCAN controller firmware: diagnostics v2 (%s %s)\n",
+                __DATE__, __TIME__);
 
     if (!status_display_init()) {
         std::printf("OLED initialization failed; continuing without display\n");

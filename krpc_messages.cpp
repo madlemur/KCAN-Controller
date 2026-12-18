@@ -550,7 +550,7 @@ bool decode_quaternion(const std::vector<std::uint8_t>& value,
                 length != sizeof(double)) {
                 return false;
             }
-            if (field != count + 1) {
+            if (field >= 2 && field != count + 1) {
                 return false;
             }
             std::uint64_t raw = 0;

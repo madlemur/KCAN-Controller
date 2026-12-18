@@ -14,6 +14,8 @@ Adding a kRPC feature to the controller is described in
 [docs/adding-a-feature.md](docs/adding-a-feature.md).
 AI maintainer notes on selected implementation details are in
 [docs/ai-maintainer-notes.md](docs/ai-maintainer-notes.md).
+The current Flight-scene heartbeat investigation and next steps are recorded in
+[docs/krpc-flight-recovery-status.md](docs/krpc-flight-recovery-status.md).
 The first example, a navball module with an ESP-IDF hardware target, is in
 [modules/navball/README.md](modules/navball/README.md).
 The hardware-independent joystick input module is in
@@ -113,12 +115,13 @@ The controller includes flight, maneuver, resource, navball, and readout
 telemetry in every build. The former `KCAN_FEATURE_*` build switches have
 been removed; modules can still consume only the frames they need.
 
-The controller keeps the last reported active vessel across scene changes. In
-Flight it retries incomplete vessel setup every two seconds, even when the
-active-vessel stream does not change. Every five seconds it also checks the
-scene and, in Flight, the active vessel directly; a failed active-vessel stream
-is restarted without dropping the kRPC connection. A failed scene check causes
-the controller to reconnect after its normal five-second backoff.
+The controller re-queries the active vessel when entering Flight from another
+scene and after failed vessel setup, so destroyed editor/previous-flight object
+IDs are not reused. It retries incomplete vessel setup every two seconds and
+checks the scene and active vessel directly every five seconds; a failed
+active-vessel stream is restarted without dropping the kRPC connection. A
+failed scene check causes the controller to reconnect after its normal
+five-second backoff.
 
 ## OLED status display
 

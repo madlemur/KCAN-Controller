@@ -132,6 +132,8 @@ extern "C" void app_main() {
     kcan::modules::MonoCanvas canvas(Ssd1306::kWidth, Ssd1306::kHeight, pixels);
 
     TickType_t last_wake = xTaskGetTickCount();
+    bool heartbeat_seen = false;
+    kcan::Freshness heartbeat = kcan::Freshness::Alarm;
     for (;;) {
         kcan::modules::StatusSnapshot snapshot;
         {
@@ -139,6 +141,21 @@ extern "C" void app_main() {
             status_module.tick(now_ms());
             status_module.set_bus_counters(read_bus_counters());
             snapshot = status_module.snapshot();
+        }
+        if (snapshot.heartbeat_seen != heartbeat_seen ||
+            snapshot.heartbeat != heartbeat) {
+            heartbeat_seen = snapshot.heartbeat_seen;
+            heartbeat = snapshot.heartbeat;
+            if (heartbeat_seen) {
+                ESP_LOGI(kTag, "Controller heartbeat %s: age=%lu ms, bus=%s, TX=%u RX=%u misses=%lu",
+                         heartbeat == kcan::Freshness::Fresh ? "OK" :
+                             heartbeat == kcan::Freshness::Stale ? "STALE" : "LOST",
+                         static_cast<unsigned long>(snapshot.heartbeat_age_ms),
+                         kcan::modules::bus_state_name(snapshot.bus.state),
+                         static_cast<unsigned>(snapshot.bus.tx_errors),
+                         static_cast<unsigned>(snapshot.bus.rx_errors),
+                         static_cast<unsigned long>(snapshot.bus.rx_missed));
+            }
         }
         kcan::modules::render_status(snapshot, canvas);
         const esp_err_t result = oled.present(pixels);

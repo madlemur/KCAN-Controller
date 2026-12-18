@@ -42,6 +42,7 @@ constexpr std::size_t kDisplayPages = kDisplayHeight / 8;
 constexpr std::size_t kMaxLineLength = 21;
 constexpr std::uint8_t kColumnOffset = 2;
 constexpr std::uint8_t kDisplayAddress = OLED_I2C_ADDRESS;
+constexpr std::uint32_t kI2cTimeoutUs = 10000;
 
 struct Glyph {
     char character;
@@ -91,15 +92,15 @@ bool write_commands(const std::uint8_t* commands, std::size_t length) {
     }
     packet[0] = 0x00;
     std::memcpy(packet.data() + 1, commands, length);
-    return i2c_write_blocking(kI2c, kDisplayAddress, packet.data(),
-                              length + 1, false) ==
+    return i2c_write_timeout_us(kI2c, kDisplayAddress, packet.data(),
+                                length + 1, false, kI2cTimeoutUs) ==
            static_cast<int>(length + 1);
 }
 
 /// Logs the first display I2C error and disables further rendering.
-void report_display_error() {
+void report_display_error(const char* operation) {
     if (!display_error_reported) {
-        std::printf("OLED I2C communication failed\n");
+        std::printf("OLED I2C communication failed (%s)\n", operation);
         display_error_reported = true;
     }
     display_ready = false;
@@ -194,7 +195,7 @@ void render() {
             static_cast<std::uint8_t>(0x10 | (kColumnOffset >> 4)),
         };
         if (!write_commands(commands, sizeof(commands))) {
-            report_display_error();
+            report_display_error("page command");
             return;
         }
 
@@ -203,10 +204,10 @@ void render() {
         std::memcpy(packet.data() + 1,
                     framebuffer.data() + page * kDisplayWidth,
                     kDisplayWidth);
-        if (i2c_write_blocking(kI2c, kDisplayAddress, packet.data(),
-                               packet.size(), false) !=
+        if (i2c_write_timeout_us(kI2c, kDisplayAddress, packet.data(),
+                                 packet.size(), false, kI2cTimeoutUs) !=
             static_cast<int>(packet.size())) {
-            report_display_error();
+            report_display_error("page data");
             return;
         }
     }
@@ -259,7 +260,7 @@ bool status_display_init() {
 
     constexpr std::uint8_t display_on = 0xAF;
     if (!write_commands(&display_on, 1)) {
-        report_display_error();
+        report_display_error("display on");
     }
     return display_ready;
 }

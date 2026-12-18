@@ -1,4 +1,5 @@
 #include "can/periodic_signals.h"
+#include "can/heartbeat_schedule.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,6 +18,30 @@ using namespace kcan;
 
 /// Checks periodic timing, freshness filtering, and equivalent snapshot groups.
 int main() {
+    CHECK(select_mcp2515_tx_buffer(0, true) == 2);
+    CHECK(select_mcp2515_tx_buffer(0x40, true) == -1);
+    CHECK(select_mcp2515_tx_buffer(0x14, true) == 2);
+    CHECK(select_mcp2515_tx_buffer(0x40, false) == 0);
+    CHECK(select_mcp2515_tx_buffer(0x44, false) == 1);
+    CHECK(select_mcp2515_tx_buffer(0x14, false) == -1);
+    HeartbeatSchedule heartbeat;
+    CHECK(heartbeat.due(Scene::Unknown, 0));
+    heartbeat.attempted(Scene::Unknown, 0);
+    heartbeat.sent();
+    CHECK(!heartbeat.due(Scene::Unknown, 999));
+    CHECK(heartbeat.due(Scene::Unknown, 1000));
+    heartbeat.attempted(Scene::Unknown, 1000);
+    CHECK(!heartbeat.due(Scene::Unknown, 1049));
+    CHECK(heartbeat.due(Scene::Unknown, 1050));
+    heartbeat.attempted(Scene::Unknown, 1050);
+    heartbeat.sent();
+    CHECK(!heartbeat.due(Scene::Unknown, 1100));
+    CHECK(heartbeat.due(Scene::Flight, 1100));
+    heartbeat.attempted(Scene::Flight, 1100);
+    heartbeat.sent();
+    CHECK(!heartbeat.due(Scene::Flight, 2099));
+    CHECK(heartbeat.due(Scene::Flight, 2100));
+
     FlightState state;
     PeriodicSignalSender sender;
     std::vector<Frame> frames;

@@ -17,19 +17,82 @@ namespace kcan {
 
 namespace {
 
+const char* feature_name(FeatureKind feature) {
+    switch (feature) {
+    case FeatureKind::Scene: return "Scene";
+    case FeatureKind::ActiveVessel: return "ActiveVessel";
+    case FeatureKind::NavballSAS: return "NavballSAS";
+    case FeatureKind::NavballRCS: return "NavballRCS";
+    case FeatureKind::NavballStatusTargetVessel: return "NavballStatusTargetVessel";
+    case FeatureKind::NavballStatusTargetBody: return "NavballStatusTargetBody";
+    case FeatureKind::NavballStatusTargetDockingPort: return "NavballStatusTargetDockingPort";
+    case FeatureKind::NavballProgradeDirection: return "NavballProgradeDirection";
+    case FeatureKind::NavballRetrogradeDirection: return "NavballRetrogradeDirection";
+    case FeatureKind::NavballTargetVessel: return "NavballTargetVessel";
+    case FeatureKind::NavballTargetBody: return "NavballTargetBody";
+    case FeatureKind::NavballTargetDockingPort: return "NavballTargetDockingPort";
+    case FeatureKind::NavballTargetBodyReferenceFrame: return "NavballTargetBodyReferenceFrame";
+    case FeatureKind::NavballTargetDirection: return "NavballTargetDirection";
+    case FeatureKind::NavballManeuverDirection: return "NavballManeuverDirection";
+    case FeatureKind::NavballAttitude: return "NavballAttitude";
+    case FeatureKind::ResourceAmount: return "ResourceAmount";
+    case FeatureKind::ResourceCapacity: return "ResourceCapacity";
+    case FeatureKind::FlightAltitude: return "FlightAltitude";
+    case FeatureKind::FlightVerticalSpeed: return "FlightVerticalSpeed";
+    case FeatureKind::ControlStage: return "ControlStage";
+    case FeatureKind::ControlNodes: return "ControlNodes";
+    case FeatureKind::ManeuverDeltaV: return "ManeuverDeltaV";
+    case FeatureKind::ReadoutGroundAltitude: return "ReadoutGroundAltitude";
+    case FeatureKind::ReadoutOrbitalSpeed: return "ReadoutOrbitalSpeed";
+    case FeatureKind::ReadoutSurfaceSpeed: return "ReadoutSurfaceSpeed";
+    case FeatureKind::ReadoutMissionTime: return "ReadoutMissionTime";
+    case FeatureKind::ReadoutApoapsis: return "ReadoutApoapsis";
+    case FeatureKind::ReadoutPeriapsis: return "ReadoutPeriapsis";
+    case FeatureKind::ReadoutTargetSpeed: return "ReadoutTargetSpeed";
+    case FeatureKind::ReadoutManeuverTime: return "ReadoutManeuverTime";
+    case FeatureKind::ReadoutTargetDistance: return "ReadoutTargetDistance";
+    case FeatureKind::ReadoutTargetVessel: return "ReadoutTargetVessel";
+    case FeatureKind::ReadoutTargetBody: return "ReadoutTargetBody";
+    case FeatureKind::ReadoutTargetDockingPort: return "ReadoutTargetDockingPort";
+    case FeatureKind::Unknown: return "Unknown";
+    }
+    return "Unknown";
+}
+
+void log_invalid_value(const char* source, std::uint64_t stream_id,
+                       FeatureKind feature,
+                       const std::vector<std::uint8_t>& value, bool is_null) {
+    std::printf("Invalid or unhandled value for kRPC stream %llu (%s, %s, "
+                "null=%u, %u bytes):",
+                static_cast<unsigned long long>(stream_id), feature_name(feature),
+                source, static_cast<unsigned>(is_null),
+                static_cast<unsigned>(value.size()));
+    const std::size_t limit = value.size() < 12 ? value.size() : 12;
+    for (std::size_t index = 0; index < limit; ++index) {
+        std::printf(" %02x", static_cast<unsigned>(value[index]));
+    }
+    std::printf("\n");
+}
+
 bool configure_observed_vessel(
     VesselSession& session, StreamOperations& stream_operations,
     StreamUpdateHooks& hooks) {
     if (!session.needs_vessel_configuration()) return true;
+    if (session.active_vessel_refresh_pending) return true;
     hooks.clear_vessel_streams(session, stream_operations);
     if (!hooks.configure_vessel(
             session, session.observed_active_vessel_id, stream_operations)) {
-        std::printf("Failed to add streams for active vessel; will retry\n");
-        session.active_vessel_id = 0;
-        session.flight_streams_added = false;
+        std::printf("Failed to add streams for active vessel %llu; refreshing from kRPC\n",
+                    static_cast<unsigned long long>(session.observed_active_vessel_id));
+        session.invalidate_active_vessel();
         return false;
     }
     return true;
+}
+
+bool maneuver_nodes_unavailable(const krpc::RpcErrorInfo& error) {
+    return error.exception == "InvalidOperationException" &&
+           error.description.find("Maneuver node editing is not available") == 0;
 }
 
 std::uint32_t decode_scene(const std::vector<std::uint8_t>& value) {
@@ -45,7 +108,7 @@ std::uint32_t decode_scene(const std::vector<std::uint8_t>& value) {
 }
 
 /// Routes one value to its feature, handling scene and vessel transitions.
-/// Logs invalid values and invokes hooks; vessel configuration failure is fatal.
+/// Logs invalid values and invokes hooks; vessel configuration failure is retried.
 bool dispatch_stream_value(
     std::uint64_t stream_id,
     const std::vector<std::uint8_t>& stream_value,
@@ -58,11 +121,16 @@ bool dispatch_stream_value(
     if (feature != FeatureKind::Unknown &&
         feature != FeatureKind::Scene &&
         feature != FeatureKind::ActiveVessel) {
+        if (feature == FeatureKind::ControlNodes &&
+            session.maneuver_nodes_unavailable) {
+            std::printf("Maneuver nodes available again\n");
+            session.maneuver_nodes_unavailable = false;
+        }
         if (!feature_host.handle(
             feature, stream_id, stream_value, stream_is_null,
             session, stream_operations)) {
-            std::printf("Invalid or unhandled value for kRPC stream %llu\n",
-                        static_cast<unsigned long long>(stream_id));
+            log_invalid_value("stream", stream_id, feature, stream_value,
+                              stream_is_null);
             if (feature == FeatureKind::ControlNodes) {
                 feature_host.handle(feature, stream_id, {}, true,
                                     session, stream_operations);
@@ -137,17 +205,21 @@ bool dispatch_stream_update_result(
         return false;
     }
     if (parsed.has_error) {
-        std::printf("kRPC stream %llu error in %s.%s: %s\n",
-                    static_cast<unsigned long long>(stream_id),
-                    parsed.error.service.c_str(), parsed.error.exception.c_str(),
-                    parsed.error.description.c_str());
         const FeatureKind feature = feature_host.route(stream_id, session);
+        if (feature != FeatureKind::ControlNodes ||
+            !maneuver_nodes_unavailable(parsed.error) ||
+            !session.maneuver_nodes_unavailable) {
+            std::printf("kRPC stream %llu (%s) error in %s.%s: %s\n",
+                        static_cast<unsigned long long>(stream_id), feature_name(feature),
+                        parsed.error.service.c_str(), parsed.error.exception.c_str(),
+                        parsed.error.description.c_str());
+        }
         if (feature == FeatureKind::ControlNodes) {
+            session.maneuver_nodes_unavailable = maneuver_nodes_unavailable(parsed.error);
             feature_host.handle(feature, stream_id, {}, true,
                                 session, stream_operations);
             hooks.invalidate_feature(feature, session, stream_operations);
-            // The server ends failed streams; the refresh poll can still
-            // query the node list and recover when nodes become available.
+            // The server ends failed streams; polling recovers when nodes are available.
             return true;
         }
         if (feature == FeatureKind::ReadoutManeuverTime) {
@@ -187,7 +259,7 @@ bool dispatch_stream_update_result(
 bool process_session_value(
     FeatureKind feature, const std::vector<std::uint8_t>& value, bool is_null,
     VesselSession& session, StreamOperations& stream_operations,
-    StreamUpdateHooks& hooks) {
+    StreamUpdateHooks& hooks, bool direct) {
     if (feature == FeatureKind::Scene) {
         if (is_null || value.empty()) return true;
         const std::uint32_t scene = decode_scene(value);
@@ -195,14 +267,11 @@ bool process_session_value(
             std::printf("Received invalid kRPC scene encoding\n");
             return true;
         }
-        static bool first_scene_logged = false;
-        if (!first_scene_logged) {
-            first_scene_logged = true;
-            std::printf("First kRPC scene value: decoded=%lu\n",
-                        static_cast<unsigned long>(scene));
-        }
         const SceneTransition transition = session.update_scene(scene);
         if (transition.changed) {
+            std::printf("kRPC scene changed: %s (%lu)\n",
+                        scene_name(static_cast<Scene>(scene)),
+                        static_cast<unsigned long>(scene));
             hooks.publish_scene_change(scene);
         }
         if (transition.clear_vessel_streams) {
@@ -220,14 +289,24 @@ bool process_session_value(
             std::printf("Received invalid kRPC active-vessel encoding\n");
             return true;
         }
+        if (direct) session.active_vessel_refresh_pending = false;
+        if (!session.is_flight_scene() &&
+            session.last_scene != std::numeric_limits<std::uint32_t>::max()) {
+            return true;
+        }
         const bool changed = session.set_observed_active_vessel(vessel_id);
+        if (changed) {
+            std::printf("kRPC active vessel: %llu%s\n",
+                        static_cast<unsigned long long>(vessel_id),
+                        direct ? " (direct)" : " (stream)");
+        }
         if (vessel_id == 0) {
             if (changed && (session.has_vessel_streams() ||
                             session.active_vessel_id != 0)) {
                 hooks.clear_vessel_streams(session, stream_operations);
             }
         } else if (session.is_flight_scene() && (changed ||
-                   session.needs_vessel_configuration())) {
+                   direct || session.needs_vessel_configuration())) {
             configure_observed_vessel(session, stream_operations, hooks);
         }
         return true;
@@ -325,25 +404,41 @@ bool process_telemetry_refresh(
         }
         const krpc::ProcedureResult& result = results[index];
         if (result.has_error) {
-            std::printf("Telemetry refresh failed in %s.%s: %s\n",
-                        result.error.service.c_str(),
-                        result.error.exception.c_str(),
-                        result.error.description.c_str());
             if (binding.spec.feature == FeatureKind::ControlNodes) {
+                const bool unavailable = maneuver_nodes_unavailable(result.error);
+                if (!unavailable || !session.maneuver_nodes_unavailable) {
+                    std::printf("Telemetry refresh failed in %s.%s: %s\n",
+                                result.error.service.c_str(),
+                                result.error.exception.c_str(),
+                                result.error.description.c_str());
+                }
+                session.maneuver_nodes_unavailable = unavailable;
                 feature_host.handle(binding.spec.feature, binding.stream_id,
                                     {}, true, session, stream_operations);
+            } else {
+                std::printf("Telemetry refresh failed in %s.%s: %s\n",
+                            result.error.service.c_str(),
+                            result.error.exception.c_str(),
+                            result.error.description.c_str());
             }
             hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
-        } else if (!feature_host.handle(
+        } else {
+            if (binding.spec.feature == FeatureKind::ControlNodes &&
+                session.maneuver_nodes_unavailable) {
+                std::printf("Maneuver nodes available again\n");
+                session.maneuver_nodes_unavailable = false;
+            }
+            if (!feature_host.handle(
                        binding.spec.feature, binding.stream_id, result.result.value,
                        result.result.is_null, session, stream_operations)) {
-            std::printf("Invalid telemetry refresh value for stream %llu\n",
-                        static_cast<unsigned long long>(binding.stream_id));
-            if (binding.spec.feature == FeatureKind::ControlNodes) {
-                feature_host.handle(binding.spec.feature, binding.stream_id,
-                                    {}, true, session, stream_operations);
+                log_invalid_value("refresh", binding.stream_id, binding.spec.feature,
+                                  result.result.value, result.result.is_null);
+                if (binding.spec.feature == FeatureKind::ControlNodes) {
+                    feature_host.handle(binding.spec.feature, binding.stream_id,
+                                        {}, true, session, stream_operations);
+                }
+                hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
             }
-            hooks.invalidate_feature(binding.spec.feature, session, stream_operations);
         }
     }
     return true;

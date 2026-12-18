@@ -117,7 +117,7 @@ constexpr FeatureMetadata feature_metadata(FeatureKind feature) {
                     FeatureFamily::Maneuver, true};
         case FeatureKind::ControlNodes:
             return {FeatureRegistryKind::Flight,
-                    FeatureFamily::Maneuver, false};
+                    FeatureFamily::Maneuver, true};
         case FeatureKind::ReadoutGroundAltitude:
         case FeatureKind::ReadoutOrbitalSpeed:
         case FeatureKind::ReadoutSurfaceSpeed:

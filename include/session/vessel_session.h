@@ -26,6 +26,18 @@ public:
     /// Does not remove streams itself.
     SceneTransition update_scene(std::uint32_t scene) {
         const bool changed = scene != last_scene;
+        const bool entering_flight =
+            changed && scene == static_cast<std::uint32_t>(Scene::Flight);
+        if (changed && !entering_flight) {
+            observed_active_vessel_id = 0;
+            active_vessel_refresh_pending = false;
+        }
+        if (entering_flight) {
+            if (last_scene != std::numeric_limits<std::uint32_t>::max()) {
+                observed_active_vessel_id = 0;
+                active_vessel_refresh_pending = true;
+            }
+        }
         if (changed) {
             last_scene = scene;
         }
@@ -86,6 +98,14 @@ public:
                 active_vessel_id != observed_active_vessel_id);
     }
 
+    /// Drops an invalid vessel ID; the next direct Flight query must replace it.
+    void invalidate_active_vessel() {
+        observed_active_vessel_id = 0;
+        active_vessel_id = 0;
+        flight_streams_added = false;
+        active_vessel_refresh_pending = true;
+    }
+
     /// Sets the maneuver-node ID, including zero, and reports whether it changed.
     bool set_maneuver_node(std::uint64_t node_id) {
         if (node_id == maneuver_node_id) {
@@ -119,6 +139,7 @@ public:
     /// Does not remove server streams or reset the scene and session streams.
     void reset_vessel() {
         maneuver_node_id = 0;
+        maneuver_nodes_unavailable = false;
         active_vessel_id = 0;
         navball_reference_frame_id = 0;
         surface_hybrid_frame_id = 0;
@@ -171,8 +192,10 @@ public:
     ResourceCatalog resource_catalog;
     ControlBridge control_bridge;
     std::uint64_t maneuver_node_id = 0;
+    bool maneuver_nodes_unavailable = false;
     std::uint64_t active_vessel_id = 0;
     std::uint64_t observed_active_vessel_id = 0;
+    bool active_vessel_refresh_pending = false;
     std::uint64_t navball_reference_frame_id = 0;
     std::uint64_t surface_hybrid_frame_id = 0;
     std::uint64_t readout_hybrid_frame_id = 0;

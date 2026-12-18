@@ -14,6 +14,7 @@
 #include "can/can_tx.h"
 #include "can/can_rx.h"
 #include "can/can_event_hub.h"
+#include "can/heartbeat_schedule.h"
 #include "can/snapshot_schedule.h"
 #include "mcp2515/mcp2515.h"
 #include "pico/stdlib.h"
@@ -60,7 +61,7 @@ std::uint32_t current_time_ms() {
 
 /// Sends an extended CAN frame and counts successful sends.
 /// Failed sends are dropped and logged at most once per second across calls.
-void transmit_protocol_frame(MCP2515& can,
+bool transmit_protocol_frame(MCP2515& can,
                              const kcan::Frame& frame,
                              const char* error_message) {
     struct can_frame tx_frame{};
@@ -69,10 +70,18 @@ void transmit_protocol_frame(MCP2515& can,
     for (std::uint8_t i = 0; i < frame.length; ++i) {
         tx_frame.data[i] = frame.data[i];
     }
-    const MCP2515::ERROR send_result = can.sendMessage(&tx_frame);
+    kcan::Identifier identifier{};
+    const bool heartbeat = kcan::decode_identifier(frame.id, identifier) &&
+        identifier.type == kcan::MessageType::Telemetry &&
+        identifier.signal_id == kcan::kSceneStatusSignalId;
+    const int slot = kcan::select_mcp2515_tx_buffer(can.getStatus(), heartbeat);
+    const MCP2515::ERROR send_result = slot < 0
+        ? MCP2515::ERROR_ALLTXBUSY
+        : can.sendMessage(static_cast<MCP2515::TXBn>(slot), &tx_frame);
     if (send_result != MCP2515::ERROR_OK) {
-        if ((can.getErrorFlags() & MCP2515::EFLG_TXBO) != 0 ||
-            can.errorCountTX() >= 128) {
+        const std::uint8_t flags = can.getErrorFlags();
+        const std::uint8_t tx_errors = can.errorCountTX();
+        if ((flags & MCP2515::EFLG_TXBO) != 0 || tx_errors >= 128) {
             static std::uint32_t last_recovery_ms = 0;
             const std::uint32_t now_ms = current_time_ms();
             if (now_ms - last_recovery_ms >= 1000) {
@@ -95,7 +104,10 @@ void transmit_protocol_frame(MCP2515& can,
         static std::uint32_t suppressed = 0;
         const std::uint32_t now = current_time_ms();
         if (!logged_before || now - last_log_ms >= kLogIntervalMs) {
-            std::printf("%s (%lu similar suppressed)\n", error_message,
+            std::printf("%s (MCP=%u flags=0x%02x tx=%u rx=%u, %lu similar suppressed)\n",
+                        error_message, static_cast<unsigned>(send_result),
+                        static_cast<unsigned>(flags), static_cast<unsigned>(tx_errors),
+                        static_cast<unsigned>(can.errorCountRX()),
                         static_cast<unsigned long>(suppressed));
             logged_before = true;
             last_log_ms = now;
@@ -103,16 +115,17 @@ void transmit_protocol_frame(MCP2515& can,
         } else {
             ++suppressed;
         }
+        return false;
     } else {
         can_tx_frames.fetch_add(1, std::memory_order_relaxed);
         // The MCP2515 has only three transmit buffers. Pacing queued frames
         // lets the current CAN arbitration/transmission finish instead of
         // filling all buffers and silently dropping burst telemetry.
         sleep_ms(1);
+        return true;
     }
 }
 
-constexpr std::uint32_t kStatusPeriodMs = 1000;
 constexpr std::uint32_t kUnsupportedLogPeriodMs = 1000;
 
 /// Returns the known scene only when both network links are connected.
@@ -137,9 +150,10 @@ public:
     /// Continuously drains output, sends telemetry, handles requests and input.
     [[noreturn]] void run() {
         while (true) {
-            drain_tx_queue();
             const std::uint32_t now_ms = current_time_ms();
             send_scene_status(now_ms);
+            service_can_health(now_ms);
+            drain_tx_queue();
             send_periodic_signals(now_ms);
             snapshot_schedule_.queue_rebroadcast(now_ms);
             send_snapshot_replies(now_ms);
@@ -150,8 +164,8 @@ public:
 
 private:
     /// Attempts CAN transmission; failures are logged and the frame is dropped.
-    void send(const kcan::Frame& frame, const char* error_message) {
-        transmit_protocol_frame(can_, frame, error_message);
+    bool send(const kcan::Frame& frame, const char* error_message) {
+        return transmit_protocol_frame(can_, frame, error_message);
     }
 
     /// Halts on encoding failure; otherwise attempts transmission.
@@ -167,7 +181,8 @@ private:
     /// Disconnected scene changes and invalid payloads are discarded.
     void drain_tx_queue() {
         kcan::QueuedTx message{};
-        while (queue_try_remove(&can_message_queue, &message)) {
+        for (std::size_t index = 0; index < 8 &&
+             queue_try_remove(&can_message_queue, &message); ++index) {
             kcan::Frame frame = {};
             if (message.type == kcan::QueuedTxType::SceneChange) {
                 apply_scene(message.payload.scene);
@@ -185,22 +200,66 @@ private:
         }
     }
 
-    /// Sends the current scene on change or at the one-second heartbeat interval.
-    /// Advances heartbeat state even when transmission fails.
+    /// Sends the scene heartbeat on change or every second; retries failed sends.
     void send_scene_status(std::uint32_t now_ms) {
         const kcan::Scene scene = current_scene();
-        if (status_sent_ && scene == last_status_scene_ &&
-            now_ms - last_status_ms_ < kStatusPeriodMs) {
-            return;
-        }
-        status_sent_ = true;
-        last_status_scene_ = scene;
-        last_status_ms_ = now_ms;
+        if (!heartbeat_.due(scene, now_ms)) return;
+        heartbeat_.attempted(scene, now_ms);
         kcan::Frame frame = {};
-        send_or_stop(
-            kcan::encode_scene_status({scene}, frame),
-            frame, "Failed to encode scene status",
-            "Failed to send scene status");
+        if (!kcan::encode_scene_status({scene}, frame)) {
+            stop_on_can_error("Failed to encode scene status");
+        }
+        if (send(frame, "Failed to send scene status")) {
+            heartbeat_.sent();
+            if (!heartbeat_logged_ || scene != logged_heartbeat_scene_ ||
+                now_ms - last_heartbeat_log_ms_ >= 10000) {
+                heartbeat_logged_ = true;
+                logged_heartbeat_scene_ = scene;
+                last_heartbeat_log_ms_ = now_ms;
+                std::printf("CAN heartbeat queued: %s (status=0x%02x flags=0x%02x tx=%u rx=%u)\n",
+                            kcan::scene_name(scene),
+                            static_cast<unsigned>(can_.getStatus()),
+                            static_cast<unsigned>(can_.getErrorFlags()),
+                            static_cast<unsigned>(can_.errorCountTX()),
+                            static_cast<unsigned>(can_.errorCountRX()));
+            }
+        }
+    }
+
+    /// Reports bus errors and recovers a bus-off controller even when no send is due.
+    void service_can_health(std::uint32_t now_ms) {
+        if (health_checked_ && now_ms - last_health_check_ms_ < 1000) return;
+        health_checked_ = true;
+        last_health_check_ms_ = now_ms;
+        const std::uint8_t flags = can_.getErrorFlags();
+        const std::uint8_t tx_errors = can_.errorCountTX();
+        const std::uint8_t rx_errors = can_.errorCountRX();
+        if (flags != last_health_flags_ || tx_errors != last_health_tx_ ||
+            rx_errors != last_health_rx_) {
+            last_health_flags_ = flags;
+            last_health_tx_ = tx_errors;
+            last_health_rx_ = rx_errors;
+            if (flags != 0 || tx_errors != 0 || rx_errors != 0) {
+                std::printf("CAN bus health: flags=0x%02x tx=%u rx=%u\n",
+                            static_cast<unsigned>(flags),
+                            static_cast<unsigned>(tx_errors),
+                            static_cast<unsigned>(rx_errors));
+            }
+        }
+        if ((flags & MCP2515::EFLG_TXBO) != 0 || tx_errors >= 128) {
+            if (last_recovery_ms_ != 0 && now_ms - last_recovery_ms_ < 5000) return;
+            last_recovery_ms_ = now_ms;
+            std::printf("Recovering MCP2515 after bus-off (flags=0x%02x tx=%u rx=%u)\n",
+                        static_cast<unsigned>(flags), static_cast<unsigned>(tx_errors),
+                        static_cast<unsigned>(rx_errors));
+            if (can_.reset() == MCP2515::ERROR_OK &&
+                can_.setBitrate(CAN_1000KBPS, MCP_16MHZ) == MCP2515::ERROR_OK &&
+                can_.setNormalMode() == MCP2515::ERROR_OK) {
+                std::printf("CAN interface recovered\n");
+            } else {
+                std::printf("CAN interface recovery failed\n");
+            }
+        }
     }
 
     /// Sends due flight signals only in Flight with both network links connected.
@@ -267,7 +326,8 @@ private:
     /// Drains available MCP2515 frames, counting each before validation.
     void receive_frames(std::uint32_t now_ms) {
         struct can_frame rx_frame{};
-        while (can_.readMessage(&rx_frame) == MCP2515::ERROR_OK) {
+        for (std::size_t index = 0; index < 16 &&
+             can_.readMessage(&rx_frame) == MCP2515::ERROR_OK; ++index) {
             can_rx_frames.fetch_add(1, std::memory_order_relaxed);
             handle_received_frame(rx_frame, now_ms);
         }
@@ -358,10 +418,17 @@ private:
     MCP2515& can_;
     kcan::PeriodicSignalSender signal_sender_;
     kcan::SnapshotSchedule snapshot_schedule_;
-    kcan::Scene last_status_scene_ = kcan::Scene::Unknown;
-    bool status_sent_ = false;
-    std::uint32_t last_status_ms_ = 0;
+    kcan::HeartbeatSchedule heartbeat_;
     std::uint32_t last_unsupported_log_ms_ = 0;
+    bool heartbeat_logged_ = false;
+    kcan::Scene logged_heartbeat_scene_ = kcan::Scene::Unknown;
+    std::uint32_t last_heartbeat_log_ms_ = 0;
+    bool health_checked_ = false;
+    std::uint32_t last_health_check_ms_ = 0;
+    std::uint8_t last_health_flags_ = 0;
+    std::uint8_t last_health_tx_ = 0;
+    std::uint8_t last_health_rx_ = 0;
+    std::uint32_t last_recovery_ms_ = 0;
 };
 
 }  // namespace

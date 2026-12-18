@@ -52,7 +52,7 @@ bool process_telemetry_refresh(
 bool process_session_value(
     FeatureKind feature, const std::vector<std::uint8_t>& value, bool is_null,
     VesselSession& session, StreamOperations& stream_operations,
-    StreamUpdateHooks& hooks);
+    StreamUpdateHooks& hooks, bool direct = false);
 
 /// Retries setup for the observed vessel when flight is active and setup is incomplete.
 /// Returns false when setup fails; the session remains available for another attempt.

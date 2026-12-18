@@ -29,6 +29,8 @@ std::vector<std::pair<std::uint16_t, kcan::NormalizedVector3>>
 kcan::FlightState captured_flight_state;
 std::uint32_t captured_now_ms = 0;
 std::size_t published_target_status_count = 0;
+std::size_t captured_attitudes = 0;
+kcan::UnitQuaternion captured_attitude{};
 
 namespace {
 
@@ -138,6 +140,50 @@ std::vector<std::uint8_t> make_stream_update(
     return update;
 }
 
+void test_attitude_stream_wire_format() {
+    kcan::VesselSession session;
+    session.last_scene = static_cast<std::uint32_t>(kcan::Scene::Flight);
+    session.flight_streams_added = true;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.navball_streams.add(
+        {kcan::FeatureKind::NavballAttitude, "SpaceCenter",
+         "Vessel_Rotation", 0.0f}, {}, operations));
+    std::vector<std::uint8_t> value;
+    const double components[] = {0.0, 0.0, 0.0, 1.0};
+    for (double component : components) {
+        std::vector<std::uint8_t> bytes(sizeof(component));
+        std::memcpy(bytes.data(), &component, sizeof(component));
+        krpc::append_bytes(value, 1, bytes);
+    }
+    captured_attitudes = 0;
+    assert(kcan::process_stream_update(
+        make_stream_update(200, value), session, operations, host, hooks));
+    assert(captured_attitudes == 1);
+    assert(captured_attitude.w == 1.0f && captured_attitude.x == 0.0f &&
+           captured_attitude.y == 0.0f && captured_attitude.z == 0.0f);
+    assert(hooks.invalidated.empty());
+
+    value = {};
+    const double nonidentity[] = {1.0, 2.0, 3.0, 4.0};
+    for (double component : nonidentity) {
+        std::vector<std::uint8_t> bytes(sizeof(component));
+        std::memcpy(bytes.data(), &component, sizeof(component));
+        krpc::append_bytes(value, 1, bytes);
+    }
+    assert(kcan::process_stream_update(
+        make_stream_update(200, value), session, operations, host, hooks));
+    assert(captured_attitudes == 2);
+    assert(std::fabs(captured_attitude.x - 1.0f / std::sqrt(30.0f)) < 0.0001f);
+    assert(std::fabs(captured_attitude.w - 4.0f / std::sqrt(30.0f)) < 0.0001f);
+    value.pop_back();
+    assert(kcan::process_stream_update(
+        make_stream_update(200, value), session, operations, host, hooks));
+    assert(captured_attitudes == 2);
+    assert(hooks.invalidated.back() == kcan::FeatureKind::NavballAttitude);
+}
+
 /// Checks that an error on the scene stream fails update processing.
 void test_stream_error() {
     kcan::VesselSession session;
@@ -202,6 +248,7 @@ void test_node_stream_error_and_poll_recovery() {
     std::vector<std::uint8_t> error;
     krpc::append_string(error, 1, "SpaceCenter");
     krpc::append_string(error, 2, "InvalidOperationException");
+    krpc::append_string(error, 3, "Maneuver node editing is not available. Either the vessel is in a situation where maneuver nodes cannot be used, or the tracking station has not been upgraded to support them.");
     std::vector<std::uint8_t> procedure_result;
     krpc::append_bytes(procedure_result, 1, error);
     std::vector<std::uint8_t> result;
@@ -214,25 +261,32 @@ void test_node_stream_error_and_poll_recovery() {
     assert(kcan::process_stream_update(
         update, session, operations, host, hooks));
     assert(session.maneuver_node_id == 0);
+    assert(session.maneuver_nodes_unavailable);
     assert(!captured_flight_state.load(100).readout[time_index].available);
     assert(session.flight_streams.find(kcan::FeatureKind::ReadoutManeuverTime) ==
            kcan::kInvalidStreamId);
 
     const auto bindings = kcan::telemetry_refresh_bindings(session);
-    assert(bindings.size() == 1);
+    assert(bindings.size() == 2);
     std::vector<std::uint8_t> rpc;
     for (const auto& binding : bindings) {
         std::vector<std::uint8_t> success;
-        assert(binding.spec.feature == kcan::FeatureKind::ControlStage);
-        krpc::append_bytes(success, 2, std::vector<std::uint8_t>{0});
+        if (binding.spec.feature == kcan::FeatureKind::ControlStage) {
+            krpc::append_bytes(success, 2, std::vector<std::uint8_t>{0});
+        } else {
+            assert(binding.spec.feature == kcan::FeatureKind::ControlNodes);
+            std::vector<std::uint8_t> recovered;
+            krpc::append_bytes(recovered, 1, std::vector<std::uint8_t>{22});
+            krpc::append_bytes(success, 2, recovered);
+        }
         krpc::append_bytes(rpc, 2, success);
     }
     std::vector<std::uint8_t> response;
     krpc::append_bytes(response, 2, rpc);
     assert(kcan::process_telemetry_refresh(
         response, bindings, session, operations, host, hooks));
-    assert(session.maneuver_node_id == 0);
-    assert(session.maneuver_node_id == 0);
+    assert(session.maneuver_node_id == 22);
+    assert(!session.maneuver_nodes_unavailable);
 }
 
 /// Checks that scene and active-vessel results in one update are both dispatched.
@@ -424,9 +478,9 @@ void test_session_stream_update_processing() {
     assert(session.active_vessel_id == 0);
 
     hooks.configure_succeed = true;
-    assert(kcan::process_stream_update(
-        make_stream_update(201, retry_vessel_id), session, operations,
-        feature_host, hooks));
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, retry_vessel_id, false, session,
+        operations, hooks, true));
     assert(session.active_vessel_id == 43);
 
     const std::vector<std::uint8_t> space_center_scene = {0};
@@ -458,41 +512,69 @@ void test_flight_vessel_reconciliation() {
     hooks.configure_succeed = false;
     assert(kcan::process_stream_update(
         make_stream_update(200, {2}), session, operations, host, hooks));
-    assert(session.needs_vessel_configuration());
+    assert(!session.needs_vessel_configuration());
     assert(hooks.configured_vessels == std::vector<std::uint64_t>{42});
+    assert(session.active_vessel_refresh_pending);
     assert(kcan::process_session_value(
         kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
     assert(hooks.configured_vessels.size() == 1);
-    assert(!kcan::reconcile_active_vessel(session, operations, hooks));
-    assert(hooks.configured_vessels.size() == 2);
+    assert(kcan::reconcile_active_vessel(session, operations, hooks));
+    assert(hooks.configured_vessels.size() == 1);
 
     hooks.configure_succeed = true;
-    assert(kcan::reconcile_active_vessel(session, operations, hooks));
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {42}, false, session, operations, hooks, true));
     assert(session.active_vessel_id == 42);
     assert(!session.needs_vessel_configuration());
     assert(kcan::reconcile_active_vessel(session, operations, hooks));
-    assert(hooks.configured_vessels.size() == 3);
+    assert(hooks.configured_vessels.size() == 2);
 
     assert(kcan::process_session_value(
         kcan::FeatureKind::ActiveVessel, {}, true, session, operations, hooks));
     assert(session.observed_active_vessel_id == 0);
     assert(session.active_vessel_id == 0);
     assert(!session.needs_vessel_configuration());
-    assert(hooks.clear_count == 4);
+    assert(hooks.clear_count == 3);
     assert(kcan::process_session_value(
         kcan::FeatureKind::ActiveVessel, {0}, false, session, operations, hooks));
-    assert(hooks.clear_count == 4);
+    assert(hooks.clear_count == 3);
 
     assert(kcan::process_session_value(
         kcan::FeatureKind::ActiveVessel, {43}, false, session, operations, hooks));
     assert(session.active_vessel_id == 43);
     assert(kcan::process_session_value(
         kcan::FeatureKind::Scene, {0}, false, session, operations, hooks));
-    assert(session.observed_active_vessel_id == 43);
+    assert(session.observed_active_vessel_id == 0);
     assert(session.active_vessel_id == 0);
     assert(kcan::process_session_value(
         kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
+    assert(session.active_vessel_refresh_pending);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {43}, false, session, operations, hooks, true));
     assert(session.active_vessel_id == 43);
+}
+
+void test_editor_vessel_is_not_reused_in_flight() {
+    kcan::VesselSession session;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {6}, false, session, operations, hooks));
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {1}, false, session, operations, hooks));
+    assert(session.observed_active_vessel_id == 0);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
+    assert(session.active_vessel_refresh_pending);
+    assert(!session.needs_vessel_configuration());
+    assert(hooks.configured_vessels.empty());
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {}, true, session, operations, hooks, true));
+    assert(!session.active_vessel_refresh_pending);
+    assert(hooks.configured_vessels.empty());
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {2}, false, session, operations, hooks, true));
+    assert(session.active_vessel_id == 2);
 }
 
 /// Checks an ended active-vessel stream is replaced without reconnecting.
@@ -656,6 +738,9 @@ void test_decoding() {
     const kcan::features::NavballStatusUpdate nulled =
         feature.decode(kcan::FeatureKind::NavballStatusTargetVessel, {}, true);
     assert(nulled.valid && !nulled.active);
+    const auto zero_target =
+        feature.decode(kcan::FeatureKind::NavballStatusTargetVessel, {0}, false);
+    assert(zero_target.valid && !zero_target.active);
     assert(!feature.decode(kcan::FeatureKind::NavballSAS, {2}, false).valid);
     assert(!feature.decode(kcan::FeatureKind::NavballSAS, {}, true).valid);
 
@@ -949,11 +1034,16 @@ bool can_set_navball_direction(
 /// Accepts direction-clear requests without recording them.
 bool can_clear_navball_direction(std::uint16_t) { return true; }
 /// Accepts attitude publications and clears in the fake CAN state.
-bool can_set_navball_attitude(const kcan::UnitQuaternion&) { return true; }
+bool can_set_navball_attitude(const kcan::UnitQuaternion& attitude) {
+    captured_attitude = attitude;
+    ++captured_attitudes;
+    return true;
+}
 void can_clear_navball_attitude() {}
 
 /// Runs the feature, routing, update, and registry checks.
 int main() {
+    test_attitude_stream_wire_format();
     test_readout_target_lifecycle();
     test_node_stream_error_and_poll_recovery();
     test_stream_error();
@@ -961,6 +1051,7 @@ int main() {
     test_telemetry_refresh();
     test_session_stream_update_processing();
     test_flight_vessel_reconciliation();
+    test_editor_vessel_is_not_reused_in_flight();
     test_active_vessel_stream_error_recovery();
     test_scene_enum_wire_values();
     test_configuration_and_routing();
