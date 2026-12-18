@@ -72,6 +72,20 @@ public:
         return true;
     }
 
+    /// Records the last reported vessel independently of flight setup.
+    bool set_observed_active_vessel(std::uint64_t vessel_id) {
+        if (observed_active_vessel_id == vessel_id) return false;
+        observed_active_vessel_id = vessel_id;
+        return true;
+    }
+
+    /// Reports whether the observed vessel still needs flight setup.
+    bool needs_vessel_configuration() const {
+        return is_flight_scene() && observed_active_vessel_id != 0 &&
+               (!flight_streams_added ||
+                active_vessel_id != observed_active_vessel_id);
+    }
+
     /// Sets the maneuver-node ID, including zero, and reports whether it changed.
     bool set_maneuver_node(std::uint64_t node_id) {
         if (node_id == maneuver_node_id) {
@@ -158,6 +172,7 @@ public:
     ControlBridge control_bridge;
     std::uint64_t maneuver_node_id = 0;
     std::uint64_t active_vessel_id = 0;
+    std::uint64_t observed_active_vessel_id = 0;
     std::uint64_t navball_reference_frame_id = 0;
     std::uint64_t surface_hybrid_frame_id = 0;
     std::uint64_t readout_hybrid_frame_id = 0;

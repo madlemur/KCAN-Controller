@@ -16,6 +16,7 @@ namespace krpc {
 
 namespace {
 constexpr std::uint32_t kInvokePollIntervalMs = 1;
+constexpr std::size_t kMaxQueuedStreamUpdates = 64;
 }
 
 RpcClient::RpcClient(ByteStream& stream, Clock& clock)
@@ -24,6 +25,7 @@ RpcClient::RpcClient(ByteStream& stream, Clock& clock)
 void RpcClient::reset() {
     next_request_id_ = 1;
     stream_updates_.clear();
+    stream_updates_overflowed_ = false;
     disconnect_info_ = {};
     has_disconnect_ = false;
     invoke_pending_ = false;
@@ -114,6 +116,13 @@ RpcClient::InvokeStatus RpcClient::poll_invoke_calls(
         }
 
         if (find_nested_field(received, 3, nested, nested_length)) {
+            if (stream_updates_.size() >= kMaxQueuedStreamUpdates) {
+                stream_updates_.pop_front();
+                if (!stream_updates_overflowed_) {
+                    std::printf("kRPC stream update queue full; dropping oldest update\n");
+                    stream_updates_overflowed_ = true;
+                }
+            }
             stream_updates_.push_back(std::move(received));
         }
     }
@@ -210,6 +219,7 @@ bool RpcClient::receive_update(std::vector<std::uint8_t>& update) {
     }
     update = std::move(stream_updates_.front());
     stream_updates_.pop_front();
+    if (stream_updates_.empty()) stream_updates_overflowed_ = false;
     return true;
 }
 

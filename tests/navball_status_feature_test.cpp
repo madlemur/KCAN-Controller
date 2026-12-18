@@ -437,6 +437,114 @@ void test_session_stream_update_processing() {
     assert(hooks.clear_count == 4);
 }
 
+/// Checks cached vessel IDs, retries without another stream event, and null teardown.
+void test_flight_vessel_reconciliation() {
+    kcan::VesselSession session;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::Scene, "KRPC", "get_GameScene", 0.0f},
+        {}, operations));
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::ActiveVessel, "SpaceCenter",
+         "get_ActiveVessel", 0.0f}, {}, operations));
+
+    assert(kcan::process_stream_update(
+        make_stream_update(201, {42}), session, operations, host, hooks));
+    assert(session.observed_active_vessel_id == 42);
+    assert(session.active_vessel_id == 0);
+    assert(hooks.configured_vessels.empty());
+    hooks.configure_succeed = false;
+    assert(kcan::process_stream_update(
+        make_stream_update(200, {2}), session, operations, host, hooks));
+    assert(session.needs_vessel_configuration());
+    assert(hooks.configured_vessels == std::vector<std::uint64_t>{42});
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
+    assert(hooks.configured_vessels.size() == 1);
+    assert(!kcan::reconcile_active_vessel(session, operations, hooks));
+    assert(hooks.configured_vessels.size() == 2);
+
+    hooks.configure_succeed = true;
+    assert(kcan::reconcile_active_vessel(session, operations, hooks));
+    assert(session.active_vessel_id == 42);
+    assert(!session.needs_vessel_configuration());
+    assert(kcan::reconcile_active_vessel(session, operations, hooks));
+    assert(hooks.configured_vessels.size() == 3);
+
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {}, true, session, operations, hooks));
+    assert(session.observed_active_vessel_id == 0);
+    assert(session.active_vessel_id == 0);
+    assert(!session.needs_vessel_configuration());
+    assert(hooks.clear_count == 4);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {0}, false, session, operations, hooks));
+    assert(hooks.clear_count == 4);
+
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, {43}, false, session, operations, hooks));
+    assert(session.active_vessel_id == 43);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {0}, false, session, operations, hooks));
+    assert(session.observed_active_vessel_id == 43);
+    assert(session.active_vessel_id == 0);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
+    assert(session.active_vessel_id == 43);
+}
+
+/// Checks an ended active-vessel stream is replaced without reconnecting.
+void test_active_vessel_stream_error_recovery() {
+    kcan::VesselSession session;
+    kcan::FeatureHost host;
+    FakeStreamOperations operations;
+    FakeUpdateHooks hooks;
+    assert(session.session_streams.add(
+        {kcan::FeatureKind::ActiveVessel, "SpaceCenter",
+         "get_ActiveVessel", 0.0f}, {}, operations));
+    std::vector<std::uint8_t> error;
+    krpc::append_string(error, 1, "KRPC");
+    krpc::append_string(error, 2, "ObjectNotLoadedException");
+    std::vector<std::uint8_t> procedure;
+    krpc::append_bytes(procedure, 1, error);
+    std::vector<std::uint8_t> result;
+    krpc::append_u64_field(result, 1, 200);
+    krpc::append_bytes(result, 2, procedure);
+    std::vector<std::uint8_t> updates;
+    krpc::append_bytes(updates, 1, result);
+    std::vector<std::uint8_t> message;
+    krpc::append_bytes(message, 3, updates);
+    assert(kcan::process_stream_update(message, session, operations, host, hooks));
+    assert(operations.removed == std::vector<std::uint64_t>{200});
+    assert(session.session_streams.find(kcan::FeatureKind::ActiveVessel) == 201);
+    assert(kcan::process_session_value(
+        kcan::FeatureKind::Scene, {2}, false, session, operations, hooks));
+    assert(kcan::process_stream_update(
+        make_stream_update(201, {42}), session, operations, host, hooks));
+    assert(session.active_vessel_id == 42);
+    assert(kcan::process_stream_update(
+        make_stream_update(200, {43}), session, operations, host, hooks));
+    assert(session.active_vessel_id == 42);
+
+    result.clear();
+    krpc::append_u64_field(result, 1, 201);
+    krpc::append_bytes(result, 2, procedure);
+    updates.clear();
+    krpc::append_bytes(updates, 1, result);
+    message.clear();
+    krpc::append_bytes(message, 3, updates);
+    operations.failed_procedure = "get_ActiveVessel";
+    assert(kcan::process_stream_update(message, session, operations, host, hooks));
+    assert(session.session_streams.find(kcan::FeatureKind::ActiveVessel) ==
+           kcan::kInvalidStreamId);
+    assert(kcan::ensure_active_vessel_stream(session, operations));
+    assert(session.session_streams.find(kcan::FeatureKind::ActiveVessel) == 202);
+    assert(kcan::ensure_active_vessel_stream(session, operations));
+    assert(operations.added.size() == 3);
+}
+
 /// Checks supported scene wire values and rejects invalid encodings.
 void test_scene_enum_wire_values() {
     kcan::VesselSession session;
@@ -852,6 +960,8 @@ int main() {
     test_multiple_stream_results();
     test_telemetry_refresh();
     test_session_stream_update_processing();
+    test_flight_vessel_reconciliation();
+    test_active_vessel_stream_error_recovery();
     test_scene_enum_wire_values();
     test_configuration_and_routing();
     test_decoding();

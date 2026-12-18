@@ -29,9 +29,10 @@ of the repository.
 ## kRPC client and session
 
 - `RpcClient` permits one pending tracked invocation. Each poll consumes at
-  most one message, queues stream updates, and reports errors from unmatched
-  responses. `send_calls` is fire-and-forget and consumes an ID even if sending
-  fails. `reset` clears queued state but leaves the poll callback installed.
+  most one message, queues up to 64 stream updates (dropping the oldest on
+  overflow), and reports errors from unmatched responses. `send_calls` is
+  fire-and-forget and consumes an ID even if sending fails. `reset` clears
+  queued state but leaves the poll callback installed.
   See `include/krpc/client.h` and `krpc_client.cpp`.
 - The connection handshake handles the first incoming message as its response;
   it accepts a missing status as the protobuf default zero, but requires the
@@ -178,6 +179,11 @@ of the repository.
 - Session stream setup does not explicitly remove the scene stream when the
   subsequent active-vessel subscription fails; the connection is closed
   afterward. The outer loop recreates vessel state on each connection.
+- The observed active vessel is cached independently of configured flight
+  state. Flight entry and periodic retries can configure it without another
+  stream event; a failed active-vessel stream is replaced, and a five-second
+  direct scene/active-vessel check reconciles missed updates. The scene check
+  is also the link watchdog. See `session/stream_update_processor.cpp`.
 - This Pico-specific loop is not exercised end-to-end by host tests; the
   firmware build and hardware smoke checklist provide complementary validation.
 

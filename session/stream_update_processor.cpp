@@ -10,11 +10,39 @@
 #include "session/feature_host.h"
 
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace kcan {
 
 namespace {
+
+bool configure_observed_vessel(
+    VesselSession& session, StreamOperations& stream_operations,
+    StreamUpdateHooks& hooks) {
+    if (!session.needs_vessel_configuration()) return true;
+    hooks.clear_vessel_streams(session, stream_operations);
+    if (!hooks.configure_vessel(
+            session, session.observed_active_vessel_id, stream_operations)) {
+        std::printf("Failed to add streams for active vessel; will retry\n");
+        session.active_vessel_id = 0;
+        session.flight_streams_added = false;
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t decode_scene(const std::vector<std::uint8_t>& value) {
+    std::size_t position = 0;
+    std::uint64_t encoded_scene = 0;
+    if (value.empty() || value.size() > 5 ||
+        !krpc::read_varint(value.data(), value.size(), position, encoded_scene) ||
+        position != value.size() || (encoded_scene & 1U) != 0 ||
+        encoded_scene > 2U * static_cast<std::uint32_t>(Scene::Administration)) {
+        return std::numeric_limits<std::uint32_t>::max();
+    }
+    return static_cast<std::uint32_t>(encoded_scene >> 1);
+}
 
 /// Routes one value to its feature, handling scene and vessel transitions.
 /// Logs invalid values and invokes hooks; vessel configuration failure is fatal.
@@ -43,68 +71,10 @@ bool dispatch_stream_value(
         }
         return true;
     }
-    if (feature == FeatureKind::Scene) {
-        if (stream_is_null || stream_value.empty()) {
-            return true;
-        }
-        std::size_t position = 0;
-        std::uint64_t encoded_scene = 0;
-        if (stream_value.size() > 5 ||
-            !krpc::read_varint(
-                stream_value.data(), stream_value.size(), position,
-                encoded_scene) ||
-            position != stream_value.size() || (encoded_scene & 1U) != 0 ||
-            encoded_scene > 2U * static_cast<std::uint32_t>(
-                                     Scene::Administration)) {
-            std::printf("Received invalid kRPC scene encoding\n");
-            return true;
-        }
-        // kRPC enum values use protobuf sint32 zigzag encoding.
-        const std::uint32_t scene =
-            static_cast<std::uint32_t>(encoded_scene >> 1);
-        static bool first_scene_logged = false;
-        if (!first_scene_logged) {
-            first_scene_logged = true;
-            std::printf("First kRPC scene stream value: wire=%llu decoded=%lu\n",
-                        static_cast<unsigned long long>(encoded_scene),
-                        static_cast<unsigned long>(scene));
-        }
-        const SceneTransition transition = session.update_scene(scene);
-        if (transition.changed) {
-            hooks.publish_scene_change(scene);
-        }
-        if (transition.clear_vessel_streams) {
-            hooks.clear_vessel_streams(session, stream_operations);
-        }
-        return true;
-    }
-
-    if (feature == FeatureKind::ActiveVessel) {
-        if (stream_is_null) {
-            if (session.has_vessel_streams()) {
-                hooks.clear_vessel_streams(session, stream_operations);
-            }
-            return true;
-        }
-        std::uint64_t new_vessel_id = 0;
-        if (stream_value.empty() ||
-            !krpc::decode_u64(stream_value, new_vessel_id) ||
-            !session.is_flight_scene()) {
-            return true;
-        }
-        if (session.update_active_vessel(new_vessel_id)) {
-            hooks.clear_vessel_streams(session, stream_operations);
-            if (!hooks.configure_vessel(
-                    session, new_vessel_id, stream_operations)) {
-                std::printf(
-                    "Failed to add streams for active vessel\n");
-                // Vessel setup can be temporarily unavailable during scene
-                // transitions. Keep the kRPC TCP session alive and allow a
-                // later active-vessel or scene update to retry it.
-                session.active_vessel_id = 0;
-                return true;
-            }
-        }
+    if (feature == FeatureKind::Scene || feature == FeatureKind::ActiveVessel) {
+        return process_session_value(
+            feature, stream_value, stream_is_null, session, stream_operations,
+            hooks);
     }
     return true;
 }
@@ -196,6 +166,15 @@ bool dispatch_stream_update_result(
                                      session, stream_operations);
             return true;
         }
+        if (feature == FeatureKind::ActiveVessel) {
+            if (!session.session_streams.remove_feature(feature, stream_operations)) {
+                std::printf("Failed to remove ended active-vessel stream\n");
+            }
+            if (!ensure_active_vessel_stream(session, stream_operations)) {
+                std::printf("Failed to restart active-vessel stream; polling will retry\n");
+            }
+            return true;
+        }
         return feature_host.route(stream_id, session) == FeatureKind::Unknown;
     }
     return dispatch_stream_value(
@@ -204,6 +183,72 @@ bool dispatch_stream_update_result(
 }
 
 }  // namespace
+
+bool process_session_value(
+    FeatureKind feature, const std::vector<std::uint8_t>& value, bool is_null,
+    VesselSession& session, StreamOperations& stream_operations,
+    StreamUpdateHooks& hooks) {
+    if (feature == FeatureKind::Scene) {
+        if (is_null || value.empty()) return true;
+        const std::uint32_t scene = decode_scene(value);
+        if (scene == std::numeric_limits<std::uint32_t>::max()) {
+            std::printf("Received invalid kRPC scene encoding\n");
+            return true;
+        }
+        static bool first_scene_logged = false;
+        if (!first_scene_logged) {
+            first_scene_logged = true;
+            std::printf("First kRPC scene value: decoded=%lu\n",
+                        static_cast<unsigned long>(scene));
+        }
+        const SceneTransition transition = session.update_scene(scene);
+        if (transition.changed) {
+            hooks.publish_scene_change(scene);
+        }
+        if (transition.clear_vessel_streams) {
+            hooks.clear_vessel_streams(session, stream_operations);
+        }
+        if (transition.changed && session.is_flight_scene()) {
+            configure_observed_vessel(session, stream_operations, hooks);
+        }
+        return true;
+    }
+    if (feature == FeatureKind::ActiveVessel) {
+        std::uint64_t vessel_id = 0;
+        if (!is_null &&
+            (value.empty() || !krpc::decode_u64(value, vessel_id))) {
+            std::printf("Received invalid kRPC active-vessel encoding\n");
+            return true;
+        }
+        const bool changed = session.set_observed_active_vessel(vessel_id);
+        if (vessel_id == 0) {
+            if (changed && (session.has_vessel_streams() ||
+                            session.active_vessel_id != 0)) {
+                hooks.clear_vessel_streams(session, stream_operations);
+            }
+        } else if (session.is_flight_scene() && (changed ||
+                   session.needs_vessel_configuration())) {
+            configure_observed_vessel(session, stream_operations, hooks);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool reconcile_active_vessel(
+    VesselSession& session, StreamOperations& stream_operations,
+    StreamUpdateHooks& hooks) {
+    return configure_observed_vessel(session, stream_operations, hooks);
+}
+
+bool ensure_active_vessel_stream(
+    VesselSession& session, StreamOperations& stream_operations) {
+    if (session.session_streams.find(FeatureKind::ActiveVessel) !=
+        kInvalidStreamId) return true;
+    return session.session_streams.add(
+        {FeatureKind::ActiveVessel, "SpaceCenter", "get_ActiveVessel", 0.0f},
+        {}, stream_operations);
+}
 
 std::vector<StreamBinding> telemetry_refresh_bindings(
     const VesselSession& session) {

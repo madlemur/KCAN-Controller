@@ -54,7 +54,8 @@ constexpr unsigned int kProtocolVersion = 2;
 constexpr int kReceiveTimeoutMs = 50;
 constexpr std::uint32_t kJoystickTimeoutMs = KCAN_JOYSTICK_TIMEOUT_MS;
 constexpr std::uint32_t kTelemetryRefreshIntervalMs = 1000;
-constexpr std::uint32_t kKrpcLinkWatchdogIntervalMs = 30000;
+constexpr std::uint32_t kKrpcLinkWatchdogIntervalMs = 5000;
+constexpr std::uint32_t kVesselRetryIntervalMs = 2000;
 static_assert(kJoystickTimeoutMs > 0);
 kcan::app::PicoClock clock;
 kcan::app::ResourceCatalogPublisher resource_catalog_publisher(clock);
@@ -156,11 +157,11 @@ bool send_rpc_calls(const std::vector<std::vector<std::uint8_t>>& calls) {
     return rpc_client.send_calls(calls);
 }
 
-/// Invokes one procedure and returns its non-null result bytes on success.
-bool invoke_rpc(const char* service,
-                const char* procedure,
-                const std::vector<std::vector<std::uint8_t>>& arguments,
-                std::vector<std::uint8_t>& result) {
+/// Invokes one procedure and returns its result bytes and null status.
+bool invoke_rpc_result(
+    const char* service, const char* procedure,
+    const std::vector<std::vector<std::uint8_t>>& arguments,
+    std::vector<std::uint8_t>& result, bool& is_null) {
     const std::vector<std::uint8_t> call =
         krpc::RpcClient::encode_procedure_call(
             service, procedure, arguments);
@@ -168,8 +169,17 @@ bool invoke_rpc(const char* service,
     if (!invoke_rpc_calls({call}, response)) {
         return false;
     }
+    return parse_rpc_result(response, result, is_null);
+}
+
+/// Invokes one procedure and returns its non-null result bytes on success.
+bool invoke_rpc(const char* service,
+                const char* procedure,
+                const std::vector<std::vector<std::uint8_t>>& arguments,
+                std::vector<std::uint8_t>& result) {
     bool is_null = false;
-    return parse_rpc_result(response, result, is_null) && !is_null;
+    return invoke_rpc_result(service, procedure, arguments, result, is_null) &&
+           !is_null;
 }
 
 kcan::app::PicoVesselConfigurationOperations vessel_configuration_operations(
@@ -347,6 +357,47 @@ bool refresh_telemetry(
         response, bindings, session, stream_operations, feature_host, hooks);
 }
 
+/// Reconciles scene and active-vessel state even if their streams missed a change.
+/// A scene RPC failure indicates an unhealthy link; an active-vessel failure is
+/// recoverable while the scene remains readable.
+bool refresh_session_state(
+    kcan::VesselSession& session,
+    kcan::app::KrpcStreamOperations& stream_operations,
+    kcan::StreamUpdateHooks& hooks,
+    std::uint32_t& last_vessel_retry_ms) {
+    std::vector<std::uint8_t> value;
+    bool is_null = false;
+    if (!invoke_rpc_result("KRPC", "get_GameScene", {}, value, is_null) ||
+        is_null || value.empty()) {
+        return false;
+    }
+    const bool was_flight = session.is_flight_scene();
+    kcan::process_session_value(
+        kcan::FeatureKind::Scene, value, is_null, session, stream_operations,
+        hooks);
+    if (!was_flight && session.needs_vessel_configuration()) {
+        last_vessel_retry_ms = clock.now_ms();
+    }
+    if (!kcan::ensure_active_vessel_stream(session, stream_operations)) {
+        std::printf("Failed to restart active-vessel stream; will retry\n");
+    }
+    if (!session.is_flight_scene()) return true;
+
+    value.clear();
+    if (!invoke_rpc_result(
+            "SpaceCenter", "get_ActiveVessel", {}, value, is_null)) {
+        std::printf("Active-vessel reconciliation failed; will retry\n");
+        return true;
+    }
+    kcan::process_session_value(
+        kcan::FeatureKind::ActiveVessel, value, is_null, session,
+        stream_operations, hooks);
+    if (session.needs_vessel_configuration()) {
+        last_vessel_retry_ms = clock.now_ms();
+    }
+    return true;
+}
+
 /// Services controls, snapshots, telemetry refreshes, and incoming stream updates.
 /// Installs a control-poll callback during synchronous RPCs and clears it on exit.
 /// Link or processing failure closes or abandons the connection and advances backoff.
@@ -360,6 +411,7 @@ void run_connected_session(
         clock, vessel_configuration_operations);
     std::uint32_t last_refresh_ms = clock.now_ms();
     std::uint32_t last_watchdog_ms = clock.now_ms();
+    std::uint32_t last_vessel_retry_ms = clock.now_ms();
     rpc_client.set_invoke_poll_callback(
         service_control_inputs_during_rpc, &session);
     while (true) {
@@ -395,9 +447,8 @@ void run_connected_session(
         const std::uint32_t now_ms = clock.now_ms();
         if (now_ms - last_watchdog_ms >= kKrpcLinkWatchdogIntervalMs) {
             last_watchdog_ms = now_ms;
-            std::vector<std::uint8_t> game_scene;
-            if (!invoke_rpc(
-                    "KRPC", "get_GameScene", {}, game_scene)) {
+            if (!refresh_session_state(session, stream_operations, update_hooks,
+                                       last_vessel_retry_ms)) {
                 std::printf("kRPC link watchdog failed; reconnecting\n");
                 abort_tcp();
                 can_set_controller_status(wifi_link_is_up(), false);
@@ -407,9 +458,12 @@ void run_connected_session(
                     clock.now_ms());
                 break;
             }
-            if (transport.is_closed()) {
-                break;
-            }
+        }
+        if (session.needs_vessel_configuration() &&
+            clock.now_ms() - last_vessel_retry_ms >= kVesselRetryIntervalMs) {
+            last_vessel_retry_ms = clock.now_ms();
+            kcan::reconcile_active_vessel(session, stream_operations, update_hooks);
+            last_vessel_retry_ms = clock.now_ms();
         }
         if (session.should_process_flight_streams() &&
             now_ms - last_refresh_ms >= kTelemetryRefreshIntervalMs) {

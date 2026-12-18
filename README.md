@@ -113,6 +113,13 @@ The controller includes flight, maneuver, resource, navball, and readout
 telemetry in every build. The former `KCAN_FEATURE_*` build switches have
 been removed; modules can still consume only the frames they need.
 
+The controller keeps the last reported active vessel across scene changes. In
+Flight it retries incomplete vessel setup every two seconds, even when the
+active-vessel stream does not change. Every five seconds it also checks the
+scene and, in Flight, the active vessel directly; a failed active-vessel stream
+is restarted without dropping the kRPC connection. A failed scene check causes
+the controller to reconnect after its normal five-second backoff.
+
 ## OLED status display
 
 An SH1106-compatible 128x64 I2C OLED displays Wi-Fi state, IP address, kRPC

@@ -32,6 +32,9 @@ these are not the build currently under test unless recorded above.
       one-second intervals. Connected modules accept flight data.
 - [ ] Scene change out of `Flight` clears stale flight controls and resource
       values; connected displays stop showing cached flight data.
+- [ ] Enter Flight with the controller already connected in Space Center,
+      then return to Space Center and re-enter Flight; vessel telemetry resumes
+      without restarting the controller. Repeat with a different active vessel.
 - [ ] Altitude, speed, and vertical speed update on the CAN bus.
 - [ ] Stage and maneuver node data are stable when present.
 - [ ] SAS, RCS, target, and navball status update when available.
@@ -68,6 +71,9 @@ these are not the build currently under test unless recorded above.
       connected modules clear cached flight data. After reconnect, a new scene
       heartbeat restores the scene.
 - [ ] Restart the kRPC server and confirm the controller reconnects.
+- [ ] While in Flight, restart kRPC and confirm the scene and vessel streams
+      are recreated and telemetry resumes; repeat after an active-vessel
+      stream error or an interrupted scene transition if reproducible.
 - [ ] Remove the Wi-Fi connection and confirm it retries instead of returning.
 - [ ] Confirm kRPC remains offline until Wi-Fi reconnects, then resumes.
 - [ ] Saturate the CAN input briefly and confirm no control frames are lost or

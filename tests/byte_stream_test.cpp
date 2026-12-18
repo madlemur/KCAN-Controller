@@ -211,6 +211,35 @@ void test_unsolicited_response_and_timeout() {
            krpc::RpcClient::InvokeStatus::Failed);
 }
 
+/// Checks a slow RPC cannot retain an unbounded stream-update backlog.
+void test_stream_update_backlog_bound() {
+    FakeByteStream stream;
+    FakeClock clock;
+    krpc::RpcClient client(stream, clock);
+    assert(client.begin_invoke_calls({{1}}, 1000));
+    for (std::uint8_t index = 0; index < 100; ++index) {
+        std::vector<std::uint8_t> update;
+        krpc::append_bytes(update, 3, std::vector<std::uint8_t>{index});
+        stream.incoming.push_back(update);
+    }
+    stream.incoming.push_back(make_response(1));
+    std::vector<std::uint8_t> response;
+    for (std::uint8_t index = 0; index < 100; ++index) {
+        assert(client.poll_invoke_calls(response) ==
+               krpc::RpcClient::InvokeStatus::Pending);
+    }
+    assert(client.poll_invoke_calls(response) ==
+           krpc::RpcClient::InvokeStatus::Complete);
+    for (std::uint8_t index = 36; index < 100; ++index) {
+        std::vector<std::uint8_t> update;
+        std::vector<std::uint8_t> expected;
+        krpc::append_bytes(expected, 3, std::vector<std::uint8_t>{index});
+        assert(client.receive_update(update));
+        assert(update == expected);
+    }
+    assert(!client.receive_update(response));
+}
+
 }  // namespace
 
 /// Runs the client checks, sharing fake state where the tests expect it.
@@ -225,4 +254,5 @@ int main() {
     test_server_disconnect(stream, clock, client);
     test_pending_invoke(stream, clock, client);
     test_unsolicited_response_and_timeout();
+    test_stream_update_backlog_bound();
 }

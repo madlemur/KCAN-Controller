@@ -37,7 +37,8 @@ public:
         const std::vector<std::vector<std::uint8_t>>& calls,
         std::uint32_t timeout_ms = 5000);
     /// Processes at most one incoming message for the pending invocation.
-    /// Queues stream updates, reports errors in unmatched responses, and records disconnects.
+    /// Queues up to 64 stream updates, dropping the oldest on overflow, reports errors
+    /// in unmatched responses, and records disconnects.
     /// Returns Failed on timeout, closure, disconnect, or no pending invocation;
     /// response is replaced only when the matching response completes.
     InvokeStatus poll_invoke_calls(
@@ -98,6 +99,7 @@ private:
     std::uint32_t pending_timeout_ms_ = 0;
     InvokePollCallback invoke_poll_callback_ = nullptr;
     void* invoke_poll_context_ = nullptr;
+    bool stream_updates_overflowed_ = false;
 };
 
 }  // namespace krpc

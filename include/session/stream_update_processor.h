@@ -48,6 +48,22 @@ bool process_telemetry_refresh(
     FeatureHost& feature_host,
     StreamUpdateHooks& hooks);
 
+/// Dispatches a scene or active-vessel value received from a stream or direct RPC.
+bool process_session_value(
+    FeatureKind feature, const std::vector<std::uint8_t>& value, bool is_null,
+    VesselSession& session, StreamOperations& stream_operations,
+    StreamUpdateHooks& hooks);
+
+/// Retries setup for the observed vessel when flight is active and setup is incomplete.
+/// Returns false when setup fails; the session remains available for another attempt.
+bool reconcile_active_vessel(
+    VesselSession& session, StreamOperations& stream_operations,
+    StreamUpdateHooks& hooks);
+
+/// Restores the active-vessel stream when it has ended or failed to restart.
+bool ensure_active_vessel_stream(
+    VesselSession& session, StreamOperations& stream_operations);
+
 /// Processes stream results, updating session state and invoking feature hooks.
 /// Returns false for malformed results or unrecoverable dispatch failures.
 /// A missing or unreadable outer update field is treated as no update.
